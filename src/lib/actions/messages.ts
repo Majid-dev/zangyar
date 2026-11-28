@@ -23,6 +23,7 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Classroom is not available for teacher assignment.": "کلاس انتخاب‌شده برای تخصیص دبیر در دسترس نیست.",
   "Classroom not found.": "کلاس پیدا نشد.",
   "Classroom still has enrolled students.": "این کلاس دانش‌آموز ثبت‌نام‌شده دارد؛ ابتدا ثبت‌نام آن‌ها را ببندید یا کلاس را به پایه‌ی دیگری منتقل کنید.",
+  "Classroom has attendance history.": "برای این کلاس حضور و غیاب ثبت شده است و حذف آن سابقه‌ی مدرسه را از بین می‌برد؛ در عوض کلاس را بایگانی کنید.",
   "Classroom is not available in this academic year.": "این کلاس در سال تحصیلی انتخاب‌شده در دسترس نیست.",
   "Classroom is not available.": "کلاس انتخاب‌شده در دسترس نیست.",
   "Enrollment dates must fit within the academic year.": "تاریخ‌های ثبت‌نام باید داخل بازه‌ی سال تحصیلی باشد.",

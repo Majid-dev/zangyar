@@ -6,8 +6,8 @@ vi.mock("server-only", () => ({}));
 import { and, eq } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
-import { academicYears, auditLogs, classrooms, enrollments, grades, schoolMemberships, schools, students } from "@/lib/db/schema";
-import { archiveClassroom, createAcademicYear, createClassroom, createGrade, createSubject, transitionAcademicYear, updateClassroom, updateSchoolConfiguration } from "./services";
+import { academicYears, attendanceSessions, auditLogs, classrooms, enrollments, grades, schoolMemberships, schoolPeriods, schools, students, subjects, timetableEntries } from "@/lib/db/schema";
+import { archiveClassroom, createAcademicYear, createClassroom, createGrade, createSubject, deleteClassroom, transitionAcademicYear, updateClassroom, updateSchoolConfiguration } from "./services";
 import { listClassroomsForContext, listClassroomsWithTeachersForContext } from "./queries";
 import { createEnrollment } from "@/features/students/services";
 
@@ -236,6 +236,11 @@ describe.skipIf(!canRun)("persisted Phase 4 school and academic management", () 
   // tests choosing the same year or grade code collide on the school-scoped unique
   // index — the suffix is what keeps these independent of every other test's choices.
   const uniq = crypto.randomUUID().slice(0, 6);
+  // Rooms the delete and filter tests share, built once in the fixture test below
+  // because several tests read the same three shapes: unused, enrolled, and recorded.
+  let roomToDelete = "";
+  let periodForTimetable = "";
+  let subjectForTimetable = "";
 
   async function adminContext() {
     const db = getDb();
@@ -283,82 +288,177 @@ describe.skipIf(!canRun)("persisted Phase 4 school and academic management", () 
     expect(after.gradeId).not.toBe(gradeB);
   });
 
-  it("archives a class rather than deleting it, and keeps its records", async () => {
+  /**
+   * The three shapes the delete rule turns on, built once for the tests that read
+   * them: a room nobody ever used, a room with students, and a room that has had a
+   * register taken. Each gets its own class, grade, and — where needed — enrollment or
+   * session, so the refusals are about the class rather than about a shared fixture.
+   */
+  it("builds the classes the delete rule is tested against", async () => {
     const db = getDb();
-    const context = await adminContext();
-    const [room] = await db.select().from(classrooms).where(and(eq(classrooms.schoolId, schoolA), eq(classrooms.code, `EB-${uniq}`)));
-
-    await archiveClassroom({ headers: admin.headers, input: { itemId: room.id } });
-    const [archived] = await db.select().from(classrooms).where(eq(classrooms.id, room.id));
-    expect(archived.status).toBe("ARCHIVED");
-    // The row is still there: archiving takes the class out of the lists, not out of
-    // the database, so enrollments and timetable rows that reference it still resolve.
-    expect(archived.name).toBe(room.name);
-    expect((await db.select().from(auditLogs).where(and(
-      eq(auditLogs.schoolId, schoolA), eq(auditLogs.entityId, room.id), eq(auditLogs.action, "CLASSROOM_ARCHIVED"),
-    ))).length).toBe(1);
-
-    // Archiving twice is the same as archiving once, not an error.
-    await archiveClassroom({ headers: admin.headers, input: { itemId: room.id } });
-    expect((await db.select().from(auditLogs).where(and(
-      eq(auditLogs.schoolId, schoolA), eq(auditLogs.entityId, room.id), eq(auditLogs.action, "CLASSROOM_ARCHIVED"),
-    ))).length).toBe(1);
-
-    // And it is gone from the operational list the page reads.
-    const listed = await listClassroomsWithTeachersForContext(context);
-    expect(listed.some((row) => row.classroom.id === room.id)).toBe(false);
-  });
-
-  it("refuses to archive a class that still has students enrolled", async () => {
-    const db = getDb();
-    const context = await adminContext();
     const [yearOpen] = await db.select().from(academicYears).where(and(eq(academicYears.schoolId, schoolA), eq(academicYears.code, `EY-${uniq}`)));
     const [grade] = await db.select().from(grades).where(and(eq(grades.schoolId, schoolA), eq(grades.code, `G2-${uniq}`)));
-    const room = (await createClassroom({ headers: admin.headers, input: { academicYearId: yearOpen.id, gradeId: grade.id, code: `EC-${uniq}`, name: "کلاس دارای دانش‌آموز" } })).id;
+    const [subject] = await db.select().from(subjects).where(eq(subjects.schoolId, schoolA));
+    const [period] = await db.insert(schoolPeriods).values({ schoolId: schoolA, ordinal: 1, startTime: "08:00:00", endTime: "10:00:00" }).returning();
+    periodForTimetable = period.id;
+    subjectForTimetable = subject.id;
+
+    // Nobody ever enrolled here and nothing was ever scheduled to it.
+    roomToDelete = (await createClassroom({ headers: admin.headers, input: {
+      academicYearId: yearOpen.id, gradeId: grade.id, code: `ED-${uniq}`, name: "کلاس بدون استفاده",
+    } })).id;
+
+    // Enrolled: the first refusal.
+    const enrolledRoom = (await createClassroom({ headers: admin.headers, input: {
+      academicYearId: yearOpen.id, gradeId: grade.id, code: `EE-${uniq}`, name: "کلاس دارای دانش‌آموز",
+    } })).id;
     const student = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: `E-${crypto.randomUUID().slice(0, 8)}`, firstName: "زهرا", lastName: "ویرایش" }).returning())[0];
-    await createEnrollment({ headers: admin.headers, input: { studentId: student.id, academicYearId: yearOpen.id, classroomId: room, startDate: "2030-09-23", endDate: null } });
+    await createEnrollment({ headers: admin.headers, input: { studentId: student.id, academicYearId: yearOpen.id, classroomId: enrolledRoom, startDate: "2030-09-23", endDate: null } });
 
-    await expect(archiveClassroom({ headers: admin.headers, input: { itemId: room } }))
-      .rejects.toThrow("Classroom still has enrolled students.");
-    const [still] = await db.select().from(classrooms).where(eq(classrooms.id, room));
-    expect(still.status).toBe("ACTIVE");
+    // Recorded: the second refusal. A register exists, so the class cannot be deleted
+    // however empty it looks.
+    const recordedRoom = (await createClassroom({ headers: admin.headers, input: {
+      academicYearId: yearOpen.id, gradeId: grade.id, code: `EH-${uniq}`, name: "کلاس دارای سابقه",
+    } })).id;
+    await db.insert(attendanceSessions).values({
+      schoolId: schoolA, classroomId: recordedRoom, academicYearId: yearOpen.id, periodId: period.id,
+      businessDate: "2030-09-23", applicableShift: "MORNING", teacherMembershipId: teacherMembershipA,
+      createdByMembershipId: teacherMembershipA,
+      submissionDeadlineAt: new Date("2030-09-23T06:30:00.000Z"),
+    });
 
-    // The count the confirmation dialog states comes from the same list read.
-    const listed = await listClassroomsWithTeachersForContext(context);
-    expect(listed.find((row) => row.classroom.id === room)?.enrolledCount).toBe(1);
+    // Two rooms of one name across two grades, which is what makes a combined filter a
+    // narrowing rather than a no-op.
+    const [filterGrade] = await db.insert(grades).values({ schoolId: schoolA, code: `GF-${uniq}`, name: "پایه فیلتر", sortOrder: 7 }).returning();
+    await createClassroom({ headers: admin.headers, input: { academicYearId: yearOpen.id, gradeId: filterGrade.id, code: `FA-${uniq}`, name: `کلاس فیلتر ${uniq}` } });
+    await createClassroom({ headers: admin.headers, input: { academicYearId: yearOpen.id, gradeId: grade.id, code: `FB-${uniq}`, name: `کلاس فیلتر ${uniq}` } });
+
+    expect(roomToDelete).not.toBe("");
   });
 
-  it("searches classes by name, code, and grade", async () => {
+  it("deletes a class that has never been used, along with its own rows", async () => {
+    const db = getDb();
     const context = await adminContext();
-    const all = await listClassroomsWithTeachersForContext(context);
-    expect(all.length).toBeGreaterThan(0);
+    // A timetable row that only exists because this class does.
+    const [row] = await db.insert(timetableEntries).values({
+      schoolId: schoolA, academicYearId: (await db.select().from(classrooms).where(eq(classrooms.id, roomToDelete)))[0].academicYearId,
+      classroomId: roomToDelete, periodId: periodForTimetable, dayOfWeek: 1, hourIndex: 1,
+      subjectId: subjectForTimetable, teacherMembershipId: teacherMembershipA,
+    }).returning();
 
-    // By name.
-    const byName = await listClassroomsWithTeachersForContext(context, { search: "کلاس دارای" });
-    expect(byName.length).toBeGreaterThan(0);
-    expect(byName.every((row) => row.classroom.name.includes("کلاس دارای"))).toBe(true);
+    await deleteClassroom({ headers: admin.headers, input: { classroomId: roomToDelete } });
 
-    // By code, which is stored in Latin letters and typed the same way.
-    const byCode = await listClassroomsWithTeachersForContext(context, { search: `EC-${uniq}` });
-    expect(byCode.map((row) => row.classroom.code)).toContain(`EC-${uniq}`);
+    // The class is gone, and so is the timetable row that depended on it.
+    expect(await db.select().from(classrooms).where(eq(classrooms.id, roomToDelete))).toHaveLength(0);
+    expect(await db.select().from(timetableEntries).where(eq(timetableEntries.id, row.id))).toHaveLength(0);
+    expect((await listClassroomsWithTeachersForContext(context)).some((entry) => entry.classroom.id === roomToDelete)).toBe(false);
 
-    // By grade name: the term matches the grade, not the class's own columns, which is
-    // the whole point of searching the join.
-    const byGrade = await listClassroomsWithTeachersForContext(context, { search: "پایه ویرایش دو" });
+    // The class is gone, so the log is the only place its identity survives.
+    const [event] = await db.select().from(auditLogs).where(and(
+      eq(auditLogs.schoolId, schoolA), eq(auditLogs.entityId, roomToDelete), eq(auditLogs.action, "CLASSROOM_DELETED"),
+    ));
+    expect(event).toBeDefined();
+    expect(event.metadata).toMatchObject({ code: `ED-${uniq}` });
+  });
+
+  it("refuses to delete a class that still has students enrolled", async () => {
+    const db = getDb();
+    const context = await adminContext();
+    const [enrolledRoom] = await db.select().from(classrooms).where(and(eq(classrooms.schoolId, schoolA), eq(classrooms.code, `EE-${uniq}`)));
+
+    await expect(deleteClassroom({ headers: admin.headers, input: { classroomId: enrolledRoom.id } }))
+      .rejects.toThrow("Classroom still has enrolled students.");
+    // Nothing was removed, and the row still reports the count the interface uses to
+    // decide whether to offer the action at all.
+    expect(await db.select().from(classrooms).where(eq(classrooms.id, enrolledRoom.id))).toHaveLength(1);
+    expect((await listClassroomsWithTeachersForContext(context)).find((entry) => entry.classroom.id === enrolledRoom.id)?.enrolledCount).toBe(1);
+  });
+
+  it("refuses to delete a class that has attendance history, and archives it instead", async () => {
+    const db = getDb();
+    const context = await adminContext();
+    const [recordedRoom] = await db.select().from(classrooms).where(and(eq(classrooms.schoolId, schoolA), eq(classrooms.code, `EH-${uniq}`)));
+
+    // The refusal is the point of the rule: a register was taken here, so the class is
+    // not deletable however empty its roster is. Note it has no enrollments at all.
+    expect((await listClassroomsWithTeachersForContext(context)).find((entry) => entry.classroom.id === recordedRoom.id)?.enrolledCount).toBe(0);
+    await expect(deleteClassroom({ headers: admin.headers, input: { classroomId: recordedRoom.id } }))
+      .rejects.toThrow("Classroom has attendance history.");
+    // The register survived the refusal untouched.
+    const sessions = await db.select().from(attendanceSessions).where(and(
+      eq(attendanceSessions.schoolId, schoolA), eq(attendanceSessions.classroomId, recordedRoom.id),
+    ));
+    expect(sessions.length).toBeGreaterThan(0);
+
+    // Archiving is the path offered instead, and it keeps everything.
+    await archiveClassroom({ headers: admin.headers, input: { itemId: recordedRoom.id } });
+    expect((await db.select().from(classrooms).where(eq(classrooms.id, recordedRoom.id)))[0].status).toBe("ARCHIVED");
+    expect(await db.select().from(attendanceSessions).where(eq(attendanceSessions.classroomId, recordedRoom.id))).toHaveLength(sessions.length);
+    // Archiving twice is archiving once, not an error.
+    await archiveClassroom({ headers: admin.headers, input: { itemId: recordedRoom.id } });
+    expect((await listClassroomsWithTeachersForContext(context)).some((entry) => entry.classroom.id === recordedRoom.id)).toBe(false);
+  });
+
+  it("filters classes by each column independently, and combines them", async () => {
+    const db = getDb();
+    const context = await adminContext();
+    const [filterGrade] = await db.select().from(grades).where(and(eq(grades.schoolId, schoolA), eq(grades.code, `GF-${uniq}`)));
+    const [otherGrade] = await db.select().from(grades).where(and(eq(grades.schoolId, schoolA), eq(grades.code, `G2-${uniq}`)));
+
+    // By name alone: both rooms carry it, across two grades.
+    const byName = await listClassroomsWithTeachersForContext(context, { name: uniq });
+    expect(byName.length).toBe(2);
+    expect(byName.every((row) => row.classroom.name.includes(uniq))).toBe(true);
+
+    // By code alone, which is a question a single global term cannot be asked: the code
+    // is a prefix of the name's suffix, so only the code filter is this exact.
+    const byCode = await listClassroomsWithTeachersForContext(context, { code: `FA-${uniq}` });
+    expect(byCode.map((row) => row.classroom.code)).toEqual([`FA-${uniq}`]);
+
+    // By grade alone.
+    const byGrade = await listClassroomsWithTeachersForContext(context, { gradeId: filterGrade.id });
     expect(byGrade.length).toBeGreaterThan(0);
-    expect(byGrade.every((row) => row.gradeName === "پایه ویرایش دو")).toBe(true);
+    expect(byGrade.every((row) => row.classroom.gradeId === filterGrade.id)).toBe(true);
 
-    // A term that matches nothing yields nothing rather than the whole list.
+    // Combined: the same name narrowed to one grade, which is what shows the filters
+    // intersect rather than replace one another.
+    const combined = await listClassroomsWithTeachersForContext(context, { name: uniq, gradeId: filterGrade.id });
+    expect(combined.map((row) => row.classroom.code)).toEqual([`FA-${uniq}`]);
+    // And the other grade's room of the same name is still reachable on its own, so the
+    // combination genuinely excluded it rather than the fixture having one row.
+    const otherGradeRoom = await listClassroomsWithTeachersForContext(context, { name: uniq, gradeId: otherGrade.id });
+    expect(otherGradeRoom.map((row) => row.classroom.code)).toEqual([`FB-${uniq}`]);
+
+    // A value that matches nothing yields nothing rather than the whole list.
+    expect(await listClassroomsWithTeachersForContext(context, { code: "NO-SUCH-CODE" })).toHaveLength(0);
+  });
+
+  it("keeps the older single-term search working", async () => {
+    const context = await adminContext();
+    // `q` predates the per-column filters, so a link or bookmark made with it must
+    // still narrow the list rather than silently widening to everything.
+    const byTerm = await listClassroomsWithTeachersForContext(context, { search: `FA-${uniq}` });
+    expect(byTerm.map((row) => row.classroom.code)).toContain(`FA-${uniq}`);
     expect(await listClassroomsWithTeachersForContext(context, { search: "چیزی که وجود ندارد" })).toHaveLength(0);
   });
 
-  it("rejects teacher access to classroom edits", async () => {
+  it("rejects teacher access to every classroom write", async () => {
     const db = getDb();
-    const [room] = await db.select().from(classrooms).where(and(eq(classrooms.schoolId, schoolA), eq(classrooms.code, `EC-${uniq}`)));
+    const [room] = await db.select().from(classrooms).where(and(eq(classrooms.schoolId, schoolA), eq(classrooms.code, `EE-${uniq}`)));
+    // A teacher may read the school's classes and do nothing else to them: creating,
+    // editing, archiving, and deleting are all the administrator's, enforced here
+    // rather than only by the menu that hides them.
     await expect(updateClassroom({ headers: teacher.headers, input: {
       classroomId: room.id, gradeId: room.gradeId, code: `HACK-${uniq}`, name: "Hacked",
     } })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(archiveClassroom({ headers: teacher.headers, input: { itemId: room.id } })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(deleteClassroom({ headers: teacher.headers, input: { classroomId: room.id } })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(createClassroom({ headers: teacher.headers, input: {
+      academicYearId: room.academicYearId, gradeId: room.gradeId, code: `TN-${uniq}`, name: "Teacher room",
+    } })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // And nothing changed on the way to being refused.
+    const [after] = await db.select().from(classrooms).where(eq(classrooms.id, room.id));
+    expect(after.code).toBe(`EE-${uniq}`);
   });
 
 });

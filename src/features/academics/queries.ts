@@ -89,21 +89,29 @@ export async function listClassroomsForContext(context: ActiveSchoolMembership, 
 /**
  * The school's classes, with how much of each is scheduled.
  *
- * `search` is one free-text term matched against three things at once — the class's
- * name, its code, and the name and code of its grade — because someone looking for a
- * class types "دهم" or "A" without first deciding which column that is. The match is
- * made in SQL rather than over the returned rows: the list is the page's main content,
- * and filtering it in the query is what keeps the payload the size of what is shown.
+ * The filters are per column and combine by intersection: `name` matches the class's
+ * name, `code` its code, and `gradeId` names one grade outright. They are applied in
+ * SQL rather than over the returned rows, because the table is the page's main content
+ * and narrowing it in the query keeps the payload the size of what is shown.
  *
- * The grade is joined rather than looked up per row so the search and the returned
- * name both come from the same read. An archived grade is not excluded here the way
- * the grade picker excludes it: a class filed under a grade that was retired is still
- * a real class with a real timetable, and hiding it from the classroom list would
- * leave the row visible nowhere.
+ * `q` is the older single term kept working: it matches the name, the code, and the
+ * grade's name and code at once, so a link or a habit formed before the columns were
+ * split still narrows the list instead of silently widening it.
+ *
+ * The grade is joined rather than looked up per row so the filter and the returned
+ * grade name both come from the same read. An archived grade is not excluded here the
+ * way the grade picker excludes it: a class filed under a grade that was retired is
+ * still a real class with a real timetable, and hiding it from the classroom list
+ * would leave the row visible nowhere.
  */
-export async function listClassroomsWithTeachersForContext(context: ActiveSchoolMembership, options: { search?: string } = {}) {
-  const term = options.search?.trim();
-  const pattern = term ? `%${term}%` : undefined;
+export async function listClassroomsWithTeachersForContext(
+  context: ActiveSchoolMembership,
+  options: { search?: string; name?: string; code?: string; gradeId?: string } = {},
+) {
+  const like = (value: string | undefined) => (value?.trim() ? `%${value.trim()}%` : undefined);
+  const namePattern = like(options.name);
+  const codePattern = like(options.code);
+  const loosePattern = like(options.search);
   const rows = await getDb().select({
     classroom: classrooms,
     gradeName: grades.name,
@@ -121,12 +129,15 @@ export async function listClassroomsWithTeachersForContext(context: ActiveSchool
       eq(classrooms.schoolId, context.schoolId),
       eq(classrooms.status, "ACTIVE"),
       inArray(academicYears.status, ["DRAFT", "ACTIVE"]),
-      pattern
+      namePattern ? ilike(classrooms.name, namePattern) : undefined,
+      codePattern ? ilike(classrooms.code, codePattern) : undefined,
+      options.gradeId ? eq(classrooms.gradeId, options.gradeId) : undefined,
+      loosePattern
         ? or(
-          ilike(classrooms.name, pattern),
-          ilike(classrooms.code, pattern),
-          ilike(grades.name, pattern),
-          ilike(grades.code, pattern),
+          ilike(classrooms.name, loosePattern),
+          ilike(classrooms.code, loosePattern),
+          ilike(grades.name, loosePattern),
+          ilike(grades.code, loosePattern),
         )
         : undefined,
     ))
@@ -142,13 +153,15 @@ export async function listClassroomsWithTeachersForContext(context: ActiveSchool
     .groupBy(timetableEntries.classroomId);
   const countByClassroom = new Map(slotCounts.map((row) => [row.classroomId, Number(row.count)]));
 
-  // The enrolled headcount, for the same reason: one grouped read, and it is what the
-  // delete confirmation needs to say who would be affected.
+  // The enrolled headcount, for the same reason: one grouped read. It counts every
+  // enrollment, not only the active ones, because it is the figure the delete rule
+  // turns on — a class whose students have all left still has their enrollment
+  // history, and deleting it would take that with it.
   const enrollmentCounts = await getDb().select({
     classroomId: enrollments.classroomId,
     count: count(enrollments.id),
   }).from(enrollments)
-    .where(and(eq(enrollments.schoolId, context.schoolId), eq(enrollments.status, "ACTIVE")))
+    .where(eq(enrollments.schoolId, context.schoolId))
     .groupBy(enrollments.classroomId);
   const enrolledByClassroom = new Map(enrollmentCounts.map((row) => [row.classroomId, Number(row.count)]));
 

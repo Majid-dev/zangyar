@@ -9,12 +9,16 @@ import { assertAcademicYearTransition, assertSchoolStatusTransition } from "./po
 
 import {
   academicYears,
+  activityRecords,
+  attendanceSessions,
+  classActivities,
   classrooms,
   enrollments,
   grades,
   schoolSettings,
   schools,
   subjects,
+  timetableEntries,
 } from "@/lib/db/schema";
 
 import {
@@ -23,6 +27,7 @@ import {
   createClassroomSchema,
   createGradeSchema,
   createSubjectSchema,
+  deleteClassroomSchema,
   transitionAcademicYearSchema,
   updateClassroomSchema,
   updateSchoolConfigurationSchema,
@@ -32,6 +37,7 @@ import {
   type CreateClassroomInput,
   type CreateGradeInput,
   type CreateSubjectInput,
+  type DeleteClassroomInput,
   type TransitionAcademicYearInput,
   type UpdateClassroomInput,
   type UpdateSchoolConfigurationInput,
@@ -350,20 +356,48 @@ export async function updateClassroom(options: { headers: Headers; input: Update
 }
 
 /**
- * Retire a class.
+ * Delete a class outright, when nothing depends on it having existed.
  *
- * This archives rather than deletes, and the distinction is the whole design. A class
- * is referenced with `on delete restrict` by the enrollments that placed students in
- * it, the timetable rows that scheduled its lessons, and the attendance sessions
- * recorded against those lessons; a real `DELETE` would either fail or, with cascades,
- * destroy a school's attendance history to remove one row from a list. Archiving takes
- * the class out of every operational read — the list, the timetable picker, attendance
- * — while the records that reference it stay intact, so a report about last term still
- * resolves the room it happened in.
+ * What an administrator means by "delete" on a class row is that the room was a
+ * mistake or a duplicate, and keeping it as an archived row to accumulate is not what
+ * they asked for. But two things a class can carry must never be destroyed by that,
+ * and each is a refusal rather than a cascade:
  *
- * Refusing when students are still enrolled is deliberate: "delete this class" from a
- * list is not a request to unenroll anyone, and a class whose students vanished from
- * under them is worse than a refusal that says so.
+ * - A student's enrollment. An enrollment is a fact about a student's schooling, and
+ *   deleting a class is not a request to erase anyone's history. The count is over
+ *   *every* enrollment of the class and not only the active ones, because a class
+ *   whose students have since left still holds their enrollment rows.
+ * - A register that was taken. Attendance is the record the school sends home and the
+ *   one thing here that cannot be reconstructed. If any session or attendance record
+ *   exists for this class, the delete is refused and the caller is pointed at
+ *   archiving instead, which retires the class while leaving its registers intact.
+ *
+ * Between those two gates the class is genuinely unused: nothing enrolled in it and
+ * nothing ever recorded against it. What is left to remove are the rows that exist
+ * only because the class does — its timetable assignments and its class activities
+ * with their records — and none of them is a record of anything that happened to a
+ * student.
+ *
+ * The deletes are written out rather than left to database cascades. The foreign keys
+ * referencing `classrooms` are `on delete restrict`, so they stay as they are and keep
+ * acting as a safety net: a table this sequence forgets — as it would have forgotten
+ * attendance, had the gate above not refused first — fails the delete loudly instead
+ * of silently losing rows. Every statement is scoped by `schoolId` as well as by the
+ * classroom, so a classroom id from another tenant cannot be reached.
+ */
+/**
+ * Retire a class, keeping everything that references it.
+ *
+ * The counterpart to `deleteClassroom`, and the reason each exists is the other. A
+ * class with attendance history cannot be deleted — that history is the record the
+ * school sends home — so archiving is what an administrator does with a class that
+ * has been used and is not wanted any more: it leaves every list, picker, and
+ * attendance screen, while its enrollments, timetable, and registers stay where they
+ * are. A report about last term still resolves the room it happened in.
+ *
+ * It is offered in the interface for exactly the classes delete refuses, so the two
+ * are never both unavailable and never both meaningless: a class nobody ever used can
+ * be erased, and any other class can be retired.
  */
 export async function archiveClassroom(options: { headers: Headers; input: ArchiveCatalogItemInput }) {
   const context = await requireOperationalAdmin(options.headers);
@@ -375,14 +409,9 @@ export async function archiveClassroom(options: { headers: Headers; input: Archi
       eq(classrooms.id, input.itemId), eq(classrooms.schoolId, context.schoolId),
     )).limit(1);
     if (!existing) throw new Error("Classroom not found.");
+    // Already retired is the same outcome, not a conflict; archiving twice is
+    // archiving once.
     if (existing.status === "ARCHIVED") return existing;
-
-    const [enrolled] = await tx.select({ count: count(enrollments.id) }).from(enrollments).where(and(
-      eq(enrollments.schoolId, context.schoolId),
-      eq(enrollments.classroomId, existing.id),
-      eq(enrollments.status, "ACTIVE"),
-    ));
-    if (Number(enrolled?.count ?? 0) > 0) throw new Error("Classroom still has enrolled students.");
 
     const [classroom] = await tx.update(classrooms).set({ status: "ARCHIVED", updatedAt: new Date() })
       .where(and(eq(classrooms.id, existing.id), eq(classrooms.schoolId, context.schoolId))).returning();
@@ -393,5 +422,61 @@ export async function archiveClassroom(options: { headers: Headers; input: Archi
       metadata: { code: classroom.code, name: classroom.name },
     });
     return classroom;
+  });
+}
+
+export async function deleteClassroom(options: { headers: Headers; input: DeleteClassroomInput }) {
+  const context = await requireOperationalAdmin(options.headers);
+  const input = deleteClassroomSchema.parse(options.input);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(classrooms).where(and(
+      eq(classrooms.id, input.classroomId), eq(classrooms.schoolId, context.schoolId),
+    )).limit(1);
+    if (!existing) throw new Error("Classroom not found.");
+
+    const [enrolled] = await tx.select({ count: count(enrollments.id) }).from(enrollments).where(and(
+      eq(enrollments.schoolId, context.schoolId),
+      eq(enrollments.classroomId, existing.id),
+    ));
+    if (Number(enrolled?.count ?? 0) > 0) throw new Error("Classroom still has enrolled students.");
+
+    // The gate that keeps the register. Checked before anything is removed, so a class
+    // with history is refused with nothing deleted rather than part-way through.
+    const [recorded] = await tx.select({ count: count(attendanceSessions.id) }).from(attendanceSessions).where(and(
+      eq(attendanceSessions.schoolId, context.schoolId),
+      eq(attendanceSessions.classroomId, existing.id),
+    ));
+    if (Number(recorded?.count ?? 0) > 0) throw new Error("Classroom has attendance history.");
+
+    // Activity records hang off an activity and an enrollment; with no enrollments and
+    // no attendance, what remains is this class's own activities and their records.
+    await tx.delete(activityRecords).where(and(
+      eq(activityRecords.schoolId, context.schoolId),
+      eq(activityRecords.classroomId, existing.id),
+    ));
+    await tx.delete(classActivities).where(and(
+      eq(classActivities.schoolId, context.schoolId),
+      eq(classActivities.classroomId, existing.id),
+    ));
+    await tx.delete(timetableEntries).where(and(
+      eq(timetableEntries.schoolId, context.schoolId),
+      eq(timetableEntries.classroomId, existing.id),
+    ));
+    // No enrollment and no attendance delete: reaching this point means there are none,
+    // and writing either anyway would be the cascade this function exists to refuse.
+    const [deleted] = await tx.delete(classrooms).where(and(
+      eq(classrooms.id, existing.id), eq(classrooms.schoolId, context.schoolId),
+    )).returning();
+
+    await writeAuditEvent(tx, {
+      schoolId: context.schoolId, actorUserId: context.userId, actorMembershipId: context.membershipId,
+      action: "CLASSROOM_DELETED", entityType: "CLASSROOM", entityId: deleted.id,
+      // The class is gone, so the log is the only place its identity survives — which
+      // is exactly why the name and code are recorded rather than only the id.
+      metadata: { code: deleted.code, name: deleted.name, gradeId: deleted.gradeId, academicYearId: deleted.academicYearId },
+    });
+    return deleted;
   });
 }

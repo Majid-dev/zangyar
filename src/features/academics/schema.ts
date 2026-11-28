@@ -90,6 +90,42 @@ export const classroomSearchSchema = z.object({
   q: z.string().trim().max(80).optional(),
 });
 
+/**
+ * The class table's per-column filters.
+ *
+ * One field per column rather than one term over all of them, because the columns
+ * answer different questions and a school compares them: "the room whose code is B"
+ * is not the same question as "every room whose name contains B", and a single box
+ * cannot be asked either one. Each is optional and they combine by intersection, so
+ * any subset is a valid question and the empty form is the whole list.
+ *
+ * The grade is an id rather than a term because a grade is a row, not free text: a
+ * school's grades are a short fixed list, and picking one is exact where typing part
+ * of a name would also match another grade's.
+ *
+ * `q` is kept alongside them so a link or bookmark made before the columns were
+ * split still narrows the list rather than silently widening it.
+ */
+export const classroomTableFilterSchema = z.object({
+  name: z.string().trim().max(80).optional(),
+  code: z.string().trim().max(32).optional(),
+  gradeId: z.string().uuid().optional(),
+  q: z.string().trim().max(80).optional(),
+});
+
+/**
+ * Deleting a class outright.
+ *
+ * Distinct from the archive schema it replaced, and the distinction is the point:
+ * archiving retired a class and kept every row that referenced it, while this removes
+ * the class and the rows that only exist because it did. What it may never remove is
+ * a student's enrollment, so the service refuses on the enrollment count rather than
+ * on what the caller claims.
+ */
+export const deleteClassroomSchema = z.object({
+  classroomId: z.string().uuid(),
+});
+
 export type UpdateSchoolConfigurationInput = z.infer<typeof updateSchoolConfigurationSchema>;
 export type UpdateSchoolStatusInput = z.infer<typeof updateSchoolStatusSchema>;
 export type CreateAcademicYearInput = z.infer<typeof createAcademicYearSchema>;
@@ -100,3 +136,5 @@ export type ArchiveCatalogItemInput = z.infer<typeof archiveCatalogItemSchema>;
 export type CreateClassroomInput = z.infer<typeof createClassroomSchema>;
 export type UpdateClassroomInput = z.infer<typeof updateClassroomSchema>;
 export type ClassroomSearchInput = z.infer<typeof classroomSearchSchema>;
+export type ClassroomTableFilter = z.infer<typeof classroomTableFilterSchema>;
+export type DeleteClassroomInput = z.infer<typeof deleteClassroomSchema>;

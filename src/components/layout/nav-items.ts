@@ -24,6 +24,7 @@ const SCHOOL_NAV_SECTIONS: readonly NavSection[] = [
       { href: "/students", label: "دانش‌آموزان", icon: "students", roles: ["SCHOOL_ADMIN"] },
       { href: "/teachers", label: "دبیران", icon: "teachers", roles: ["SCHOOL_ADMIN"] },
       { href: "/academics/classrooms", label: "کلاس‌ها", icon: "classrooms", roles: ["SCHOOL_ADMIN"] },
+      { href: "/academics/timetable", label: "برنامه هفتگی", icon: "academics", roles: ["SCHOOL_ADMIN"] },
       { href: "/academics", label: "ساختار آموزشی", icon: "academics", roles: ["SCHOOL_ADMIN"] },
     ],
   },

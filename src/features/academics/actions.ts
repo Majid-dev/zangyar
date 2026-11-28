@@ -13,6 +13,7 @@ import {
   createClassroomSchema,
   createGradeSchema,
   createSubjectSchema,
+  deleteClassroomSchema,
   transitionAcademicYearSchema,
   updateClassroomSchema,
   updateSchoolConfigurationSchema,
@@ -26,6 +27,7 @@ import {
   createClassroom,
   createGrade,
   createSubject,
+  deleteClassroom,
   transitionAcademicYear,
   updateClassroom,
   updateSchoolConfiguration,
@@ -137,4 +139,17 @@ export async function archiveClassroomAction(_previous: unknown, formData: FormD
     revalidateAcademics();
     return result;
   }, "کلاس بایگانی شد.");
+}
+
+export async function deleteClassroomAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await deleteClassroom({ headers: await headers(), input: deleteClassroomSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    // Attendance is revalidated here and not on edit: a delete can change what the
+    // attendance page and the dashboard find for a day, since the class is gone from
+    // them, while renaming a class changes only how it is labelled.
+    revalidatePath("/attendance");
+    revalidatePath("/dashboard");
+    return result;
+  }, "کلاس حذف شد.");
 }
