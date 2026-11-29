@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import type { InputHTMLAttributes, TextareaHTMLAttributes } from "react";
 
 import { FieldErrors } from "./action-form";
 
@@ -21,10 +21,6 @@ export function Field({ label, hint, name, children }: LabelProps) {
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={`${controlClasses} ${props.className ?? ""}`} aria-invalid={props["aria-invalid"] ?? undefined} {...props} />;
-}
-
-export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select className={`${controlClasses} ${props.className ?? ""}`} {...props} />;
 }
 
 export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {

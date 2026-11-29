@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { buttonClasses } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/field";
+import { RowMenu } from "@/components/ui/row-menu";
+import { Field, Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { archiveClassroomAction, deleteClassroomAction, updateClassroomAction } from "../actions";
 
@@ -38,77 +40,53 @@ export function ClassroomRowMenu({
   enrolledCount: number;
   timetableHourCount: number;
 }) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [archiving, setArchiving] = useState(false);
 
-  // A menu that stays open after the user looks away is a menu covering the next row,
-  // so any click outside it or any Escape closes it.
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) setOpen(false);
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
+  // Offered only where the service would accept it. A class with students or with a
+  // register against it cannot be deleted, so the entry is left out rather than shown
+  // and refused, and archiving takes its place — the rule itself is enforced on the
+  // server, this only decides what is offered.
   const deletable = enrolledCount === 0;
 
-  function choose(action: () => void) {
-    setOpen(false);
-    action();
-  }
+  const items = [
+    {
+      label: timetableHourCount === 0 ? "تخصیص دبیران" : "برنامه هفتگی",
+      href: `/academics/timetable?classroomId=${classroom.id}&academicYearId=${classroom.academicYearId}`,
+    },
+    {
+      label: "دانش‌آموزان کلاس",
+      href: `/students?classroomId=${classroom.id}&academicYearId=${classroom.academicYearId}`,
+    },
+    { label: "ویرایش", onSelect: () => setEditing(true) },
+    deletable
+      ? { label: "حذف", onSelect: () => setDeleting(true), tone: "danger" as const }
+      : { label: "بایگانی کلاس", onSelect: () => setArchiving(true) },
+  ];
 
   return (
-    <div ref={containerRef} className="relative flex justify-end">
-      <button
-        type="button"
-        aria-label={`اقدام‌های کلاس ${classroom.name}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-        className="flex size-9 items-center justify-center rounded-xl border border-border bg-surface text-lg leading-none text-muted transition-colors hover:border-secondary/40 hover:text-primary aria-expanded:border-secondary/40 aria-expanded:text-primary"
-      >
-        ⋮
-      </button>
-
-      {open ? (
-        <div role="menu" className="absolute end-0 top-full z-30 mt-1 w-52 overflow-hidden rounded-xl border border-border bg-surface p-1 shadow-[0_18px_44px_rgba(23,59,87,0.18)]">
-          <a role="menuitem" href={`/academics/timetable?classroomId=${classroom.id}&academicYearId=${classroom.academicYearId}`} className="block rounded-lg px-3 py-2 text-start text-xs font-bold text-primary transition hover:bg-sage/60">
-            {timetableHourCount === 0 ? "تخصیص دبیران" : "برنامه هفتگی"}
-          </a>
-          <a role="menuitem" href={`/students?classroomId=${classroom.id}&academicYearId=${classroom.academicYearId}`} className="block rounded-lg px-3 py-2 text-start text-xs font-bold text-primary transition hover:bg-sage/60">
-            دانش‌آموزان کلاس
-          </a>
-          <button type="button" role="menuitem" onClick={() => choose(() => setEditing(true))} className="block w-full rounded-lg px-3 py-2 text-start text-xs font-bold text-primary transition hover:bg-sage/60">
-            ویرایش
+    <>
+      <RowMenu items={items} labelledBy={`اقدام‌های کلاس ${classroom.name}`} align="end">
+        {({ open, toggle, triggerRef }) => (
+          <button
+            ref={triggerRef}
+            type="button"
+            aria-label={`اقدام‌های کلاس ${classroom.name}`}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            onClick={toggle}
+            className="flex size-9 items-center justify-center rounded-xl border border-border bg-surface text-lg leading-none text-muted transition-colors hover:border-secondary/40 hover:text-primary aria-expanded:border-secondary/40 aria-expanded:text-primary"
+          >
+            ⋮
           </button>
-          {deletable ? (
-            <button type="button" role="menuitem" onClick={() => choose(() => setDeleting(true))} className="block w-full rounded-lg px-3 py-2 text-start text-xs font-bold text-danger transition hover:bg-danger/10">
-              حذف
-            </button>
-          ) : (
-            <button type="button" role="menuitem" onClick={() => choose(() => setArchiving(true))} className="block w-full rounded-lg px-3 py-2 text-start text-xs font-bold text-muted transition hover:bg-sage/60">
-              بایگانی کلاس
-            </button>
-          )}
-        </div>
-      ) : null}
+        )}
+      </RowMenu>
 
       {editing ? <EditDialog classroom={classroom} grades={grades} academicYearName={academicYearName} onClose={() => setEditing(false)} /> : null}
       {deleting ? <DeleteDialog classroomId={classroom.id} classroomName={classroom.name} onClose={() => setDeleting(false)} /> : null}
       {archiving ? <ArchiveDialog classroomId={classroom.id} classroomName={classroom.name} onClose={() => setArchiving(false)} /> : null}
-    </div>
+    </>
   );
 }
 
@@ -148,9 +126,7 @@ function EditDialog({
         <ActionForm action={updateClassroomAction} className="mt-5 grid gap-4" onSuccess={onClose}>
           <input type="hidden" name="classroomId" value={classroom.id} />
           <Field label="پایه" name="gradeId">
-            <Select name="gradeId" required defaultValue={classroom.gradeId}>
-              {grades.map((grade) => <option key={grade.id} value={grade.id}>{grade.name}</option>)}
-            </Select>
+            <SearchPicker label="پایه" name="gradeId" required defaultValue={classroom.gradeId} options={grades.map((grade) => ({ value: grade.id, label: grade.name }))} />
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="کد کلاس" name="code"><Input name="code" defaultValue={classroom.code} required dir="ltr" className="text-start" /></Field>

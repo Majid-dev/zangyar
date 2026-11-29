@@ -35,6 +35,29 @@ export async function listSubjects(options: { headers: Headers; schoolId?: strin
   return listSubjectsForContext(context);
 }
 
+/**
+ * How many classes each grade carries, and how many timetable hours each subject does.
+ *
+ * Both are what the catalog's delete rule turns on, and both are read here rather than
+ * counted per row so the page draws its menus from one read instead of one query per
+ * item. A grade's count is over *every* class under it, not only active ones: an
+ * archived class still names its grade, and deleting the grade would strand it.
+ */
+export async function listCatalogUsageForContext(context: ActiveSchoolMembership) {
+  const [gradeUsage, subjectUsage] = await Promise.all([
+    getDb().select({ gradeId: classrooms.gradeId, count: count(classrooms.id) }).from(classrooms)
+      .where(eq(classrooms.schoolId, context.schoolId))
+      .groupBy(classrooms.gradeId),
+    getDb().select({ subjectId: timetableEntries.subjectId, count: count(timetableEntries.id) }).from(timetableEntries)
+      .where(eq(timetableEntries.schoolId, context.schoolId))
+      .groupBy(timetableEntries.subjectId),
+  ]);
+  return {
+    classroomsByGrade: new Map(gradeUsage.map((row) => [row.gradeId, Number(row.count)])),
+    timetableRowsBySubject: new Map(subjectUsage.map((row) => [row.subjectId, Number(row.count)])),
+  };
+}
+
 export async function listSubjectsForContext(context: ActiveSchoolMembership) {
   return getDb().select().from(subjects).where(and(eq(subjects.schoolId, context.schoolId), eq(subjects.status, "ACTIVE"))).orderBy(asc(subjects.name));
 }

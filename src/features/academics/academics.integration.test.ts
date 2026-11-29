@@ -7,8 +7,8 @@ import { and, eq } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
 import { academicYears, attendanceSessions, auditLogs, classrooms, enrollments, grades, schoolMemberships, schoolPeriods, schools, students, subjects, timetableEntries } from "@/lib/db/schema";
-import { archiveClassroom, createAcademicYear, createClassroom, createGrade, createSubject, deleteClassroom, transitionAcademicYear, updateClassroom, updateSchoolConfiguration } from "./services";
-import { listClassroomsForContext, listClassroomsWithTeachersForContext } from "./queries";
+import { archiveClassroom, createAcademicYear, createClassroom, createGrade, createSubject, deleteClassroom, deleteGrade, deleteSubject, transitionAcademicYear, updateClassroom, updateGrade, updateSchoolConfiguration, updateSubject } from "./services";
+import { listCatalogUsageForContext, listClassroomsForContext, listClassroomsWithTeachersForContext } from "./queries";
 import { createEnrollment } from "@/features/students/services";
 
 config({ path: ".env.local" });
@@ -440,6 +440,92 @@ describe.skipIf(!canRun)("persisted Phase 4 school and academic management", () 
     const byTerm = await listClassroomsWithTeachersForContext(context, { search: `FA-${uniq}` });
     expect(byTerm.map((row) => row.classroom.code)).toContain(`FA-${uniq}`);
     expect(await listClassroomsWithTeachersForContext(context, { search: "چیزی که وجود ندارد" })).toHaveLength(0);
+  });
+
+  it("edits a grade and a subject in place, recording what they were", async () => {
+    const db = getDb();
+    const grade = (await createGrade({ headers: admin.headers, input: { code: `GU-${uniq}`, name: "پایه ویرایش", sortOrder: 3 } })).id;
+    const subject = (await createSubject({ headers: admin.headers, input: { code: `SU-${uniq}`, name: "درس ویرایش" } })).id;
+
+    const updatedGrade = await updateGrade({ headers: admin.headers, input: { gradeId: grade, code: `GU2-${uniq}`, name: "پایه ویرایش‌شده", sortOrder: 5 } });
+    expect(updatedGrade).toMatchObject({ id: grade, code: `GU2-${uniq}`, name: "پایه ویرایش‌شده", sortOrder: 5 });
+    const [gradeEvent] = await db.select().from(auditLogs).where(and(
+      eq(auditLogs.schoolId, schoolA), eq(auditLogs.entityId, grade), eq(auditLogs.action, "GRADE_UPDATED"),
+    ));
+    expect(gradeEvent.metadata).toMatchObject({
+      before: { code: `GU-${uniq}`, name: "پایه ویرایش", sortOrder: 3 },
+      after: { code: `GU2-${uniq}`, name: "پایه ویرایش‌شده", sortOrder: 5 },
+    });
+
+    const updatedSubject = await updateSubject({ headers: admin.headers, input: { subjectId: subject, code: `SU2-${uniq}`, name: "درس ویرایش‌شده" } });
+    expect(updatedSubject).toMatchObject({ id: subject, code: `SU2-${uniq}`, name: "درس ویرایش‌شده" });
+    const [subjectEvent] = await db.select().from(auditLogs).where(and(
+      eq(auditLogs.schoolId, schoolA), eq(auditLogs.entityId, subject), eq(auditLogs.action, "SUBJECT_UPDATED"),
+    ));
+    expect(subjectEvent.metadata).toMatchObject({ before: { code: `SU-${uniq}` }, after: { code: `SU2-${uniq}` } });
+  });
+
+  it("deletes an unused grade and subject, and refuses the referenced ones", async () => {
+    const db = getDb();
+    const [yearOpen] = await db.select().from(academicYears).where(and(eq(academicYears.schoolId, schoolA), eq(academicYears.code, `EY-${uniq}`)));
+    const usage = await listCatalogUsageForContext(await adminContext());
+
+    // A grade nothing is filed under deletes; the one carrying the fixture's classes
+    // does not, and the count the interface offers the action from is over every class,
+    // not only the active ones.
+    const freeGrade = (await createGrade({ headers: admin.headers, input: { code: `GD-${uniq}`, name: "پایه بدون کلاس", sortOrder: 8 } })).id;
+    await deleteGrade({ headers: admin.headers, input: { gradeId: freeGrade } });
+    expect(await db.select().from(grades).where(eq(grades.id, freeGrade))).toHaveLength(0);
+
+    const busyGrade = (await db.select().from(grades).where(and(eq(grades.schoolId, schoolA), eq(grades.code, `G2-${uniq}`))))[0];
+    expect(usage.classroomsByGrade.get(busyGrade.id)).toBeGreaterThan(0);
+    await expect(deleteGrade({ headers: admin.headers, input: { gradeId: busyGrade.id } }))
+      .rejects.toThrow("Grade is used by classrooms.");
+    expect(await db.select().from(grades).where(eq(grades.id, busyGrade.id))).toHaveLength(1);
+
+    // A subject no timetable hour teaches deletes.
+    const freeSubject = (await createSubject({ headers: admin.headers, input: { code: `SD-${uniq}`, name: "درس بدون برنامه" } })).id;
+    expect(usage.timetableRowsBySubject.get(freeSubject)).toBeUndefined();
+    await deleteSubject({ headers: admin.headers, input: { subjectId: freeSubject } });
+    expect(await db.select().from(subjects).where(eq(subjects.id, freeSubject))).toHaveLength(0);
+
+    // One that a timetable hour teaches does not. A timetable row is built for the
+    // subject so the refusal is about a real reference rather than a count of zero.
+    const usedSubject = (await db.select().from(subjects).where(and(eq(subjects.schoolId, schoolA), eq(subjects.code, `SU2-${uniq}`))))[0];
+    // The row's classroom must belong to the same year as the period and the year it
+    // names: `timetable_entries_school_classroom_year_fk` is a composite reference on
+    // (school, classroom, year), so a room borrowed from another year is rejected — and
+    // "the first classroom of the school" was exactly that, passing only when the row it
+    // happened to pick came from the open year.
+    const [someRoom] = await db.select().from(classrooms).where(and(
+      eq(classrooms.schoolId, schoolA), eq(classrooms.academicYearId, yearOpen.id),
+    ));
+    await db.insert(timetableEntries).values({
+      schoolId: schoolA, academicYearId: yearOpen.id, classroomId: someRoom.id, periodId: periodForTimetable,
+      dayOfWeek: 2, hourIndex: 1, subjectId: usedSubject.id, teacherMembershipId: teacherMembershipA,
+    });
+    await expect(deleteSubject({ headers: admin.headers, input: { subjectId: usedSubject.id } }))
+      .rejects.toThrow("Subject is used by the timetable.");
+    expect(await db.select().from(subjects).where(eq(subjects.id, usedSubject.id))).toHaveLength(1);
+
+    // Both refusals are recorded nowhere: a refused delete is not an event that happened.
+    expect(await db.select().from(auditLogs).where(and(
+      eq(auditLogs.schoolId, schoolA), eq(auditLogs.entityId, busyGrade.id), eq(auditLogs.action, "GRADE_DELETED"),
+    ))).toHaveLength(0);
+  });
+
+  it("rejects teacher access to grade and subject writes", async () => {
+    const db = getDb();
+    const [grade] = await db.select().from(grades).where(and(eq(grades.schoolId, schoolA), eq(grades.code, `GU2-${uniq}`)));
+    const [subject] = await db.select().from(subjects).where(and(eq(subjects.schoolId, schoolA), eq(subjects.code, `SU2-${uniq}`)));
+    await expect(updateGrade({ headers: teacher.headers, input: { gradeId: grade.id, code: "X", name: "X", sortOrder: 0 } }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(deleteGrade({ headers: teacher.headers, input: { gradeId: grade.id } }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(updateSubject({ headers: teacher.headers, input: { subjectId: subject.id, code: "X", name: "X" } }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(deleteSubject({ headers: teacher.headers, input: { subjectId: subject.id } }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("rejects teacher access to every classroom write", async () => {

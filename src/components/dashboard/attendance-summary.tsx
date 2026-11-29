@@ -1,5 +1,6 @@
 import { Panel, SectionHeading } from "@/components/ui/panel";
 import { StatusBadge } from "@/components/ui/status-dot";
+import { formatPersianDate } from "@/lib/date";
 import type { AttendanceSummary as AttendanceSummaryData } from "@/features/attendance/queries";
 
 const statusMeta = [
@@ -18,7 +19,16 @@ export function AttendanceSummary({ summary }: { summary: AttendanceSummaryData 
 
   return (
     <Panel className="lg:col-span-7">
-      <SectionHeading eyebrow={`امروز · ${summary.date}`} title="وضعیت حضور مدرسه" description={`${numberFormat.format(summary.studentCount)} دانش‌آموز در ${numberFormat.format(summary.classroomCount)} کلاس؛ ${numberFormat.format(summary.periodCount)} زنگ امروز.`} action={<StatusBadge status={summary.pendingPeriodCount > 0 ? "pending" : "active"} />} />
+      <SectionHeading eyebrow={`امروز · ${formatPersianDate(summary.date)}`} title="وضعیت حضور مدرسه" description={
+          // The two student figures on this page are different facts: the ledger beside
+          // this card counts active enrollments, while this one counts students who have
+          // a status recorded *today*. Both were labelled "دانش‌آموز", so the same page
+          // read "۴ دانش‌آموز فعال" and "۰ دانش‌آموز در ۴ کلاس" and looked self-
+          // contradictory. Naming this one for what it measures is what tells them apart.
+          summary.periodCount === 0
+            ? `${numberFormat.format(summary.classroomCount)} کلاس در این مدرسه؛ امروز زنگی در برنامه نیست.`
+            : `${numberFormat.format(summary.studentCount)} دانش‌آموز امروز حضور و غیاب شده در ${numberFormat.format(summary.classroomCount)} کلاس؛ ${numberFormat.format(summary.periodCount)} زنگ امروز.`
+        } action={<StatusBadge status={summary.pendingPeriodCount > 0 ? "pending" : "active"} />} />
       {/* The periods a teacher could take right now, and the ones whose window has
           closed unregistered. The second is the one that costs the school a phone
           call tomorrow, so it is stated as a task rather than folded into a count. */}
@@ -40,7 +50,15 @@ export function AttendanceSummary({ summary }: { summary: AttendanceSummaryData 
             {statusMeta.map((item) => <div key={item.key}><div className="flex items-center gap-2 text-xs text-muted"><span className={`size-2 rounded-full ${item.color}`} aria-hidden="true" />{item.label}</div><p className="mt-1 text-lg font-black tabular-nums text-primary">{numberFormat.format(summary.counts[item.key])}</p></div>)}
           </div>
         </div>
-        <div className="border-s border-border ps-5 text-center sm:text-start"><p className="text-xs font-bold text-muted">نرخ حضور</p><p className="mt-1 text-4xl font-black tracking-tight text-primary tabular-nums">{numberFormat.format(presentPercent)}<span className="text-xl">٪</span></p><p className="mt-2 text-xs leading-5 text-muted">{summary.pendingPeriodCount > 0 ? `${numberFormat.format(summary.pendingPeriodCount)} زنگ هنوز ثبت نشده` : "ثبت امروز کامل شده است"}</p></div>
+        <div className="border-s border-border ps-5 text-center sm:text-start"><p className="text-xs font-bold text-muted">نرخ حضور</p><p className="mt-1 text-4xl font-black tracking-tight text-primary tabular-nums">{numberFormat.format(presentPercent)}<span className="text-xl">٪</span></p><p className="mt-2 text-xs leading-5 text-muted">
+            {summary.periodCount === 0
+              ? "امروز زنگی در برنامه نیست"
+              : summary.pendingPeriodCount > 0
+                ? `${numberFormat.format(summary.pendingPeriodCount)} زنگ هنوز ثبت نشده`
+                // "Complete" is only sayable once there was something to complete: with
+                // periods scheduled and none pending, every one of them has a register.
+                : "ثبت امروز کامل شده است"}
+          </p></div>
       </div>}
     </Panel>
   );

@@ -5,7 +5,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useTransition } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Input, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 import { Panel } from "@/components/ui/panel";
 import { formatPersianDateShort } from "@/lib/date";
 import { toPersianDigits } from "@/lib/jalali";
@@ -131,15 +132,21 @@ export function TeacherTable({
               </HeaderCell>
               <HeaderCell label="ساعت موظفی" sortField="personnel" sort={sort} dir={dir} onSort={sortBy} hideSort align="end" />
               <HeaderCell label="وضعیت" sortField="status" sort={sort} dir={dir} onSort={sortBy}>
-                <Select aria-label="فیلتر وضعیت" value={status ?? ""} onChange={(event) => updateParams({ status: event.target.value || null })} className="min-h-8 px-2 text-xs">
-                  <option value="">همه وضعیت‌ها</option>
-                  <option value="PENDING_REGISTRATION">در انتظار ثبت‌نام</option>
-                  <option value="PENDING_ADMIN_APPROVAL">در انتظار تأیید مدیر</option>
-                  <option value="AWAITING_HOURS">در انتظار تعیین ساعت موظفی</option>
-                  <option value="ACTIVE">فعال</option>
-                  <option value="REJECTED">رد‌شده</option>
-                  <option value="DEACTIVATED">غیرفعال</option>
-                </Select>
+                <SearchPicker
+                  label="فیلتر وضعیت"
+                  value={status ?? ""}
+                  onChange={(next) => updateParams({ status: next || null })}
+                  allLabel="همه وضعیت‌ها"
+                  className="min-w-[10rem]"
+                  options={[
+                    { value: "PENDING_REGISTRATION", label: "در انتظار ثبت‌نام" },
+                    { value: "PENDING_ADMIN_APPROVAL", label: "در انتظار تأیید مدیر" },
+                    { value: "AWAITING_HOURS", label: "در انتظار تعیین ساعت موظفی" },
+                    { value: "ACTIVE", label: "فعال" },
+                    { value: "REJECTED", label: "رد‌شده" },
+                    { value: "DEACTIVATED", label: "غیرفعال" },
+                  ]}
+                />
               </HeaderCell>
               <HeaderCell label="تأیید شماره همراه" sortField="verification" sort={sort} dir={dir} onSort={sortBy} hideSort />
               <th scope="col" className="px-5 py-3 text-end align-top font-bold">عملیات</th>
@@ -161,13 +168,13 @@ export function TeacherTable({
                       <Link href={`/teachers/${teacher.registrationId}`} className="text-xs text-muted hover:text-primary">در انتظار ثبت‌نام</Link>
                     )}
                   </td>
-                  <td className="px-4 py-4 text-end text-xs">
+                  <td className="px-4 py-4 text-end text-xs" dir="ltr">
                     <span dir="ltr" className="inline-block font-bold tabular-nums text-primary">{formatMobileForDisplay(teacher.phoneNumber)}</span>
                   </td>
-                  <td className="px-4 py-4 text-end text-xs text-muted">{teacher.personnelCode ?? "—"}</td>
+                  <td className="px-4 py-4 text-start text-muted">{teacher.personnelCode ?? "—"}</td>
                   <td className="px-4 py-4 text-end">
                     {teacher.requiredWeeklyHours === null ? (
-                      // Missing and zero read the same to the rule, so they read the
+                      // Missing and zero read the same to the rule, so they read the 
                       // same here: both mean the school has not said what the
                       // teacher owes, which is what blocks scheduling.
                       <Badge tone="warning">تعیین نشده</Badge>

@@ -4,7 +4,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 
 export function StudentFilters({ search = "", status = "", unenrolled = false, academicYearId = "" }: { search?: string; status?: string; unenrolled?: boolean; academicYearId?: string }) {
   const router = useRouter();
@@ -44,13 +45,20 @@ export function StudentFilters({ search = "", status = "", unenrolled = false, a
         <span className="sr-only">جست‌وجوی دانش‌آموز</span>
         <Input name="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="جست‌وجوی نام یا کد" />
       </label>
-      <Select name="status" value={selectedStatus} onChange={(event) => setSelectedStatus(event.target.value)} className="w-36">
-        <option value="">همه وضعیت‌ها</option>
-        <option value="ACTIVE">فعال</option>
-        <option value="WITHDRAWN">ترک‌تحصیل</option>
-        <option value="GRADUATED">فارغ‌التحصیل</option>
-        <option value="ARCHIVED">بایگانی‌شده</option>
-      </Select>
+      <div className="w-36 shrink-0">
+        <SearchPicker
+          label="وضعیت"
+          value={selectedStatus}
+          onChange={setSelectedStatus}
+          allLabel="همه وضعیت‌ها"
+          options={[
+            { value: "ACTIVE", label: "فعال" },
+            { value: "WITHDRAWN", label: "ترک‌تحصیل" },
+            { value: "GRADUATED", label: "فارغ‌التحصیل" },
+            { value: "ARCHIVED", label: "بایگانی‌شده" },
+          ]}
+        />
+      </div>
       <label className="flex shrink-0 items-center gap-2 rounded-xl border border-border px-3 text-xs font-bold text-primary">
         <input type="checkbox" checked={onlyUnenrolled} onChange={(event) => setOnlyUnenrolled(event.target.checked)} className="size-4" disabled={!academicYearId} />
         بدون ثبت‌نام سال فعال

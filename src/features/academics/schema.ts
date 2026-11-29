@@ -126,6 +126,39 @@ export const deleteClassroomSchema = z.object({
   classroomId: z.string().uuid(),
 });
 
+/**
+ * Editing a grade or a subject in place, and deleting one outright.
+ *
+ * Both catalogs already had create and archive; these add the other half. The delete
+ * schemas take only an id because the rule that decides whether a delete is allowed is
+ * a question about the school's own data — how many classes carry a grade, how many
+ * timetable hours carry a subject — and a caller cannot be trusted to answer it. The
+ * service counts, and refuses.
+ *
+ * A subject has no `sortOrder`: it is listed by name, so there is no order to correct
+ * and offering the field would invite a change that does nothing.
+ */
+export const updateGradeSchema = z.object({
+  gradeId: z.string().uuid(),
+  code: z.string().trim().min(1).max(32),
+  name: z.string().trim().min(1).max(120),
+  sortOrder: z.coerce.number().int().min(0).max(10000),
+});
+
+export const deleteGradeSchema = z.object({
+  gradeId: z.string().uuid(),
+});
+
+export const updateSubjectSchema = z.object({
+  subjectId: z.string().uuid(),
+  code: z.string().trim().min(1).max(32),
+  name: z.string().trim().min(1).max(120),
+});
+
+export const deleteSubjectSchema = z.object({
+  subjectId: z.string().uuid(),
+});
+
 export type UpdateSchoolConfigurationInput = z.infer<typeof updateSchoolConfigurationSchema>;
 export type UpdateSchoolStatusInput = z.infer<typeof updateSchoolStatusSchema>;
 export type CreateAcademicYearInput = z.infer<typeof createAcademicYearSchema>;
@@ -138,3 +171,7 @@ export type UpdateClassroomInput = z.infer<typeof updateClassroomSchema>;
 export type ClassroomSearchInput = z.infer<typeof classroomSearchSchema>;
 export type ClassroomTableFilter = z.infer<typeof classroomTableFilterSchema>;
 export type DeleteClassroomInput = z.infer<typeof deleteClassroomSchema>;
+export type UpdateGradeInput = z.infer<typeof updateGradeSchema>;
+export type DeleteGradeInput = z.infer<typeof deleteGradeSchema>;
+export type UpdateSubjectInput = z.infer<typeof updateSubjectSchema>;
+export type DeleteSubjectInput = z.infer<typeof deleteSubjectSchema>;

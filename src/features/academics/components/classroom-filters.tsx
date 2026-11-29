@@ -3,7 +3,8 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
-import { Input, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 
 /**
  * The class table's filters, one per column.
@@ -106,15 +107,14 @@ export function ClassroomFilters({
         />
       </div>
       <div className="grid min-w-0 flex-1 gap-2 text-xs font-bold text-primary sm:min-w-[10rem]">
-        <label htmlFor="classroom-filter-grade">پایه</label>
-        <Select
-          id="classroom-filter-grade"
+        <span>پایه</span>
+        <SearchPicker
+          label="پایه"
           value={gradeId}
-          onChange={(event) => write({ gradeId: event.target.value || null })}
-        >
-          <option value="">همه پایه‌ها</option>
-          {grades.map((grade) => <option key={grade.id} value={grade.id}>{grade.name}</option>)}
-        </Select>
+          onChange={(next) => write({ gradeId: next || null })}
+          allLabel="همه پایه‌ها"
+          options={grades.map((grade) => ({ value: grade.id, label: grade.name }))}
+        />
       </div>
       <div className="flex items-center gap-3 pb-1">
         {hasFilters ? (

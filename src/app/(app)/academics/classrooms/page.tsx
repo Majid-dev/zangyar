@@ -5,7 +5,8 @@ import { createClassroomAction } from "@/features/academics/actions";
 import { listAcademicYearsForContext, listClassroomsWithTeachersForContext, listGradesForContext } from "@/features/academics/queries";
 import { classroomTableFilterSchema } from "@/features/academics/schema";
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
-import { Field, Input, Select } from "@/components/ui/field";
+import { Field, Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 import { Panel, SectionHeading } from "@/components/ui/panel";
 import { ClassroomRowMenu } from "@/features/academics/components/classroom-actions";
 import { ClassroomFilters } from "@/features/academics/components/classroom-filters";
@@ -82,16 +83,10 @@ export default async function ClassroomsPage({ searchParams }: { searchParams: P
           ) : (
             <ActionForm action={createClassroomAction} className="mt-5 grid gap-4">
               <Field label="سال تحصیلی" name="academicYearId">
-                <Select name="academicYearId" required defaultValue="">
-                  <option value="" disabled>انتخاب سال تحصیلی</option>
-                  {openYears.map((year) => <option key={year.id} value={year.id}>{year.name} [{year.code}]</option>)}
-                </Select>
+                <SearchPicker label="سال تحصیلی" name="academicYearId" required placeholder="انتخاب سال تحصیلی" options={openYears.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))} />
               </Field>
               <Field label="پایه" name="gradeId">
-                <Select name="gradeId" required defaultValue="">
-                  <option value="" disabled>انتخاب پایه</option>
-                  {grades.map((grade) => <option key={grade.id} value={grade.id}>{grade.name}</option>)}
-                </Select>
+                <SearchPicker label="پایه" name="gradeId" required placeholder="انتخاب پایه" options={grades.map((grade) => ({ value: grade.id, label: grade.name }))} />
               </Field>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="کد کلاس" name="code"><Input name="code" placeholder="A" required dir="ltr" className="text-start" /></Field>

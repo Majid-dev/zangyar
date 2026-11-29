@@ -49,7 +49,7 @@ export default async function DashboardPage() {
         <>
           <div className="mt-6 grid gap-4 lg:grid-cols-12">
             <SchoolAttendanceLedger overview={data.overview} date={data.date} />
-            <SchoolAttentionList items={data.attention} date={data.date} />
+            <SchoolAttentionList items={data.attention} date={data.date} scheduledPeriodCount={data.overview.scheduledPeriodCount} submittedCount={data.overview.submittedCount} />
           </div>
 
           <div className="mt-4 grid gap-4 lg:grid-cols-12">
@@ -82,7 +82,7 @@ export default async function DashboardPage() {
 
           <div className="mt-4 grid gap-4 lg:grid-cols-12">
             <div className="lg:col-span-7">
-              <ActivityFeed date={formatPersianDate(data.date)} pendingPeriodCount={data.teacherOverview.pendingPeriodCount + data.teacherOverview.missingPeriodCount} />
+              <ActivityFeed activities={data.activities} />
             </div>
             <div className="lg:col-span-5">
               <QuickActions pendingPeriodCount={data.teacherOverview.pendingPeriodCount + data.teacherOverview.missingPeriodCount} isAdmin={false} />

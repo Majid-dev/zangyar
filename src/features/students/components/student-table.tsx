@@ -5,7 +5,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useTransition } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Input, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 import { Panel } from "@/components/ui/panel";
 import type { StudentListFilter } from "../schema";
 import type { StudentListRow } from "../queries";
@@ -113,18 +114,17 @@ export function StudentTable({
                 <TextFilter label="کد دانش‌آموزی" placeholder="کد" value={admission} onSubmit={(value) => updateParams({ admission: value || null })} />
               </HeaderCell>
               <HeaderCell label="کلاس" align="start" sortField="classroom" sort={sort} dir={dir} onSort={sortBy}>
-                <Select
-                  aria-label="فیلتر کلاس"
+                <SearchPicker
+                  label="فیلتر کلاس"
                   value={classroomId ?? ""}
                   // Choosing a class is itself the enrollment filter, so it clears
                   // the "not enrolled" flag and the year pin: leaving either behind
                   // would combine into "students NOT in the chosen class".
-                  onChange={(event) => updateParams({ classroomId: event.target.value || null, unenrolled: null, academicYearId: null })}
-                  className="min-h-8 px-2 text-xs"
-                >
-                  <option value="">همه کلاس‌ها</option>
-                  {classrooms.map((classroom) => <option key={classroom.id} value={classroom.id}>{classroom.name}</option>)}
-                </Select>
+                  onChange={(next) => updateParams({ classroomId: next || null, unenrolled: null, academicYearId: null })}
+                  allLabel="همه کلاس‌ها"
+                  className="min-w-[9rem]"
+                  options={classrooms.map((classroom) => ({ value: classroom.id, label: classroom.name }))}
+                />
                 <label className={`mt-1.5 flex items-center gap-1 text-[10px] font-normal text-muted ${activeYearId ? "" : "opacity-60"}`}>
                   <input type="checkbox" checked={unenrolled} disabled={!activeYearId} onChange={(event) => updateParams({ unenrolled: event.target.checked ? "true" : null, academicYearId: event.target.checked ? activeYearId ?? null : null, classroomId: null })} className="size-3.5" />
                   بدون ثبت‌نام سال فعال
@@ -134,13 +134,19 @@ export function StudentTable({
                 <TextFilter label="نام ولی" placeholder="نام ولی" value={guardian} onSubmit={(value) => updateParams({ guardian: value || null })} />
               </HeaderCell>
               <HeaderCell label="وضعیت" align="start" sortField="status" sort={sort} dir={dir} onSort={sortBy}>
-                <Select aria-label="فیلتر وضعیت" value={status ?? ""} onChange={(event) => updateParams({ status: event.target.value || null })} className="min-h-8 px-2 text-xs">
-                  <option value="">همه وضعیت‌ها</option>
-                  <option value="ACTIVE">فعال</option>
-                  <option value="WITHDRAWN">ترک‌تحصیل</option>
-                  <option value="GRADUATED">فارغ‌التحصیل</option>
-                  <option value="ARCHIVED">بایگانی‌شده</option>
-                </Select>
+                <SearchPicker
+                  label="فیلتر وضعیت"
+                  value={status ?? ""}
+                  onChange={(next) => updateParams({ status: next || null })}
+                  allLabel="همه وضعیت‌ها"
+                  className="min-w-[9rem]"
+                  options={[
+                    { value: "ACTIVE", label: "فعال" },
+                    { value: "WITHDRAWN", label: "ترک‌تحصیل" },
+                    { value: "GRADUATED", label: "فارغ‌التحصیل" },
+                    { value: "ARCHIVED", label: "بایگانی‌شده" },
+                  ]}
+                />
               </HeaderCell>
               <th scope="col" className="px-5 py-3 text-end align-top font-bold">عملیات</th>
             </tr>

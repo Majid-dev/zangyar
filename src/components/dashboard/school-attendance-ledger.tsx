@@ -7,6 +7,7 @@ import {
   ATTENDANCE_OCCURRENCE_LABELS,
   type AttendanceOccurrenceState,
 } from "@/features/attendance/window";
+import { formatPersianDate } from "@/lib/date";
 import { toPersianDigits } from "@/lib/jalali";
 
 const numberFormat = new Intl.NumberFormat("fa-IR");
@@ -33,6 +34,12 @@ const stateTone: Record<AttendanceOccurrenceState, "success" | "warning" | "dang
  */
 export function SchoolAttendanceLedger({ overview, date }: { overview: SchoolOverview; date: string }) {
   const total = overview.submittedCount + overview.pendingCount + overview.missingCount;
+  // Two different facts that the same word was being used for. `total` is the registers
+  // the school has recorded against — occurrences still owed — while this is whether the
+  // day had any periods at all. Reading "no registers" as "no schedule" is what let this
+  // card report that nothing was scheduled while the summary beside it counted four
+  // periods for the same day.
+  const scheduledPeriodCount = overview.scheduledPeriodCount;
   const settledPercent = total === 0 ? 0 : Math.round((overview.submittedCount / total) * 100);
   const segments = [
     { key: "submitted", label: "ثبت‌شده", value: overview.submittedCount, color: "bg-secondary" },
@@ -43,19 +50,32 @@ export function SchoolAttendanceLedger({ overview, date }: { overview: SchoolOve
   return (
     <Panel className="lg:col-span-8">
       <SectionHeading
-        eyebrow={`امروز · ${date}`}
+        eyebrow={`امروز · ${formatPersianDate(date)}`}
         title="دفتر ثبت امروز"
         description={
-          total === 0
+          scheduledPeriodCount === 0
             ? "برای امروز زنگی در برنامه مدرسه ثبت نشده است."
-            : `${numberFormat.format(total)} زنگ امروز؛ ${numberFormat.format(overview.submittedCount)} ثبت‌شده و ${numberFormat.format(overview.pendingCount + overview.missingCount)} باقی‌مانده.`
+            : total === 0
+              // Periods exist and none has been registered: the day is owed, not empty.
+              ? `${numberFormat.format(scheduledPeriodCount)} زنگ امروز در برنامه است و هنوز هیچ‌کدام ثبت نشده.`
+              // Counted against the schedule rather than from the pending and missing
+              // states, which describe only the periods already owed. A period whose bell
+              // has not rung is neither, and leaving it out made the sentence read
+              // "۲ ثبت‌شده و ۰ باقی‌مانده" for a four-period day.
+              : `${numberFormat.format(scheduledPeriodCount)} زنگ امروز؛ ${numberFormat.format(overview.submittedCount)} ثبت‌شده و ${numberFormat.format(scheduledPeriodCount - overview.submittedCount)} بدون ثبت.`
         }
-        action={<Badge tone={overview.missingCount > 0 ? "danger" : overview.pendingCount > 0 ? "warning" : "success"}>{numberFormat.format(settledPercent)}٪ ثبت‌شده</Badge>}
+        action={<Badge tone={overview.missingCount > 0 ? "danger" : overview.pendingCount > 0 ? "warning" : scheduledPeriodCount === 0 ? "neutral" : "success"}>
+          {scheduledPeriodCount === 0 ? "زنگی نیست" : `${numberFormat.format(settledPercent)}٪ ثبت‌شده`}
+        </Badge>}
       />
 
-      {total === 0 ? (
+      {scheduledPeriodCount === 0 ? (
         <p className="mt-6 rounded-xl bg-sage/60 p-5 text-sm leading-7 text-muted">
           برنامه هفتگی این مدرسه برای امروز زنگی ندارد. اگر انتظار دارید امروز کلاس برگزار شود، برنامه هفتگی را از بخش ساختار آموزشی بررسی کنید.
+        </p>
+      ) : total === 0 ? (
+        <p className="mt-6 rounded-xl bg-sage/60 p-5 text-sm leading-7 text-muted">
+          برای امروز {numberFormat.format(scheduledPeriodCount)} زنگ در برنامه است، اما هنوز حضوری ثبت نشده. با آغاز هر زنگ، ثبت آن از صفحه حضور و غیاب ممکن می‌شود.
         </p>
       ) : (
         <>
@@ -102,13 +122,35 @@ export function SchoolAttendanceLedger({ overview, date }: { overview: SchoolOve
  * past its deadline first — because that is the order the work should be done in, and
  * each entry says which state it is in rather than relying on colour alone.
  */
-export function SchoolAttentionList({ items, date }: { items: DashboardAttentionItem[]; date: string }) {
+export function SchoolAttentionList({
+  items,
+  date,
+  scheduledPeriodCount,
+  submittedCount,
+}: {
+  items: DashboardAttentionItem[];
+  date: string;
+  scheduledPeriodCount: number;
+  submittedCount: number;
+}) {
+  // An empty list has three causes, and they are three different statements. Nothing is
+  // owed right now if the day is empty, if every register is taken, or — the case this
+  // was getting wrong — if the remaining periods have not had their bell yet. Announcing
+  // that every register is complete, to a school whose registers are all still ahead of
+  // it, is a claim about work that has not happened.
+  const nothingRecordedYet = scheduledPeriodCount - submittedCount;
   return (
     <Panel className="lg:col-span-4">
       <SectionHeading eyebrow="نیازمند اقدام" title="زنگ‌های باقی‌مانده" />
       {items.length === 0 ? (
         <p className="mt-5 rounded-xl bg-sage/60 p-4 text-sm leading-7 text-muted">
-          همه زنگ‌های امروز ثبت شده‌اند. برای امروز کاری باقی نمانده است.
+          {scheduledPeriodCount === 0
+            ? "برای امروز زنگی در برنامه نیست، بنابراین کاری برای پیگیری وجود ندارد."
+            : nothingRecordedYet <= 0
+              ? "همه زنگ‌های امروز ثبت شده‌اند. برای امروز کاری باقی نمانده است."
+              // Periods are scheduled and unregistered, but none is owed yet: the day has
+              // not reached them. Saying so is different from saying they are done.
+              : `${numberFormat.format(nothingRecordedYet)} زنگ امروز هنوز آغاز نشده است؛ با رسیدن زمان هر زنگ، ثبت آن در همین فهرست نمایش داده می‌شود.`}
         </p>
       ) : (
         <ul className="mt-4 divide-y divide-border">

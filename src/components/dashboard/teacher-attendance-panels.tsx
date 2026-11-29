@@ -4,6 +4,8 @@ import { Panel, SectionHeading } from "@/components/ui/panel";
 import { Badge } from "@/components/ui/badge";
 import type { DashboardSlotSummary, TeacherOverview } from "@/features/dashboard/queries";
 import { ATTENDANCE_OCCURRENCE_LABELS, type AttendanceOccurrenceState } from "@/features/attendance/window";
+import { attendanceCompletion, attendanceCompletionBadge, attendanceCompletionLabel } from "@/features/dashboard/attendance-completion";
+import { formatPersianDate } from "@/lib/date";
 import { toPersianDigits } from "@/lib/jalali";
 
 const numberFormat = new Intl.NumberFormat("fa-IR");
@@ -37,7 +39,21 @@ function clock(time: string) {
  * handed them — so there is no school-wide figure here to mistake for their own.
  */
 export function TeacherDayPanel({ overview, slots, date }: { overview: TeacherOverview; slots: DashboardSlotSummary[]; date: string }) {
-  const outstanding = overview.pendingPeriodCount + overview.missingPeriodCount;
+  // What the teacher has actually recorded, counted from saved registers rather than
+  // from the clock: `overview.submittedPeriodCount` counts occurrences whose *window*
+  // reports SUBMITTED, which is also the state of a register taken by anyone, and a
+  // period whose bell has not rung is not evidence that nothing was done. The rule
+  // itself lives in `attendanceCompletion`, so the empty, not-recorded, partial, and
+  // complete cases are one readable function with their own tests rather than a chain of
+  // ternaries here that nothing can exercise directly.
+  const recorded = overview.recordedPeriodCount;
+  const total = slots.length;
+  const remaining = Math.max(total - recorded, 0);
+  const completion = attendanceCompletion({ recorded, total });
+  const badge = attendanceCompletionBadge({
+    state: completion, missing: overview.missingPeriodCount, remaining,
+    format: (value: number) => numberFormat.format(value),
+  });
   const ordered = [...slots].sort((left, right) =>
     STATE_ORDER.indexOf(left.state) - STATE_ORDER.indexOf(right.state)
     || left.startTime.localeCompare(right.startTime));
@@ -45,18 +61,10 @@ export function TeacherDayPanel({ overview, slots, date }: { overview: TeacherOv
   return (
     <Panel className="lg:col-span-7">
       <SectionHeading
-        eyebrow={`امروز · ${date}`}
-        title={outstanding === 0 && slots.length > 0 ? "برنامه امروز شما" : "زنگ‌هایی که باید ثبت کنید"}
-        description={
-          slots.length === 0
-            ? "برای امروز زنگی در برنامه شما نیست."
-            : outstanding === 0
-              ? `هر ${numberFormat.format(slots.length)} زنگ امروز شما ثبت شده است.`
-              : `${numberFormat.format(outstanding)} زنگ از ${numberFormat.format(slots.length)} زنگ امروز شما هنوز ثبت نشده است.`
-        }
-        action={<Badge tone={overview.missingPeriodCount > 0 ? "danger" : outstanding > 0 ? "warning" : "success"}>
-          {overview.missingPeriodCount > 0 ? `${numberFormat.format(overview.missingPeriodCount)} از مهلت گذشته` : outstanding > 0 ? `${numberFormat.format(outstanding)} باقی‌مانده` : "کامل"}
-        </Badge>}
+        eyebrow={`امروز · ${formatPersianDate(date)}`}
+        title={completion === "COMPLETE" ? "برنامه امروز شما" : "زنگ‌هایی که باید ثبت کنید"}
+        description={attendanceCompletionLabel({ recorded, total, format: (value: number) => numberFormat.format(value) })}
+        action={<Badge tone={badge.tone}>{badge.label}</Badge>}
       />
 
       {slots.length === 0 ? (
@@ -125,7 +133,7 @@ export function TeacherSummaryPanel({ overview }: { overview: TeacherOverview })
         </div>
         <div className="rounded-xl bg-sage/60 p-4">
           <p className="text-xs text-muted">ثبت‌شده</p>
-          <p className="mt-1 text-2xl font-black tabular-nums text-secondary">{numberFormat.format(overview.submittedPeriodCount)}</p>
+          <p className="mt-1 text-2xl font-black tabular-nums text-secondary">{numberFormat.format(overview.recordedPeriodCount)}</p>
         </div>
         <div className="rounded-xl bg-sage/60 p-4">
           <p className="text-xs text-muted">در انتظار ثبت</p>

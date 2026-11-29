@@ -9,7 +9,8 @@ import { setTeacherWeeklyHoursAction } from "@/features/scheduling/actions";
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/field";
+import { Field, Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 import { Panel, SectionHeading } from "@/components/ui/panel";
 import { toPersianDigits } from "@/lib/jalali";
 
@@ -53,9 +54,7 @@ export default async function TeacherHoursPage({ searchParams }: { searchParams:
         <form method="get" className="flex flex-wrap items-end gap-3">
           <div className="min-w-56">
             <Field label="سال تحصیلی" name="academicYearId">
-              <Select name="academicYearId" defaultValue={selectedYear?.id ?? ""}>
-                {years.map((year) => <option key={year.id} value={year.id}>{year.name} [{year.code}]</option>)}
-              </Select>
+              <SearchPicker label="سال تحصیلی" name="academicYearId" defaultValue={selectedYear?.id ?? ""} options={years.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))} />
             </Field>
           </div>
           <Button type="submit" variant="secondary">نمایش گزارش</Button>
@@ -122,15 +121,10 @@ export default async function TeacherHoursPage({ searchParams }: { searchParams:
             ) : (
               <ActionForm action={setTeacherWeeklyHoursAction} className="mt-5 grid gap-4">
                 <Field label="سال تحصیلی" name="academicYearId">
-                  <Select name="academicYearId" required defaultValue={selectedYear.id}>
-                    {schedulable.map((year) => <option key={year.id} value={year.id}>{year.name} [{year.code}]</option>)}
-                  </Select>
+                  <SearchPicker label="سال تحصیلی" name="academicYearId" required defaultValue={selectedYear.id} options={schedulable.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))} />
                 </Field>
                 <Field label="دبیر" name="teacherMembershipId">
-                  <Select name="teacherMembershipId" required defaultValue="">
-                    <option value="" disabled>انتخاب دبیر</option>
-                    {teachers.map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.userName}</option>)}
-                  </Select>
+                  <SearchPicker label="دبیر" name="teacherMembershipId" required placeholder="انتخاب دبیر" options={teachers.map((teacher) => ({ value: teacher.id, label: teacher.userName }))} />
                 </Field>
                 <Field label="ساعت موظفی هفتگی" name="requiredWeeklyHours">
                   <Input name="requiredWeeklyHours" type="number" min="0" max="60" required dir="ltr" className="text-start" />

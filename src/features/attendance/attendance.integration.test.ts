@@ -9,6 +9,7 @@ import {
   academicYears,
   attendanceRecords,
   attendanceSessions,
+  auditLogs,
   classrooms,
   enrollments,
   grades,
@@ -30,6 +31,7 @@ import { getTeacherHourReportForContext } from "@/features/scheduling/queries";
 import { resolveApplicableShift, schoolDayOfWeek } from "@/features/scheduling/week";
 import { getAttendanceWorkspaceForContext, listAttendanceSlotsForContext } from "./queries";
 import { submitAttendanceForContext } from "./services";
+import { getDashboardDataForContext } from "@/features/dashboard/queries";
 
 config({ path: ".env.local" });
 const canRun = Boolean(process.env.DATABASE_URL && process.env.RUN_DB_INTEGRATION_TESTS === "1");
@@ -658,5 +660,143 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     expect(periods.map((period) => period.ordinal).sort((left, right) => left - right)).toEqual([1, 2]);
     expect(periodOneId).toBe(periods[0].id);
     expect(periodTwoId).toBe(periods[1].id);
+  });
+  /**
+   * A school whose day is the same on every date, for testing the dashboard.
+   *
+   * The dashboard answers for *today* and takes no date, so a fixture tied to one
+   * weekday would make its tests pass or fail with the calendar. This school operates
+   * every day, its single period runs all day, and one teacher holds it — so "there are
+   * periods and none of them is recorded" is true whenever the suite runs.
+   */
+  async function buildDailyTeacherSchool(suffix: string) {
+    const db = getDb();
+    const [school] = await db.insert(schools).values({ slug: `phase6-daily-${suffix}-${crypto.randomUUID()}`, name: "Daily School" }).returning();
+    const userId = `phase6-daily-${suffix}-${crypto.randomUUID()}`;
+    await db.insert(users).values({ id: userId, name: "دبیر روزانه", email: `${userId}@example.com`, emailVerified: true });
+    const [membership] = await db.insert(schoolMemberships).values({ schoolId: school.id, userId, role: "TEACHER", status: "ACTIVE" }).returning();
+    const [year] = await db.insert(academicYears).values({
+      schoolId: school.id, code: "1405", name: "سال", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE",
+    }).returning();
+    const [grade] = await db.insert(grades).values({ schoolId: school.id, code: "G1", name: "پایه" }).returning();
+    const [classroom] = await db.insert(classrooms).values({
+      schoolId: school.id, academicYearId: year.id, gradeId: grade.id, code: "A", name: "کلاس روزانه",
+    }).returning();
+    const [student] = await db.insert(students).values({ schoolId: school.id, admissionNumber: "1", firstName: "رها", lastName: "روزانه" }).returning();
+    const [enrollment] = await db.insert(enrollments).values({
+      schoolId: school.id, studentId: student.id, academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23",
+    }).returning();
+    // Every weekday, a morning shift, and a 30-minute grace after the bell.
+    await db.insert(schoolOperatingDays).values([1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({ schoolId: school.id, dayOfWeek })));
+    // A full day of grace, so every period today is still open whenever the suite runs.
+    // With a short window the helper was itself clock-dependent: a period whose deadline
+    // passed while the tests were running stopped being submittable, and the tests that
+    // use this school failed for a reason that had nothing to do with what they assert.
+    await db.insert(schoolSettings).values({ schoolId: school.id, attendanceSubmissionMinutes: 1440, shiftType: "MORNING" });
+    // Six windows across the day, so at least two are always behind the clock whatever
+    // hour the suite runs — the partial case needs a day with several periods in it.
+    const periods = await Promise.all([
+      ["00:00:00", "02:00:00"], ["02:00:00", "04:00:00"], ["04:00:00", "06:00:00"],
+      ["06:00:00", "08:00:00"], ["08:00:00", "10:00:00"], ["10:00:00", "23:59:00"],
+    ].map(([startTime, endTime], index) => db.insert(schoolPeriods).values({
+      schoolId: school.id, ordinal: index + 1, startTime, endTime,
+    }).returning()));
+    const [subject] = await db.insert(subjects).values({ schoolId: school.id, code: "ALL", name: "همه" }).returning();
+    const dayRows = [];
+    for (const dayOfWeek of [1, 2, 3, 4, 5, 6, 7]) {
+      for (const [index, period] of periods.entries()) {
+        dayRows.push({
+          schoolId: school.id, academicYearId: year.id, classroomId: classroom.id, periodId: period[0].id,
+          dayOfWeek, hourIndex: 1, subjectId: subject.id, teacherMembershipId: membership.id,
+          // Only the first five are scheduled; the last is left empty so the day is not
+          // maximally full whatever the clock says.
+          status: index < 5 ? "ACTIVE" as const : "ARCHIVED" as const,
+        });
+      }
+    }
+    await db.insert(timetableEntries).values(dayRows);
+    return {
+      teacherContext: {
+        membershipId: membership.id, schoolId: school.id, userId, role: "TEACHER" as const, school,
+        enrollmentId: enrollment.id,
+      },
+    };
+  }
+
+  it("counts recorded periods from registers, not from the timetable or the clock", async () => {
+    // A school of its own, because the dashboard has no date parameter — it answers for
+    // *today* — and a fixture whose timetable covers one weekday would make this test
+    // pass or fail depending on the day it runs. This school operates every day and its
+    // period meets every day, so the case under test is the same on any date.
+    const { teacherContext } = await buildDailyTeacherSchool("counts");
+
+    // Before any register exists: periods are offered, none recorded. This is exactly
+    // the state the dashboard used to report as though the whole day were complete.
+    const before = await getDashboardDataForContext(teacherContext);
+    const assigned = before.teacherOverview!.assignedPeriodCount;
+    expect(assigned).toBeGreaterThan(0);
+    expect(before.teacherOverview!.recordedPeriodCount).toBe(0);
+    // The distinction the panel turns on: a period's window state says what the clock is
+    // doing, and only a saved register says what the teacher did.
+    expect(before.activities).toHaveLength(0);
+
+    const slot = before.slots[0];
+    await submitAttendanceForContext(teacherContext, {
+      classroomId: slot.classroomId, periodId: slot.periodId, businessDate: before.date,
+      records: [{ enrollmentId: teacherContext.enrollmentId, status: "PRESENT" }],
+    });
+
+    const after = await getDashboardDataForContext(teacherContext);
+    expect(after.teacherOverview!.recordedPeriodCount).toBe(1);
+    // Partial, never complete, while the day holds more than the one period recorded.
+    expect(after.teacherOverview!.recordedPeriodCount).toBeLessThan(assigned);
+    expect(after.activities.length).toBe(1);
+    expect(after.activities[0].title).toContain("ثبت شد");
+    expect(after.activities[0].title).toContain(before.date);
+  });
+
+  it("logs a first submission as its own action, and never invents one", async () => {
+    // The zero, partial, and complete *rules* are unit-tested directly in
+    // `attendance-completion.test.ts`, because reaching "complete" here would mean
+    // submitting periods whose bell has not rung — which the service refuses, at any
+    // hour — so a test that drove for it would only be re-testing the clock.
+    //
+    // What this covers is the evidence underneath those rules: that taking a register
+    // leaves a row in the log, that the row is distinguishable from a correction, and
+    // that a membership which has done nothing has nothing.
+    const db = getDb();
+    const { teacherContext } = await buildDailyTeacherSchool("logs");
+
+    const before = await getDashboardDataForContext(teacherContext);
+    expect(before.activities).toHaveLength(0);
+    const slot = before.slots[0];
+    await submitAttendanceForContext(teacherContext, {
+      classroomId: slot.classroomId, periodId: slot.periodId, businessDate: before.date,
+      records: [{ enrollmentId: teacherContext.enrollmentId, status: "PRESENT" }],
+    });
+
+    const [event] = await db.select().from(auditLogs).where(and(
+      eq(auditLogs.schoolId, teacherContext.schoolId),
+      eq(auditLogs.action, "ATTENDANCE_SUBMITTED"),
+    ));
+    expect(event).toBeDefined();
+    // A first submission carries no previous status, which is what tells it apart from a
+    // correction in the same log. Before this change only a *change* was audited, so the
+    // act of taking a register left no trace and a feed built from the log could only
+    // ever report corrections.
+    expect(event.metadata).toMatchObject({ previousStatus: null, status: "PRESENT" });
+    expect(event.actorMembershipId).toBe(teacherContext.membershipId);
+
+    // A re-submission in which nothing changed writes nothing further: the feed must not
+    // accumulate entries for operations that altered no record.
+    await submitAttendanceForContext(teacherContext, {
+      classroomId: slot.classroomId, periodId: slot.periodId, businessDate: before.date,
+      records: [{ enrollmentId: teacherContext.enrollmentId, status: "PRESENT" }],
+    });
+    const repeats = await db.select().from(auditLogs).where(and(
+      eq(auditLogs.schoolId, teacherContext.schoolId),
+      eq(auditLogs.action, "ATTENDANCE_SUBMITTED"),
+    ));
+    expect(repeats).toHaveLength(1);
   });
 });

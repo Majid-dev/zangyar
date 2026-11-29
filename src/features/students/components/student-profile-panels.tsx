@@ -5,7 +5,8 @@ import { useState, useTransition } from "react";
 import { ActionFeedback, ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/field";
+import { Field, Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 import { JalaliDatePicker } from "@/components/ui/jalali-date-picker";
 import { GuardianRelationshipField } from "./guardian-relationship-field";
 import type { ActionState } from "@/lib/actions/result";
@@ -281,8 +282,8 @@ export function EnrollmentPanel({ studentId, years, classrooms, enrollments, act
         ) : (
           <ActionForm action={createEnrollmentAction} className="mt-4 grid gap-3 sm:grid-cols-2">
             <input type="hidden" name="studentId" value={studentId} />
-            <Field label="سال تحصیلی"><Select name="academicYearId" value={yearId} onChange={(event) => setYearId(event.target.value)} required><option value="">انتخاب سال</option>{years.map((year) => <option key={year.id} value={year.id}>{year.name} [{year.code}]</option>)}</Select></Field>
-            <Field label="کلاس"><Select name="classroomId" required disabled={!yearId}><option value="">{yearId ? "انتخاب کلاس" : "ابتدا سال را انتخاب کنید"}</option>{options.map((classroom) => <option key={classroom.id} value={classroom.id}>{classroom.name}</option>)}</Select></Field>
+            <Field label="سال تحصیلی"><SearchPicker label="سال تحصیلی" name="academicYearId" value={yearId} onChange={setYearId} required allLabel="انتخاب سال" options={years.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))} /></Field>
+            <Field label="کلاس"><SearchPicker label="کلاس" name="classroomId" required disabled={!yearId} allLabel={yearId ? "انتخاب کلاس" : "ابتدا سال را انتخاب کنید"} options={options.map((classroom) => ({ value: classroom.id, label: classroom.name }))} /></Field>
             <Field label="تاریخ شروع"><JalaliDatePicker name="startDate" required /></Field>
             <Field label="تاریخ پایان" hint="اختیاری"><JalaliDatePicker name="endDate" /></Field>
             <div className="sm:col-span-2"><SubmitButton size="sm" pendingLabel="در حال ثبت‌نام…">ثبت‌نام</SubmitButton></div>

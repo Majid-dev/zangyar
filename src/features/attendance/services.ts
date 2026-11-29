@@ -362,16 +362,27 @@ export async function submitAttendanceForContext(
         status: savedRecord.status,
         adminEditedAt: savedRecord.adminEditedAt?.toISOString() ?? null,
       });
-      if (previous && previous.status !== record.status) {
+      // A first submission is audited too. Before this, only a *change* to an existing
+      // record wrote an event, so "the register was taken" — the one fact the
+      // dashboard's activity feed needs — left no trace anywhere, and a feed built from
+      // the log could only ever report corrections. A re-submission in which a
+      // student's status did not change writes nothing, because nothing changed.
+      if (!previous || previous.status !== record.status) {
         await writeAuditEvent(tx, {
           schoolId: context.schoolId,
           actorUserId: context.userId,
           actorMembershipId: context.membershipId,
-          action: isAdminEdit ? "ATTENDANCE_CORRECTED_BY_ADMIN" : "ATTENDANCE_CORRECTED",
+          action: !previous
+            ? "ATTENDANCE_SUBMITTED"
+            : isAdminEdit
+              ? "ATTENDANCE_CORRECTED_BY_ADMIN"
+              : "ATTENDANCE_CORRECTED",
           entityType: "ATTENDANCE_RECORD",
           entityId: savedRecord.id,
           metadata: {
-            previousStatus: previous.status,
+            // Absent on a first submission, which is what makes the three actions
+            // distinguishable in the log rather than told apart by a null.
+            previousStatus: previous?.status ?? null,
             status: record.status,
             businessDate: input.businessDate,
             periodId: row.period.id,
@@ -379,7 +390,7 @@ export async function submitAttendanceForContext(
             // The teacher the register belonged to, so the trail still says whose
             // submission was overridden after `recordedByMembershipId` stops being
             // the last writer.
-            recordedByMembershipId: previous.recordedByMembershipId,
+            recordedByMembershipId: previous?.recordedByMembershipId ?? savedRecord.recordedByMembershipId,
           },
         });
       }

@@ -14,9 +14,13 @@ import {
   createGradeSchema,
   createSubjectSchema,
   deleteClassroomSchema,
+  deleteGradeSchema,
+  deleteSubjectSchema,
   transitionAcademicYearSchema,
   updateClassroomSchema,
+  updateGradeSchema,
   updateSchoolConfigurationSchema,
+  updateSubjectSchema,
   updateSchoolStatusSchema,
 } from "./schema";
 import {
@@ -28,9 +32,13 @@ import {
   createGrade,
   createSubject,
   deleteClassroom,
+  deleteGrade,
+  deleteSubject,
   transitionAcademicYear,
   updateClassroom,
+  updateGrade,
   updateSchoolConfiguration,
+  updateSubject,
   updateSchoolStatus,
 } from "./services";
 
@@ -152,4 +160,36 @@ export async function deleteClassroomAction(_previous: unknown, formData: FormDa
     revalidatePath("/dashboard");
     return result;
   }, "کلاس حذف شد.");
+}
+
+export async function updateGradeAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await updateGrade({ headers: await headers(), input: updateGradeSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "پایه ویرایش شد.");
+}
+
+export async function deleteGradeAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await deleteGrade({ headers: await headers(), input: deleteGradeSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "پایه حذف شد.");
+}
+
+export async function updateSubjectAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await updateSubject({ headers: await headers(), input: updateSubjectSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "درس ویرایش شد.");
+}
+
+export async function deleteSubjectAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await deleteSubject({ headers: await headers(), input: deleteSubjectSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "درس حذف شد.");
 }

@@ -28,8 +28,12 @@ import {
   createGradeSchema,
   createSubjectSchema,
   deleteClassroomSchema,
+  deleteGradeSchema,
+  deleteSubjectSchema,
   transitionAcademicYearSchema,
   updateClassroomSchema,
+  updateGradeSchema,
+  updateSubjectSchema,
   updateSchoolConfigurationSchema,
   updateSchoolStatusSchema,
   type ArchiveCatalogItemInput,
@@ -38,8 +42,12 @@ import {
   type CreateGradeInput,
   type CreateSubjectInput,
   type DeleteClassroomInput,
+  type DeleteGradeInput,
+  type DeleteSubjectInput,
   type TransitionAcademicYearInput,
   type UpdateClassroomInput,
+  type UpdateGradeInput,
+  type UpdateSubjectInput,
   type UpdateSchoolConfigurationInput,
   type UpdateSchoolStatusInput,
 } from "./schema";
@@ -480,3 +488,153 @@ export async function deleteClassroom(options: { headers: Headers; input: Delete
     return deleted;
   });
 }
+
+/**
+ * Change a grade in place.
+ *
+ * The code is unique per school, so a rename onto an existing code is rejected by the
+ * database rather than needing a pre-check that would race with a concurrent write.
+ * The `sortOrder` is editable because it is what the grade lists are ordered by, and a
+ * catalogue that cannot be reordered is one an administrator has to work around.
+ */
+export async function updateGrade(options: { headers: Headers; input: UpdateGradeInput }) {
+  const context = await requireOperationalAdmin(options.headers);
+  const input = updateGradeSchema.parse(options.input);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(grades).where(and(
+      eq(grades.id, input.gradeId), eq(grades.schoolId, context.schoolId), eq(grades.status, "ACTIVE"),
+    )).limit(1);
+    if (!existing) throw new Error("Grade not found.");
+
+    const [grade] = await tx.update(grades).set({
+      code: input.code, name: input.name, sortOrder: input.sortOrder, updatedAt: new Date(),
+    }).where(and(eq(grades.id, existing.id), eq(grades.schoolId, context.schoolId))).returning();
+
+    await writeAuditEvent(tx, {
+      schoolId: context.schoolId, actorUserId: context.userId, actorMembershipId: context.membershipId,
+      action: "GRADE_UPDATED", entityType: "GRADE", entityId: grade.id,
+      metadata: {
+        before: { code: existing.code, name: existing.name, sortOrder: existing.sortOrder },
+        after: { code: grade.code, name: grade.name, sortOrder: grade.sortOrder },
+      },
+    });
+    return grade;
+  });
+}
+
+/**
+ * Delete a grade, when no class is filed under it.
+ *
+ * The gate is the point. A class names its grade, so deleting a grade that classes
+ * carry would either break the reference or — with a cascade — take the classes and
+ * everything under them with it. Classes are not collateral for tidying a catalogue,
+ * so the answer is a refusal that names the count, and the class's own grade filter is
+ * how the administrator finds them.
+ *
+ * The count is taken inside the same transaction that does the delete, and the grade
+ * row is re-read and deleted by id rather than trusted from the earlier read, so two
+ * concurrent deletes cannot both pass a check taken before either committed: the
+ * second finds no row and is refused.
+ */
+export async function deleteGrade(options: { headers: Headers; input: DeleteGradeInput }) {
+  const context = await requireOperationalAdmin(options.headers);
+  const input = deleteGradeSchema.parse(options.input);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(grades).where(and(
+      eq(grades.id, input.gradeId), eq(grades.schoolId, context.schoolId),
+    )).limit(1);
+    if (!existing) throw new Error("Grade not found.");
+
+    const [used] = await tx.select({ count: count(classrooms.id) }).from(classrooms).where(and(
+      eq(classrooms.schoolId, context.schoolId),
+      eq(classrooms.gradeId, existing.id),
+    ));
+    if (Number(used?.count ?? 0) > 0) throw new Error("Grade is used by classrooms.");
+
+    const [deleted] = await tx.delete(grades).where(and(
+      eq(grades.id, existing.id), eq(grades.schoolId, context.schoolId),
+    )).returning();
+
+    await writeAuditEvent(tx, {
+      schoolId: context.schoolId, actorUserId: context.userId, actorMembershipId: context.membershipId,
+      action: "GRADE_DELETED", entityType: "GRADE", entityId: deleted.id,
+      metadata: { code: deleted.code, name: deleted.name },
+    });
+    return deleted;
+  });
+}
+
+/** Change a subject in place. Subjects are listed by name, so there is no order to set. */
+export async function updateSubject(options: { headers: Headers; input: UpdateSubjectInput }) {
+  const context = await requireOperationalAdmin(options.headers);
+  const input = updateSubjectSchema.parse(options.input);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(subjects).where(and(
+      eq(subjects.id, input.subjectId), eq(subjects.schoolId, context.schoolId), eq(subjects.status, "ACTIVE"),
+    )).limit(1);
+    if (!existing) throw new Error("Subject not found.");
+
+    const [subject] = await tx.update(subjects).set({
+      code: input.code, name: input.name, updatedAt: new Date(),
+    }).where(and(eq(subjects.id, existing.id), eq(subjects.schoolId, context.schoolId))).returning();
+
+    await writeAuditEvent(tx, {
+      schoolId: context.schoolId, actorUserId: context.userId, actorMembershipId: context.membershipId,
+      action: "SUBJECT_UPDATED", entityType: "SUBJECT", entityId: subject.id,
+      metadata: {
+        before: { code: existing.code, name: existing.name },
+        after: { code: subject.code, name: subject.name },
+      },
+    });
+    return subject;
+  });
+}
+
+/**
+ * Delete a subject, when no timetable hour teaches it.
+ *
+ * A subject reaches the school's data through `timetable_entries`, so that is what the
+ * gate counts — not the catalogue's own rows. Deleting a subject that a weekly
+ * schedule references would leave those hours naming a lesson that no longer exists,
+ * so the refusal is counted rather than cascaded, and the count is what tells the
+ * administrator whether they are looking at one stray assignment or a whole timetable.
+ *
+ * Where a grade has a second path to the data — a class filed under it — a subject has
+ * none beyond the timetable, so this is the whole rule.
+ */
+export async function deleteSubject(options: { headers: Headers; input: DeleteSubjectInput }) {
+  const context = await requireOperationalAdmin(options.headers);
+  const input = deleteSubjectSchema.parse(options.input);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(subjects).where(and(
+      eq(subjects.id, input.subjectId), eq(subjects.schoolId, context.schoolId),
+    )).limit(1);
+    if (!existing) throw new Error("Subject not found.");
+
+    const [used] = await tx.select({ count: count(timetableEntries.id) }).from(timetableEntries).where(and(
+      eq(timetableEntries.schoolId, context.schoolId),
+      eq(timetableEntries.subjectId, existing.id),
+    ));
+    if (Number(used?.count ?? 0) > 0) throw new Error("Subject is used by the timetable.");
+
+    const [deleted] = await tx.delete(subjects).where(and(
+      eq(subjects.id, existing.id), eq(subjects.schoolId, context.schoolId),
+    )).returning();
+
+    await writeAuditEvent(tx, {
+      schoolId: context.schoolId, actorUserId: context.userId, actorMembershipId: context.membershipId,
+      action: "SUBJECT_DELETED", entityType: "SUBJECT", entityId: deleted.id,
+      metadata: { code: deleted.code, name: deleted.name },
+    });
+    return deleted;
+  });
+}
+
