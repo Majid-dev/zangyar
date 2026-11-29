@@ -3,7 +3,8 @@
 import { useState } from "react";
 
 import { FieldErrors } from "@/components/ui/action-form";
-import { Input, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 
 import { GUARDIAN_RELATIONSHIPS, GUARDIAN_OTHER_RELATIONSHIP } from "../relationships";
 
@@ -55,11 +56,23 @@ export function GuardianRelationshipField({
         <span>{label}</span>
         <FieldErrors name={name} />
       </span>
-      <Select name={`${name}Preset`} value={preset} onChange={(event) => updatePreset(event.target.value)} aria-label={label} required={required && !effectiveValue}>
-        <option value="">انتخاب رابطه</option>
-        {value && !isPreset && !isOther ? <option value={EXISTING_VALUE}>مقدار فعلی: {value}</option> : null}
-        {GUARDIAN_RELATIONSHIPS.map((relationship) => <option key={relationship} value={relationship === GUARDIAN_OTHER_RELATIONSHIP ? OTHER_VALUE : relationship}>{relationship}</option>)}
-      </Select>
+      <SearchPicker
+        label={label}
+        name={`${name}Preset`}
+        value={preset}
+        onChange={updatePreset}
+        required={required && !effectiveValue}
+        allLabel="انتخاب رابطه"
+        options={[
+          // A stored value that is not on the preset list is offered back as itself, so
+          // opening the form never quietly rewrites it to one of the presets.
+          ...(value && !isPreset && !isOther ? [{ value: EXISTING_VALUE, label: `مقدار فعلی: ${value}` }] : []),
+          ...GUARDIAN_RELATIONSHIPS.map((relationship) => ({
+            value: relationship === GUARDIAN_OTHER_RELATIONSHIP ? OTHER_VALUE : relationship,
+            label: relationship,
+          })),
+        ]}
+      />
       {preset === OTHER_VALUE || preset === EXISTING_VALUE ? (
         <Input name={`${name}Other`} value={custom} onChange={(event) => updateCustom(event.target.value)} placeholder="رابطه را وارد کنید" aria-label={`${label} سفارشی`} required={required} />
       ) : null}

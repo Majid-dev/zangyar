@@ -1,18 +1,20 @@
 import { AppPage } from "@/components/layout/app-shell";
 import { BackLink, PageHeader } from "@/components/layout/page-header";
 import { requirePageAccess } from "@/features/shell/route-access";
-import { archiveGradeAction, archiveSubjectAction, createGradeAction, createSubjectAction } from "@/features/academics/actions";
-import { listGradesForContext, listSubjectsForContext } from "@/features/academics/queries";
-import { ActionForm, ConfirmSubmitButton, SubmitButton } from "@/components/ui/action-form";
+import { createGradeAction, createSubjectAction } from "@/features/academics/actions";
+import { listCatalogUsageForContext, listGradesForContext, listSubjectsForContext } from "@/features/academics/queries";
+import { GradeRowMenu, SubjectRowMenu } from "@/features/academics/components/catalog-row-menus";
+import { ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { Field, Input } from "@/components/ui/field";
 import { Panel, SectionHeading } from "@/components/ui/panel";
 
 export default async function CatalogPage() {
   const access = await requirePageAccess(["SCHOOL_ADMIN"]);
   if (access.blocked) return access.blocked;
-  const [grades, subjects] = await Promise.all([
+  const [grades, subjects, usage] = await Promise.all([
     listGradesForContext(access.context),
     listSubjectsForContext(access.context),
+    listCatalogUsageForContext(access.context),
   ]);
 
   return (
@@ -36,8 +38,14 @@ export default async function CatalogPage() {
           <ul className="mt-6 divide-y divide-border border-t border-border">
             {grades.length === 0 ? <li className="py-4 text-sm text-muted">پایه‌ای ثبت نشده است.</li> : grades.map((grade) => (
               <li key={grade.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-                <span className="font-bold text-primary">{grade.name}</span>
-                <span className="flex items-center gap-3"><span className="text-xs tabular-nums text-muted">{grade.code}</span><ActionForm action={archiveGradeAction}><input type="hidden" name="itemId" value={grade.id} /><ConfirmSubmitButton question="پایه بایگانی شود؟">بایگانی</ConfirmSubmitButton></ActionForm></span>
+                <span className="min-w-0">
+                  <span className="block font-bold text-primary">{grade.name}</span>
+                  <span className="mt-0.5 block text-xs tabular-nums text-muted">
+                    {grade.code}
+                    {usage.classroomsByGrade.get(grade.id) ? <> · {usage.classroomsByGrade.get(grade.id)} کلاس</> : <> · بدون کلاس</>}
+                  </span>
+                </span>
+                <GradeRowMenu grade={grade} classroomCount={usage.classroomsByGrade.get(grade.id) ?? 0} />
               </li>
             ))}
           </ul>
@@ -53,8 +61,14 @@ export default async function CatalogPage() {
           <ul className="mt-6 divide-y divide-border border-t border-border">
             {subjects.length === 0 ? <li className="py-4 text-sm text-muted">درسی ثبت نشده است.</li> : subjects.map((subject) => (
               <li key={subject.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-                <span className="font-bold text-primary">{subject.name}</span>
-                <span className="flex items-center gap-3"><span className="text-xs tabular-nums text-muted">{subject.code}</span><ActionForm action={archiveSubjectAction}><input type="hidden" name="itemId" value={subject.id} /><ConfirmSubmitButton question="درس بایگانی شود؟">بایگانی</ConfirmSubmitButton></ActionForm></span>
+                <span className="min-w-0">
+                  <span className="block font-bold text-primary">{subject.name}</span>
+                  <span className="mt-0.5 block text-xs tabular-nums text-muted">
+                    {subject.code}
+                    {usage.timetableRowsBySubject.get(subject.id) ? <> · در برنامه هفتگی</> : <> · بدون برنامه</>}
+                  </span>
+                </span>
+                <SubjectRowMenu subject={subject} timetableUseCount={usage.timetableRowsBySubject.get(subject.id) ?? 0} />
               </li>
             ))}
           </ul>

@@ -21,6 +21,9 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Attendance session could not be created.": "ایجاد جلسه‌ی حضور و غیاب انجام نشد.",
   "Attendance student is not in the effective roster.": "دانش‌آموز انتخاب‌شده در ترکیب مؤثر این کلاس نیست.",
   "Classroom is not available for teacher assignment.": "کلاس انتخاب‌شده برای تخصیص دبیر در دسترس نیست.",
+  "Classroom not found.": "کلاس پیدا نشد.",
+  "Classroom still has enrolled students.": "این کلاس دانش‌آموز ثبت‌نام‌شده دارد؛ ابتدا ثبت‌نام آن‌ها را ببندید یا کلاس را به پایه‌ی دیگری منتقل کنید.",
+  "Classroom has attendance history.": "برای این کلاس حضور و غیاب ثبت شده است و حذف آن سابقه‌ی مدرسه را از بین می‌برد؛ در عوض کلاس را بایگانی کنید.",
   "Classroom is not available in this academic year.": "این کلاس در سال تحصیلی انتخاب‌شده در دسترس نیست.",
   "Classroom is not available.": "کلاس انتخاب‌شده در دسترس نیست.",
   "Enrollment dates must fit within the academic year.": "تاریخ‌های ثبت‌نام باید داخل بازه‌ی سال تحصیلی باشد.",
@@ -28,6 +31,7 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Enrollment end date must be after its start date.": "تاریخ پایان ثبت‌نام باید بعد از تاریخ شروع آن باشد.",
   "Grade is not available for classrooms.": "پایه‌ی انتخاب‌شده برای ساخت کلاس در دسترس نیست.",
   "Grade not found.": "پایه پیدا نشد.",
+  "Grade is used by classrooms.": "این پایه در کلاس‌ها استفاده شده است و تا زمانی که کلاسی روی آن ساخته شده باشد قابل حذف نیست؛ ابتدا کلاس‌های این پایه را حذف یا به پایه‌ی دیگری منتقل کنید.",
   "Guardian mobile must be a valid Iranian mobile number.": "شماره همراه ولی باید یک شماره‌ی همراه معتبر ایران باشد.",
   "Guardian not found.": "ولی پیدا نشد.",
   "Guardian relationship not found.": "ارتباط ولی و دانش‌آموز پیدا نشد.",
@@ -42,6 +46,7 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Student not found.": "دانش‌آموز پیدا نشد.",
   "Student or guardian not found.": "دانش‌آموز یا ولی پیدا نشد.",
   "Subject not found.": "درس پیدا نشد.",
+  "Subject is used by the timetable.": "این درس در برنامه هفتگی استفاده شده است و تا زمانی که در برنامه‌ی کلاسی باشد قابل حذف نیست؛ ابتدا آن ساعت‌ها را از برنامه هفتگی بردارید.",
   "Teacher assignment dates must fit within the academic year.": "تاریخ‌های تخصیص دبیر باید داخل بازه‌ی سال تحصیلی باشد.",
   "Teacher is already assigned to this classroom and subject.": "این دبیر قبلاً به همین کلاس و درس تخصیص یافته است.",
   "Teacher is not assigned to this classroom for this date.": "این دبیر برای تاریخ انتخاب‌شده به کلاس تخصیص نیافته است.",
@@ -83,6 +88,7 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Teacher registration not found.": "ثبت‌نام دبیر پیدا نشد.",
   "Teacher profile not found.": "پرونده‌ی دبیر پیدا نشد.",
   "Training or configuration data is invalid.": "اطلاعات واردشده معتبر نیست.",
+  "Teachers cannot record attendance for a future date.": "دبیران فقط می‌توانند حضور و غیاب امروز را ثبت کنند.",
   // Account settings
   "The current password is incorrect.": "گذرواژه‌ی فعلی درست نیست.",
   "This account has no password credential.": "این حساب گذرواژه ندارد؛ برای تعیین گذرواژه با مدیر مدرسه تماس بگیرید.",
@@ -109,6 +115,31 @@ function otpThrottleMessage(raw: string) {
 }
 
 /**
+ * Whether a message is already the operator's sentence.
+ *
+ * Two conventions meet here. Services that speak about records which exist only
+ * inside this application raise English messages and let this module translate
+ * them, so one place decides the wording. The scheduling and attendance services —
+ * where a refusal is about the admin's own timetable, bell times, and operating
+ * week — write the sentence directly, because a message like "the school does not
+ * operate on this day" is a statement about this school's configuration and
+ * translating it through an English key would be a longer route to the same words,
+ * with a second place for the two to disagree.
+ *
+ * Those already-Persian messages are passed through rather than collapsed to the
+ * generic failure: the alternative is a refusal the operator cannot act on, which
+ * is exactly what these sentences exist to prevent. A message that has been
+ * *translated* is safe to show because it was written for a reader, and an
+ * untranslated internal one still falls through to the generic sentence below —
+ * so this widens what is legible without widening what leaks.
+ */
+function isOperatorMessage(raw: string) {
+  // Arabic and Persian both live in the Arabic script block; either is enough to
+  // say the sender wrote this for a person rather than for a log.
+  return /[؀-ۿ]/.test(raw);
+}
+
+/**
  * Returns a safe Persian message. Unknown failures deliberately collapse to a
  * generic sentence; the original is logged server-side by the caller.
  */
@@ -123,6 +154,9 @@ export function toUserMessage(error: unknown): { message: string; known: boolean
 
   const throttle = otpThrottleMessage(error.message);
   if (throttle) return { message: throttle, known: true };
+
+  const message = error.message.trim();
+  if (isOperatorMessage(message)) return { message, known: true };
 
   return { message: "انجام این عملیات ممکن نشد. لطفاً دوباره تلاش کنید.", known: false };
 }

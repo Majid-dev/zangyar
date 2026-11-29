@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 
 import { ActionFeedback, ActionFieldErrorsProvider, FieldErrors } from "@/components/ui/action-form";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/field";
+import { Field, Input } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 import { JalaliDatePicker } from "@/components/ui/jalali-date-picker";
 import { GuardianRelationshipField } from "./guardian-relationship-field";
 import type { ActionState } from "@/lib/actions/result";
@@ -144,8 +145,8 @@ export function StudentRegistrationWizard({ years, classrooms }: WizardProps) {
 
         {step === 2 ? (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="سال تحصیلی"><Select value={academicYearId} onChange={(event) => { setAcademicYearId(event.target.value); setClassroomId(""); }}><option value="">انتخاب سال تحصیلی فعال</option>{activeYears.map((year) => <option key={year.id} value={year.id}>{year.name} [{year.code}]</option>)}</Select></Field>
-            <Field label="کلاس"><Select value={classroomId} onChange={(event) => setClassroomId(event.target.value)} disabled={!academicYearId}><option value="">{academicYearId ? "انتخاب کلاس" : "ابتدا سال را انتخاب کنید"}</option>{availableClassrooms.map((classroom) => <option key={classroom.id} value={classroom.id}>{classroom.name}</option>)}</Select></Field>
+            <Field label="سال تحصیلی"><SearchPicker label="سال تحصیلی" value={academicYearId} onChange={(next) => { setAcademicYearId(next); setClassroomId(""); }} allLabel="انتخاب سال تحصیلی فعال" options={activeYears.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))} /></Field>
+            <Field label="کلاس"><SearchPicker label="کلاس" value={classroomId} onChange={setClassroomId} disabled={!academicYearId} allLabel={academicYearId ? "انتخاب کلاس" : "ابتدا سال را انتخاب کنید"} options={availableClassrooms.map((classroom) => ({ value: classroom.id, label: classroom.name }))} /></Field>
             <Field label="تاریخ شروع ثبت‌نام"><JalaliDatePicker name="wizard-enrollment-date" required defaultValue={startDate} onValueChange={setStartDate} /></Field>
             {!activeYears.length ? <p className="text-sm text-danger sm:col-span-2">سال تحصیلی فعالی برای ثبت‌نام وجود ندارد.</p> : null}
           </div>

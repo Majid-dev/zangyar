@@ -7,7 +7,8 @@ import { listAcademicYearsForContext, listClassroomsForContext } from "@/feature
 import { getSchoolTimetableSettings, getTimetableGridForContext } from "@/features/scheduling/queries";
 import { TimetableGrid } from "@/features/scheduling/components/timetable-grid";
 import { Button } from "@/components/ui/button";
-import { Field, Select } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
+import { SearchPicker } from "@/components/ui/search-picker";
 import { Panel, SectionHeading } from "@/components/ui/panel";
 import { toPersianDigits } from "@/lib/jalali";
 
@@ -60,18 +61,12 @@ export default async function TimetablePage({ searchParams }: { searchParams: Pr
           <form method="get" className="mt-4 flex flex-wrap items-end gap-3">
             <div className="min-w-56 flex-1">
               <Field label="سال تحصیلی" name="academicYearId">
-                <Select name="academicYearId" defaultValue={requestedYearId ?? ""}>
-                  <option value="">همه سال‌ها</option>
-                  {years.map((year) => <option key={year.id} value={year.id}>{year.name} [{year.code}]</option>)}
-                </Select>
+                <SearchPicker label="سال تحصیلی" name="academicYearId" defaultValue={requestedYearId ?? ""} allLabel="همه سال‌ها" options={years.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))} />
               </Field>
             </div>
             <div className="min-w-56 flex-1">
               <Field label="کلاس" name="classroomId">
-                <Select name="classroomId" defaultValue={selectedClassroom?.id ?? ""}>
-                  <option value="">انتخاب کلاس</option>
-                  {scopedClassrooms.map((classroom) => <option key={classroom.id} value={classroom.id}>{classroom.name} [{classroom.code}]</option>)}
-                </Select>
+                <SearchPicker label="کلاس" name="classroomId" defaultValue={selectedClassroom?.id ?? ""} allLabel="انتخاب کلاس" options={scopedClassrooms.map((classroom) => ({ value: classroom.id, label: `${classroom.name} [${classroom.code}]` }))} />
               </Field>
             </div>
             <Button type="submit" variant="secondary">نمایش برنامه</Button>

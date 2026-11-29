@@ -13,19 +13,32 @@ import {
   createClassroomSchema,
   createGradeSchema,
   createSubjectSchema,
+  deleteClassroomSchema,
+  deleteGradeSchema,
+  deleteSubjectSchema,
   transitionAcademicYearSchema,
+  updateClassroomSchema,
+  updateGradeSchema,
   updateSchoolConfigurationSchema,
+  updateSubjectSchema,
   updateSchoolStatusSchema,
 } from "./schema";
 import {
+  archiveClassroom,
   archiveGrade,
   archiveSubject,
   createAcademicYear,
   createClassroom,
   createGrade,
   createSubject,
+  deleteClassroom,
+  deleteGrade,
+  deleteSubject,
   transitionAcademicYear,
+  updateClassroom,
+  updateGrade,
   updateSchoolConfiguration,
+  updateSubject,
   updateSchoolStatus,
 } from "./services";
 
@@ -114,4 +127,69 @@ export async function createClassroomAction(_previous: unknown, formData: FormDa
     revalidateAcademics();
     return result;
   }, "کلاس ایجاد شد.");
+}
+
+export async function updateClassroomAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const raw = formDataToObject(formData);
+    const result = await updateClassroom({ headers: await headers(), input: updateClassroomSchema.parse({ ...raw, capacity: optionalNumber(formData.get("capacity")) ?? null }) });
+    revalidateAcademics();
+    // Attendance is not revalidated: a class's name, code, or grade is not what a
+    // register is keyed on, so the pages that show a class in a list are the ones that
+    // need to be rebuilt, and nothing else changed shape.
+    return result;
+  }, "کلاس ویرایش شد.");
+}
+
+export async function archiveClassroomAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await archiveClassroom({ headers: await headers(), input: archiveCatalogItemSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "کلاس بایگانی شد.");
+}
+
+export async function deleteClassroomAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await deleteClassroom({ headers: await headers(), input: deleteClassroomSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    // Attendance is revalidated here and not on edit: a delete can change what the
+    // attendance page and the dashboard find for a day, since the class is gone from
+    // them, while renaming a class changes only how it is labelled.
+    revalidatePath("/attendance");
+    revalidatePath("/dashboard");
+    return result;
+  }, "کلاس حذف شد.");
+}
+
+export async function updateGradeAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await updateGrade({ headers: await headers(), input: updateGradeSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "پایه ویرایش شد.");
+}
+
+export async function deleteGradeAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await deleteGrade({ headers: await headers(), input: deleteGradeSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "پایه حذف شد.");
+}
+
+export async function updateSubjectAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await updateSubject({ headers: await headers(), input: updateSubjectSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "درس ویرایش شد.");
+}
+
+export async function deleteSubjectAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await deleteSubject({ headers: await headers(), input: deleteSubjectSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "درس حذف شد.");
 }

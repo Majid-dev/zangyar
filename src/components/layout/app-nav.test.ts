@@ -14,6 +14,7 @@ describe("navigationForRole", () => {
   it("shows school-management items to School Admins", () => {
     expect(labels(adminSections)).toContain("دانش‌آموزان");
     expect(labels(adminSections)).toContain("کلاس‌ها");
+    expect(labels(adminSections)).toContain("برنامه هفتگی");
     expect(labels(adminSections)).toContain("ساختار آموزشی");
   });
 
@@ -22,6 +23,7 @@ describe("navigationForRole", () => {
     expect(teacherLabels).not.toContain("دانش‌آموزان");
     expect(teacherLabels).not.toContain("کلاس‌ها");
     expect(teacherLabels).not.toContain("ساختار آموزشی");
+    expect(teacherLabels).not.toContain("برنامه هفتگی");
     expect(teacherLabels).toContain("حضور و غیاب");
     expect(teacherLabels).toContain("داشبورد");
   });
