@@ -335,20 +335,34 @@ function AttendanceWorkspaceForm({ workspace, role, view }: { workspace: Attenda
           title: "هیچ زنگی با این فیلترها هم‌خوان نیست",
           description: `این پایه ${numberFormat.format(workspace.totalSlotCount)} زنگ دارد، اما هیچ‌کدام با فیلترهای انتخاب‌شده هم‌خوان نیست. فیلترها را پاک کنید یا آن‌ها را تغییر دهید.`,
         };
+    // The summary panel is rendered on this path too, and that is the whole point of
+    // the branch. It used to disappear with the register, so an administrator who
+    // narrowed the day to nothing lost the one panel that says what the school's
+    // attendance looks like — which is the figure they were looking at when they
+    // started filtering, and the figure that tells them whether the empty list is a
+    // problem or just their own filter. It carries an empty state instead of figures,
+    // because inventing zeros for a day nobody asked to see counted would read as
+    // "nothing was recorded", which is a different and much worse statement.
     return (
-      <div className="space-y-4">
-        {role === "SCHOOL_ADMIN" ? <AttendanceFilterBar workspace={workspace} view={view} /> : null}
-        <Panel>
-          <SectionHeading
-            title={empty.title}
-            description={empty.description}
-            // The empty state names the other reading of the day, so it has to offer it:
-            // an empty screen that says "switch the view" and carries no control for
-            // switching is a dead end, and this is the one state where the toggle is the
-            // only thing to do.
-            action={role === "SCHOOL_ADMIN" && workspace.activeOnly ? <ViewToggle activeOnly /> : undefined}
-          />
-        </Panel>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="space-y-4">
+          {role === "SCHOOL_ADMIN" ? <AttendanceFilterBar workspace={workspace} view={view} /> : null}
+          <Panel>
+            <SectionHeading
+              title={empty.title}
+              description={empty.description}
+              // The empty state names the other reading of the day, so it has to offer it:
+              // an empty screen that says "switch the view" and carries no control for
+              // switching is a dead end, and this is the one state where the toggle is the
+              // only thing to do.
+              action={role === "SCHOOL_ADMIN" && workspace.activeOnly ? <ViewToggle activeOnly /> : undefined}
+            />
+          </Panel>
+        </div>
+
+        <aside className="space-y-4 xl:sticky xl:top-6 xl:self-start">
+          <AttendanceSummaryPanel workspace={workspace} view={view} />
+        </aside>
       </div>
     );
   }
@@ -405,8 +419,87 @@ function AttendanceWorkspaceForm({ workspace, role, view }: { workspace: Attenda
           isPending={isPending}
           actionState={actionState}
         />
-      ) : null}
+      ) : (
+        // No register is open — every occurrence the filters allow is unanswered, or the
+        // day is in session nowhere — but the panel still stands, with the summary of what
+        // the filters left. Hiding it here is what made a narrowed day look like a school
+        // with no attendance at all.
+        <aside className="space-y-4 xl:sticky xl:top-6 xl:self-start">
+          <AttendanceSummaryPanel workspace={workspace} view={view} />
+        </aside>
+      )}
     </div>
+  );
+}
+
+/**
+ * The day at a glance, which never leaves the page.
+ *
+ * Deliberately not the register's own summary — that one counts the rows of the class
+ * whose register is open, and it cannot exist when no register is open. This counts the
+ * *day*: how many occurrences are available, how many the scope holds in all, and how
+ * many are running right now. That makes it the one panel that can answer "is this empty
+ * list a real problem or my own filter", which is exactly the question an administrator
+ * has when the register is not there.
+ *
+ * It shows no figures at all when there is nothing to summarize — neither when a filter
+ * emptied the list nor when the scope has no periods today — because a row of zeros is
+ * read as "nothing was recorded", which is a claim about the school rather than about the
+ * filter. The two causes are named separately, since the fix differs: clear the filters,
+ * or pick another grade.
+ *
+ * The title names the day rather than the grade, because a teacher reaches this panel too
+ * and has no grade scope — their scope is their own week.
+ */
+function AttendanceSummaryPanel({ workspace, view }: { workspace: AttendanceWorkspaceData; view: AttendanceView }) {
+  const shown = workspace.slots.length;
+  const total = workspace.totalSlotCount;
+  const graded = workspace.filterOptions.grades.find((grade) => grade.id === workspace.gradeScopeId);
+  const nothingToSummarize = shown === 0;
+
+  return (
+    <Panel>
+      <SectionHeading
+        eyebrow={graded ? `پایه ${graded.name}` : undefined}
+        title="جمع‌بندی روز"
+        description={view === "active" && !nothingToSummarize ? "فقط زنگ‌های در حال برگزاری شمرده می‌شوند." : undefined}
+      />
+      {nothingToSummarize ? (
+        <div className="mt-5 grid gap-3">
+          <p className="rounded-xl bg-sage/60 p-4 text-sm leading-7 text-muted" role="status">
+            {total > 0
+              ? `با فیلترهای انتخاب‌شده هیچ زنگی برای ثبت یا بازبینی حضور و غیاب در دسترس نیست. این پایه در کل ${numberFormat.format(total)} زنگ دارد؛ برای دیدن آن‌ها فیلترها را پاک کنید یا تغییر دهید.`
+              : workspace.daySlotCount === 0
+                ? "برای این روز زنگی در برنامه نیست، بنابراین چیزی برای جمع‌بندی وجود ندارد."
+                : "کلاس‌های این پایه امروز زنگی ندارند؛ پایه دیگری را انتخاب کنید یا برنامه هفتگی را بررسی کنید."}
+          </p>
+          <p className="text-xs leading-6 text-muted">
+            تا زمانی که زنگی در دسترس نباشد، این جمع‌بندی عددی نشان نمی‌دهد؛ آمار ناقص گمراه‌کننده است.
+          </p>
+        </div>
+      ) : (
+        <dl className="mt-5 grid gap-3 text-xs">
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted">زنگ‌های در دسترس</dt>
+            <dd className="font-bold tabular-nums text-primary">{numberFormat.format(shown)}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted">کل زنگ‌های این پایه</dt>
+            <dd className="font-bold tabular-nums text-primary">{numberFormat.format(total)}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted">در حال برگزاری در این لحظه</dt>
+            <dd className="font-bold tabular-nums text-primary">{numberFormat.format(workspace.activeSlotCount)}</dd>
+          </div>
+          {workspace.slot ? (
+            <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+              <dt className="text-muted">زنگ باز</dt>
+              <dd className="truncate font-bold text-primary">{workspace.slot.classroomName}</dd>
+            </div>
+          ) : null}
+        </dl>
+      )}
+    </Panel>
   );
 }
 

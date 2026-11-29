@@ -3,14 +3,13 @@
 import { useState } from "react";
 
 import { buttonClasses } from "@/components/ui/button";
-import { RowMenu } from "@/components/ui/row-menu";
+import { DialogShell } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/field";
+import { RowMenu } from "@/components/ui/row-menu";
 import { SearchPicker } from "@/components/ui/search-picker";
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { archiveClassroomAction, deleteClassroomAction, updateClassroomAction } from "../actions";
-
-const dialogBackdrop = "fixed inset-0 z-50 flex items-center justify-center p-4";
-const dialogPanel = "relative w-full overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-[0_18px_44px_rgba(23,59,87,0.18)]";
+import { CapacityField, CodeField, type CodePeer } from "./classroom-fields";
 
 /**
  * The row's actions, behind one menu.
@@ -30,12 +29,15 @@ const dialogPanel = "relative w-full overflow-y-auto rounded-2xl border border-b
 export function ClassroomRowMenu({
   classroom,
   grades,
+  peers,
   academicYearName,
   enrolledCount,
   timetableHourCount,
 }: {
   classroom: { id: string; name: string; code: string; gradeId: string; capacity: number | null; academicYearId: string };
   grades: { id: string; name: string }[];
+  /** The school's other classes in this year, so a code clash is caught before submit. */
+  peers: readonly CodePeer[];
   academicYearName: string;
   enrolledCount: number;
   timetableHourCount: number;
@@ -83,7 +85,7 @@ export function ClassroomRowMenu({
         )}
       </RowMenu>
 
-      {editing ? <EditDialog classroom={classroom} grades={grades} academicYearName={academicYearName} onClose={() => setEditing(false)} /> : null}
+      {editing ? <EditDialog classroom={classroom} grades={grades} peers={peers} academicYearName={academicYearName} onClose={() => setEditing(false)} /> : null}
       {deleting ? <DeleteDialog classroomId={classroom.id} classroomName={classroom.name} onClose={() => setDeleting(false)} /> : null}
       {archiving ? <ArchiveDialog classroomId={classroom.id} classroomName={classroom.name} onClose={() => setArchiving(false)} /> : null}
     </>
@@ -98,48 +100,50 @@ export function ClassroomRowMenu({
  * whole viewport. The academic year is stated as text and not offered as a field: a
  * class's enrollments are dated against its year and its timetable rows are keyed to
  * it, so moving the class would silently reassign both.
+ *
+ * The code and the capacity are the same validated fields the create form uses, with the
+ * class's own id excluded from the duplicate check — so re-saving a form without
+ * touching the code is an ordinary save rather than a self-collision.
  */
 function EditDialog({
   classroom,
   grades,
+  peers,
   academicYearName,
   onClose,
 }: {
   classroom: { id: string; name: string; code: string; gradeId: string; capacity: number | null };
   grades: { id: string; name: string }[];
+  peers: readonly CodePeer[];
   academicYearName: string;
   onClose: () => void;
 }) {
-  const titleId = `edit-class-title-${classroom.id}`;
+  const [valid, setValid] = useState(true);
   return (
-    <div className={dialogBackdrop} role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <button type="button" aria-label="بستن پنجره‌ی ویرایش" onClick={onClose} className="absolute inset-0 bg-foreground/40" />
-      <div className={`${dialogPanel} max-w-sm`}>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 id={titleId} className="text-base font-black text-primary">ویرایش کلاس</h2>
-            <p className="mt-1 text-xs text-muted">سال تحصیلی {academicYearName}</p>
-          </div>
-          <button type="button" aria-label="بستن" onClick={onClose} className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-sage hover:text-primary">✕</button>
+    <DialogShell title="ویرایش کلاس" subtitle={`سال تحصیلی ${academicYearName}`} onClose={onClose}>
+      <ActionForm action={updateClassroomAction} className="mt-5 grid gap-4" onSuccess={onClose}>
+        <input type="hidden" name="classroomId" value={classroom.id} />
+        <Field label="پایه" name="gradeId">
+          <SearchPicker label="پایه" name="gradeId" required defaultValue={classroom.gradeId} options={grades.map((grade) => ({ value: grade.id, label: grade.name }))} />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <CodeField
+            peers={peers}
+            excludeId={classroom.id}
+            label="کد کلاس"
+            peerLabel="کلاس"
+            defaultValue={classroom.code}
+            onValidityChange={setValid}
+          />
+          <CapacityField defaultValue={classroom.capacity === null ? "" : String(classroom.capacity)} />
         </div>
-
-        <ActionForm action={updateClassroomAction} className="mt-5 grid gap-4" onSuccess={onClose}>
-          <input type="hidden" name="classroomId" value={classroom.id} />
-          <Field label="پایه" name="gradeId">
-            <SearchPicker label="پایه" name="gradeId" required defaultValue={classroom.gradeId} options={grades.map((grade) => ({ value: grade.id, label: grade.name }))} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="کد کلاس" name="code"><Input name="code" defaultValue={classroom.code} required dir="ltr" className="text-start" /></Field>
-            <Field label="ظرفیت" name="capacity" hint="اختیاری"><Input name="capacity" type="number" min="1" dir="ltr" className="text-start" defaultValue={classroom.capacity ?? ""} /></Field>
-          </div>
-          <Field label="نام کلاس" name="name"><Input name="name" defaultValue={classroom.name} required /></Field>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button type="button" className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={onClose}>انصراف</button>
-            <SubmitButton size="sm" pendingLabel="در حال ذخیره…">ذخیره تغییرات</SubmitButton>
-          </div>
-        </ActionForm>
-      </div>
-    </div>
+        <Field label="نام کلاس" name="name"><Input name="name" defaultValue={classroom.name} required /></Field>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button type="button" className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={onClose}>انصراف</button>
+          <SubmitButton size="sm" pendingLabel="در حال ذخیره…" disabled={!valid}>ذخیره تغییرات</SubmitButton>
+        </div>
+      </ActionForm>
+    </DialogShell>
   );
 }
 
@@ -152,30 +156,21 @@ function EditDialog({
  * itself suggest that a week's timetable goes too.
  */
 function DeleteDialog({ classroomId, classroomName, onClose }: { classroomId: string; classroomName: string; onClose: () => void }) {
-  const titleId = `delete-class-title-${classroomId}`;
   return (
-    <div className={dialogBackdrop} role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <button type="button" aria-label="بستن پنجره‌ی تأیید" onClick={onClose} className="absolute inset-0 bg-foreground/40" />
-      <div className={`${dialogPanel} max-w-sm`}>
-        <div className="flex items-start justify-between gap-4">
-          <h2 id={titleId} className="text-base font-black text-primary">حذف کلاس</h2>
-          <button type="button" aria-label="بستن" onClick={onClose} className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-sage hover:text-primary">✕</button>
-        </div>
+    <DialogShell title="حذف کلاس" onClose={onClose}>
+      <p className="mt-3 text-sm font-bold leading-6 text-primary">آیا از حذف کلاس «{classroomName}» اطمینان دارید؟</p>
+      <p className="mt-4 rounded-xl border border-danger/25 bg-danger/8 p-3 text-xs leading-6 text-primary" role="status">
+        این کلاس و برنامه هفتگی آن برای همیشه حذف می‌شوند و قابل بازگشت نیست. چون این کلاس دانش‌آموز و سابقه‌ی حضور و غیاب ندارد، حذف آن سابقه‌ای را از بین نمی‌برد.
+      </p>
 
-        <p className="mt-3 text-sm font-bold leading-6 text-primary">آیا از حذف کلاس «{classroomName}» اطمینان دارید؟</p>
-        <p className="mt-4 rounded-xl border border-danger/25 bg-danger/8 p-3 text-xs leading-6 text-primary" role="status">
-          این کلاس و برنامه هفتگی آن برای همیشه حذف می‌شوند و قابل بازگشت نیست. چون این کلاس دانش‌آموز و سابقه‌ی حضور و غیاب ندارد، حذف آن سابقه‌ای را از بین نمی‌برد.
-        </p>
-
-        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-          <button type="button" className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={onClose}>انصراف</button>
-          <ActionForm action={deleteClassroomAction} onSuccess={onClose}>
-            <input type="hidden" name="classroomId" value={classroomId} />
-            <SubmitButton size="sm" variant="danger" pendingLabel="در حال حذف…">حذف کلاس</SubmitButton>
-          </ActionForm>
-        </div>
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+        <button type="button" className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={onClose}>انصراف</button>
+        <ActionForm action={deleteClassroomAction} onSuccess={onClose}>
+          <input type="hidden" name="classroomId" value={classroomId} />
+          <SubmitButton size="sm" variant="danger" pendingLabel="در حال حذف…">حذف کلاس</SubmitButton>
+        </ActionForm>
       </div>
-    </div>
+    </DialogShell>
   );
 }
 
@@ -188,29 +183,20 @@ function DeleteDialog({ classroomId, classroomName, onClose }: { classroomId: st
  * to delete and is offered "archive" deserves to know what they are getting.
  */
 function ArchiveDialog({ classroomId, classroomName, onClose }: { classroomId: string; classroomName: string; onClose: () => void }) {
-  const titleId = `archive-class-title-${classroomId}`;
   return (
-    <div className={dialogBackdrop} role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <button type="button" aria-label="بستن پنجره‌ی تأیید" onClick={onClose} className="absolute inset-0 bg-foreground/40" />
-      <div className={`${dialogPanel} max-w-sm`}>
-        <div className="flex items-start justify-between gap-4">
-          <h2 id={titleId} className="text-base font-black text-primary">بایگانی کلاس</h2>
-          <button type="button" aria-label="بستن" onClick={onClose} className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-sage hover:text-primary">✕</button>
-        </div>
+    <DialogShell title="بایگانی کلاس" onClose={onClose}>
+      <p className="mt-3 text-sm font-bold leading-6 text-primary">آیا از بایگانی کلاس «{classroomName}» اطمینان دارید؟</p>
+      <p className="mt-4 rounded-xl border border-secondary/25 bg-secondary/8 p-3 text-xs leading-6 text-primary" role="status">
+        کلاس بایگانی می‌شود، نه پاک: از فهرست کلاس‌ها، برنامه هفتگی و صفحه‌ی حضور و غیاب خارج می‌شود، اما اطلاعات دانش‌آموزان، برنامه‌ی هفتگی و سوابق حضور و غیاب آن محفوظ می‌مانند.
+      </p>
 
-        <p className="mt-3 text-sm font-bold leading-6 text-primary">آیا از بایگانی کلاس «{classroomName}» اطمینان دارید؟</p>
-        <p className="mt-4 rounded-xl border border-secondary/25 bg-secondary/8 p-3 text-xs leading-6 text-primary" role="status">
-          کلاس بایگانی می‌شود، نه پاک: از فهرست کلاس‌ها، برنامه هفتگی و صفحه‌ی حضور و غیاب خارج می‌شود، اما اطلاعات دانش‌آموزان، برنامه‌ی هفتگی و سوابق حضور و غیاب آن محفوظ می‌مانند.
-        </p>
-
-        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-          <button type="button" className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={onClose}>انصراف</button>
-          <ActionForm action={archiveClassroomAction} onSuccess={onClose}>
-            <input type="hidden" name="itemId" value={classroomId} />
-            <SubmitButton size="sm" pendingLabel="در حال بایگانی…">بایگانی کلاس</SubmitButton>
-          </ActionForm>
-        </div>
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+        <button type="button" className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={onClose}>انصراف</button>
+        <ActionForm action={archiveClassroomAction} onSuccess={onClose}>
+          <input type="hidden" name="itemId" value={classroomId} />
+          <SubmitButton size="sm" pendingLabel="در حال بایگانی…">بایگانی کلاس</SubmitButton>
+        </ActionForm>
       </div>
-    </div>
+    </DialogShell>
   );
 }

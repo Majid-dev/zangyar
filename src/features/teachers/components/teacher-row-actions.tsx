@@ -1,14 +1,16 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 
 import { buttonClasses } from "@/components/ui/button";
+import { DialogShell } from "@/components/ui/dialog";
+import { RowMenu, type RowMenuItem } from "@/components/ui/row-menu";
 import type { ActionResult, ActionState } from "@/lib/actions/result";
 
 import { deleteRegistrationAction, setTeacherStatusAction } from "../actions";
 import type { TeacherStatusAction } from "../status";
+import { EditMobileDialog } from "./teacher-mobile-dialogs";
 import { TeacherApprovalDialog } from "./teacher-approval-dialog";
 
 /**
@@ -44,43 +46,55 @@ function RowFeedback({ state }: { state: ActionState<unknown> }) {
 }
 
 /**
- * The controls for one teacher row.
+ * The controls for one teacher row, all behind the row menu.
  *
- * Which status move is offered — and whether it asks for confirmation — comes
- * from the server as part of the row, so the table, the detail page, and the
- * service all read the same transition matrix. The browser only presses the
- * button; it never decides whether the move is legal, which is what stops a
+ * Every action lives in the menu, including the access decision. That is the same
+ * arrangement the classes table uses, and it is here for the same reason: a teacher row
+ * carries up to five possible verbs, and drawing the access decision as a button beside a
+ * trigger made one move look more important than the others while shrinking every column
+ * to pay for it. The ordering inside the menu is by how far-reaching each move is — the
+ * link into the person's own page, then the access decision, then the two that only touch
+ * the number.
+ *
+ * Which status move is offered — and whether it asks for confirmation, or opens a dialog
+ * for the mandatory hours — comes from the server as part of the row, so the table, the
+ * detail page, and the service all read the same transition matrix. The browser only
+ * presses the button; it never decides whether the move is legal, which is what stops a
  * hand-made request from approving a teacher who was already rejected.
  *
- * An action whose `requiresWeeklyHours` is set does not submit from here: it opens
- * the approval dialog, which collects the obligation that approval also records.
- * The decision to open a dialog is therefore also derived from the server's answer,
- * so the table and the detail page cannot disagree about which button needs one.
- *
- * While the number is unclaimed there is no access to grant, so the row offers
- * correction and deletion instead. Once claimed, the number is the teacher's
- * login identity and those controls give way to the access decision.
+ * The confirmation is keyed on the status the action will write and resolved against both
+ * actions by that key. Resolving it against the rejection action alone — which is what
+ * this did before — meant a deactivation's confirmation never rendered a dialog at all:
+ * the entry set `confirming` to `SUSPENDED`, nothing matched, and the move silently did
+ * nothing.
  */
 export function TeacherRowActions({
   registrationId,
   teacherName,
+  phoneNumber,
   statusAction,
   rejectionAction,
   canEditMobile,
   canDeleteRegistration,
   hasActiveAcademicYear,
   activeAcademicYearName,
-  compact = false,
+  showManagementLink = true,
 }: {
   registrationId: string;
   teacherName: string;
+  /** The current number, so the correction dialog opens on it rather than on a blank. */
+  phoneNumber: string;
   statusAction: TeacherStatusAction | null;
   rejectionAction: TeacherStatusAction | null;
   canEditMobile: boolean;
   canDeleteRegistration: boolean;
   hasActiveAcademicYear: boolean;
   activeAcademicYearName: string | null;
-  compact?: boolean;
+  /**
+   * Whether the menu offers the way into the teacher's own page. Off on that page itself,
+   * where the entry would be a link to the screen already open.
+   */
+  showManagementLink?: boolean;
 }) {
   const router = useRouter();
   const [state, setState] = useState<ActionState<unknown>>(null);
@@ -88,10 +102,10 @@ export function TeacherRowActions({
   // restarts, even when a retry produces the same message as the attempt before it.
   const [attempt, setAttempt] = useState(0);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [approving, setApproving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [editingMobile, setEditingMobile] = useState(false);
   const [isPending, startTransition] = useTransition();
-
-  const actions = [statusAction, rejectionAction].filter((action): action is TeacherStatusAction => action !== null);
 
   function runStatus(action: TeacherStatusAction) {
     const data = new FormData();
@@ -122,71 +136,135 @@ export function TeacherRowActions({
     });
   }
 
-  const confirmingAction = actions.find((action) => action.status === confirming);
+  /**
+   * The one status entry this row offers, as a menu item.
+   *
+   * An action that records mandatory weekly hours needs a figure as well as a
+   * decision, so its entry opens the approval dialog; one that ends access asks for
+   * confirmation first; one that only restores access submits directly, because there
+   * is nothing to weigh.
+   */
+  const statusItem: RowMenuItem | null = statusAction
+    ? {
+      label: statusAction.label,
+      tone: statusAction.decision === "DEACTIVATED" ? "danger" : "default",
+      onSelect: () => {
+        if (statusAction.requiresWeeklyHours) setApproving(true);
+        else if (statusAction.confirmation) setConfirming(statusAction.status);
+        else runStatus(statusAction);
+      },
+    }
+    : null;
+
+  const items: RowMenuItem[] = [
+    ...(showManagementLink ? [{ label: "مدیریت دبیر", href: `/teachers/${registrationId}` }] : []),
+    ...(statusItem ? [statusItem] : []),
+    ...(rejectionAction ? [{ label: rejectionAction.label, onSelect: () => setConfirming(rejectionAction.status), tone: "danger" as const }] : []),
+    ...(canEditMobile ? [{ label: "ویرایش شماره همراه", onSelect: () => setEditingMobile(true) }] : []),
+    ...(canDeleteRegistration ? [{ label: "حذف این شماره", onSelect: () => setDeleting(true), tone: "danger" as const }] : []),
+  ];
+
+  // Resolved by the status the action will write, against every action the row carries,
+  // so a deactivation asks the same way a rejection does.
+  const confirmingAction = [statusAction, rejectionAction]
+    .find((action) => action !== null && action.status === confirming && action.confirmation !== null) ?? null;
 
   return (
-    <div className={compact ? "flex flex-col items-end gap-1.5" : "flex flex-wrap items-center gap-2"}>
-      <div className={compact ? "flex flex-wrap items-center justify-end gap-1.5" : "flex flex-wrap items-center gap-2"}>
-        {deleting ? (
-          <span className="flex flex-wrap items-center justify-end gap-2 rounded-xl border border-danger/30 bg-danger/8 px-2.5 py-1.5">
-            <span className="text-[11px] leading-5 text-muted">این شماره برای همیشه حذف شود؟</span>
-            <button type="button" disabled={isPending} onClick={runDelete} className={buttonClasses({ variant: "danger", size: "sm" })}>
-              {isPending ? "…" : "حذف کن"}
-            </button>
-            <button type="button" disabled={isPending} onClick={() => setDeleting(false)} className="text-xs font-bold text-muted hover:text-primary">انصراف</button>
-          </span>
-        ) : confirmingAction ? (
-          <span className="flex flex-wrap items-center justify-end gap-2 rounded-xl border border-warning/35 bg-warning/8 px-2.5 py-1.5">
-            <span className="text-[11px] leading-5 text-muted">{confirmingAction.confirmation}</span>
-            <button type="button" disabled={isPending} onClick={() => runStatus(confirmingAction)} className={buttonClasses({ variant: "danger", size: "sm" })}>
-              {isPending ? "…" : "تأیید"}
-            </button>
-            <button type="button" disabled={isPending} onClick={() => setConfirming(null)} className="text-xs font-bold text-muted hover:text-primary">انصراف</button>
-          </span>
-        ) : (
-          <>
-            {actions.map((action) => (
-              action.requiresWeeklyHours ? (
-                <TeacherApprovalDialog
-                  key={action.status}
-                  registrationId={registrationId}
-                  teacherName={teacherName}
-                  action={action}
-                  hasActiveAcademicYear={hasActiveAcademicYear}
-                  activeAcademicYearName={activeAcademicYearName}
-                />
-              ) : (
-                <button
-                  key={action.status}
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => {
-                    // An action that ends someone's access asks first; one that only
-                    // restores it does not.
-                    if (action.confirmation) setConfirming(action.status);
-                    else runStatus(action);
-                  }}
-                  className={buttonClasses({ variant: action.tone, size: "sm" })}
-                >
-                  {action.label}
-                </button>
-              )
-            ))}
-
-            {canEditMobile ? (
-              <Link href={`/teachers/${registrationId}`} className={buttonClasses({ variant: "ghost", size: "sm" })}>ویرایش شماره</Link>
-            ) : null}
-
-            {canDeleteRegistration ? (
-              <button type="button" disabled={isPending} onClick={() => setDeleting(true)} className={buttonClasses({ variant: "ghost", size: "sm", className: "text-danger hover:bg-danger/10 hover:text-danger" })}>
-                حذف
-              </button>
-            ) : null}
-          </>
+    <div className="flex flex-col items-end gap-1.5">
+      <RowMenu items={items} labelledBy={`اقدام‌های ${teacherName}`} align="end">
+        {({ open, toggle, triggerRef }) => (
+          <button
+            ref={triggerRef}
+            type="button"
+            disabled={isPending}
+            aria-label={`اقدام‌های ${teacherName}`}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            onClick={toggle}
+            className="flex size-9 items-center justify-center rounded-xl border border-border bg-surface text-lg leading-none text-muted transition-colors hover:border-secondary/40 hover:text-primary aria-expanded:border-secondary/40 aria-expanded:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            ⋮
+          </button>
         )}
-      </div>
+      </RowMenu>
+
       {/* Remounted per submission, so each new outcome gets its own display window. */}
       <RowFeedback key={attempt} state={state} />
+
+      {editingMobile ? (
+        <EditMobileDialog registrationId={registrationId} phoneNumber={phoneNumber} teacherName={teacherName} onClose={() => setEditingMobile(false)} />
+      ) : null}
+
+      {approving && statusAction ? (
+        <TeacherApprovalDialog
+          registrationId={registrationId}
+          teacherName={teacherName}
+          action={statusAction}
+          hasActiveAcademicYear={hasActiveAcademicYear}
+          activeAcademicYearName={activeAcademicYearName}
+          open
+          onClose={() => setApproving(false)}
+        />
+      ) : null}
+
+      {confirmingAction ? (
+        <ConfirmStatusDialog
+          action={confirmingAction}
+          teacherName={teacherName}
+          pending={isPending}
+          onConfirm={() => runStatus(confirmingAction)}
+          onClose={() => setConfirming(null)}
+        />
+      ) : null}
+
+      {deleting ? (
+        <DialogShell title="حذف شماره همراه" onClose={() => setDeleting(false)}>
+          <p className="mt-3 text-sm font-bold leading-6 text-primary">آیا از حذف شماره «{phoneNumber}» اطمینان دارید؟</p>
+          <p className="mt-4 rounded-xl border border-danger/25 bg-danger/8 p-3 text-xs leading-6 text-primary" role="status">
+            این شماره از فهرست دبیران پاک می‌شود. چون هنوز کسی با آن ثبت‌نام نکرده است، حساب یا پرونده‌ای از بین نمی‌رود و بعداً می‌توانید دوباره آن را ثبت کنید.
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+            <button type="button" disabled={isPending} className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={() => setDeleting(false)}>انصراف</button>
+            <button type="button" disabled={isPending} onClick={runDelete} className={buttonClasses({ variant: "danger", size: "sm" })}>
+              {isPending ? "در حال حذف…" : "حذف کن"}
+            </button>
+          </div>
+        </DialogShell>
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * Confirming a status move that ends or refuses access.
+ *
+ * A dialog rather than a strip inside the row, because the decision is about a person's
+ * access to the school and deserves the same weight as the other destructive actions in
+ * the product — which all ask in a panel with the consequence spelled out. The question
+ * comes from the server with the action, so the wording and the move cannot drift.
+ */
+function ConfirmStatusDialog({
+  action,
+  teacherName,
+  pending,
+  onConfirm,
+  onClose,
+}: {
+  action: TeacherStatusAction;
+  teacherName: string;
+  pending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <DialogShell title={action.label} subtitle={teacherName} onClose={onClose}>
+      <p className="mt-3 text-sm font-bold leading-6 text-primary">{action.confirmation}</p>
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+        <button type="button" disabled={pending} className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={onClose}>انصراف</button>
+        <button type="button" disabled={pending} onClick={onConfirm} className={buttonClasses({ variant: action.tone, size: "sm" })}>
+          {pending ? "در حال انجام…" : "تأیید"}
+        </button>
+      </div>
+    </DialogShell>
   );
 }

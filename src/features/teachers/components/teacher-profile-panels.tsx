@@ -256,12 +256,16 @@ function AccessDecision({ teacher, hasActiveAcademicYear }: { teacher: TeacherDe
         <TeacherRowActions
           registrationId={teacher.registrationId}
           teacherName={teacher.firstName && teacher.lastName ? `${teacher.firstName} ${teacher.lastName}` : teacher.phoneNumber}
+          phoneNumber={teacher.phoneNumber}
           statusAction={teacher.statusAction}
           rejectionAction={teacher.rejectionAction}
           canEditMobile={false}
           canDeleteRegistration={false}
           hasActiveAcademicYear={hasActiveAcademicYear}
           activeAcademicYearName={teacher.academicYearName}
+          // This page is the destination of the table's "مدیریت دبیر" entry, so the entry
+          // is left out here rather than offering a link to the screen already open.
+          showManagementLink={false}
         />
       </div>
     </div>

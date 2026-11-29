@@ -4,41 +4,24 @@ import { useState } from "react";
 
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { buttonClasses } from "@/components/ui/button";
+import { DialogShell } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/field";
-import { RowMenu } from "@/components/ui/row-menu";
 import { deleteGradeAction, deleteSubjectAction, updateGradeAction, updateSubjectAction } from "../actions";
 
-const dialogBackdrop = "fixed inset-0 z-[70] flex items-center justify-center p-4";
-const dialogPanel = "relative w-full max-w-sm overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-[0_18px_44px_rgba(23,59,87,0.18)]";
-
-function DialogShell({ title, subtitle, onClose, children }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode }) {
-  const titleId = `dialog-${title.replace(/\s+/g, "-")}`;
-  return (
-    <div className={dialogBackdrop} role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <button type="button" aria-label="بستن" onClick={onClose} className="absolute inset-0 bg-foreground/40" />
-      <div className={dialogPanel}>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 id={titleId} className="text-base font-black text-primary">{title}</h2>
-            {subtitle ? <p className="mt-1 text-xs text-muted">{subtitle}</p> : null}
-          </div>
-          <button type="button" aria-label="بستن" onClick={onClose} className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-sage hover:text-primary">✕</button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
-
 /**
- * The row menu for a grade, and the two dialogs behind it.
+ * The actions for a grade row, as buttons in the row.
  *
- * Delete is offered only when no class is filed under the grade, and the count that
- * decides it is passed in from the list the page already read rather than guessed. The
- * service enforces the same rule independently, so this decides what is shown and not
- * what is permitted: a stale page cannot delete a grade a class has since been built on.
+ * These were behind a three-dot menu and are not any more, and the reason is the column
+ * they live in: a catalogue table is short, its rows are dense, and one menu per row
+ * turns two visible verbs into a gesture the administrator has to know about. A grade's
+ * delete is already gated on having no classes under it, so what remains is at most two
+ * small buttons, which is narrower than the menu trigger plus its own label.
+ *
+ * The styling is the menu's, kept deliberately: `ghost` and `danger` at `sm` size are
+ * exactly what the entries inside the dropdown were, so the change moves the actions out
+ * from behind the trigger without changing what they look like or what they do.
  */
-export function GradeRowMenu({
+export function GradeRowActions({
   grade,
   classroomCount,
 }: {
@@ -49,38 +32,31 @@ export function GradeRowMenu({
   const [deleting, setDeleting] = useState(false);
   const deletable = classroomCount === 0;
 
-  const items = [
-    { label: "ویرایش", onSelect: () => setEditing(true) },
-    ...(deletable
-      ? [{ label: "حذف", onSelect: () => setDeleting(true), tone: "danger" as const }]
-      : []),
-  ];
-
   return (
-    <>
-      <RowMenu items={items} labelledBy={`اقدام‌های پایه ${grade.name}`} align="end">
-        {({ open, toggle, triggerRef }) => (
-          <button
-            ref={triggerRef}
-            type="button"
-            aria-label={`اقدام‌های پایه ${grade.name}`}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onClick={toggle}
-            className="flex size-8 items-center justify-center rounded-lg border border-border bg-surface text-base leading-none text-muted transition-colors hover:border-secondary/40 hover:text-primary aria-expanded:border-secondary/40 aria-expanded:text-primary"
-          >
-            ⋮
-          </button>
-        )}
-      </RowMenu>
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      <button type="button" onClick={() => setEditing(true)} className={buttonClasses({ size: "sm", variant: "ghost" })}>
+        ویرایش
+      </button>
+      {/* Omitted rather than shown-and-refused: a class carries its grade, so a grade a
+          class names cannot be deleted, and the service counts again inside its own
+          transaction so a stale page cannot slip one through. */}
+      {deletable ? (
+        <button
+          type="button"
+          onClick={() => setDeleting(true)}
+          className={buttonClasses({ size: "sm", variant: "danger", className: "border-transparent bg-transparent" })}
+        >
+          حذف
+        </button>
+      ) : null}
 
       {editing ? (
         <DialogShell title="ویرایش پایه" subtitle={`کد فعلی: ${grade.code}`} onClose={() => setEditing(false)}>
           <ActionForm action={updateGradeAction} className="mt-5 grid gap-4" onSuccess={() => setEditing(false)}>
             <input type="hidden" name="gradeId" value={grade.id} />
-            <Field label="کد"><Input name="code" defaultValue={grade.code} required dir="ltr" className="text-start" /></Field>
-            <Field label="نام پایه"><Input name="name" defaultValue={grade.name} required /></Field>
-            <Field label="ترتیب"><Input name="sortOrder" type="number" defaultValue={String(grade.sortOrder)} dir="ltr" className="text-start" /></Field>
+            <Field label="کد" name="code"><Input name="code" defaultValue={grade.code} required dir="ltr" className="text-start" /></Field>
+            <Field label="نام پایه" name="name"><Input name="name" defaultValue={grade.name} required /></Field>
+            <Field label="ترتیب" name="sortOrder"><Input name="sortOrder" type="number" defaultValue={String(grade.sortOrder)} dir="ltr" className="text-start" /></Field>
             <div className="flex flex-wrap items-center justify-end gap-2">
               <button type="button" className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={() => setEditing(false)}>انصراف</button>
               <SubmitButton size="sm" pendingLabel="در حال ذخیره…">ذخیره تغییرات</SubmitButton>
@@ -104,18 +80,19 @@ export function GradeRowMenu({
           </div>
         </DialogShell>
       ) : null}
-    </>
+    </div>
   );
 }
 
 /**
- * The row menu for a subject.
+ * The actions for a subject row, as buttons in the row.
  *
- * Delete is offered only when no timetable hour teaches the subject. The count comes
- * from the page's read of the timetable, and the service counts again inside its own
- * transaction, so a schedule built between the two still refuses the delete.
+ * The counterpart of `GradeRowActions`, differing only in the rule that gates the
+ * delete — a subject is held back by the timetable rather than by classes — and in the
+ * dialog's wording. The gate is enforced by the service on a fresh count inside its own
+ * transaction, so this decides what is offered and never what is permitted.
  */
-export function SubjectRowMenu({
+export function SubjectRowActions({
   subject,
   timetableUseCount,
 }: {
@@ -126,37 +103,27 @@ export function SubjectRowMenu({
   const [deleting, setDeleting] = useState(false);
   const deletable = timetableUseCount === 0;
 
-  const items = [
-    { label: "ویرایش", onSelect: () => setEditing(true) },
-    ...(deletable
-      ? [{ label: "حذف", onSelect: () => setDeleting(true), tone: "danger" as const }]
-      : []),
-  ];
-
   return (
-    <>
-      <RowMenu items={items} labelledBy={`اقدام‌های درس ${subject.name}`} align="end">
-        {({ open, toggle, triggerRef }) => (
-          <button
-            ref={triggerRef}
-            type="button"
-            aria-label={`اقدام‌های درس ${subject.name}`}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onClick={toggle}
-            className="flex size-8 items-center justify-center rounded-lg border border-border bg-surface text-base leading-none text-muted transition-colors hover:border-secondary/40 hover:text-primary aria-expanded:border-secondary/40 aria-expanded:text-primary"
-          >
-            ⋮
-          </button>
-        )}
-      </RowMenu>
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      <button type="button" onClick={() => setEditing(true)} className={buttonClasses({ size: "sm", variant: "ghost" })}>
+        ویرایش
+      </button>
+      {deletable ? (
+        <button
+          type="button"
+          onClick={() => setDeleting(true)}
+          className={buttonClasses({ size: "sm", variant: "danger", className: "border-transparent bg-transparent" })}
+        >
+          حذف
+        </button>
+      ) : null}
 
       {editing ? (
         <DialogShell title="ویرایش درس" subtitle={`کد فعلی: ${subject.code}`} onClose={() => setEditing(false)}>
           <ActionForm action={updateSubjectAction} className="mt-5 grid gap-4" onSuccess={() => setEditing(false)}>
             <input type="hidden" name="subjectId" value={subject.id} />
-            <Field label="کد"><Input name="code" defaultValue={subject.code} required dir="ltr" className="text-start" /></Field>
-            <Field label="نام درس"><Input name="name" defaultValue={subject.name} required /></Field>
+            <Field label="کد" name="code"><Input name="code" defaultValue={subject.code} required dir="ltr" className="text-start" /></Field>
+            <Field label="نام درس" name="name"><Input name="name" defaultValue={subject.name} required /></Field>
             <div className="flex flex-wrap items-center justify-end gap-2">
               <button type="button" className={buttonClasses({ size: "sm", variant: "ghost" })} onClick={() => setEditing(false)}>انصراف</button>
               <SubmitButton size="sm" pendingLabel="در حال ذخیره…">ذخیره تغییرات</SubmitButton>
@@ -180,6 +147,6 @@ export function SubjectRowMenu({
           </div>
         </DialogShell>
       ) : null}
-    </>
+    </div>
   );
 }

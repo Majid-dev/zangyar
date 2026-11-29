@@ -2,9 +2,11 @@ import "server-only";
 
 import { and, count, eq, sql } from "drizzle-orm";
 
+import { fieldConflictFromConstraint } from "@/lib/actions/conflict";
 import { writeAuditEvent } from "@/lib/audit";
 import { requireSchoolRole } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
+import { UNIQUE_VIOLATION, postgresErrorCode, postgresErrorDetail } from "@/lib/db/errors";
 import { assertAcademicYearTransition, assertSchoolStatusTransition } from "./policy";
 
 import {
@@ -55,6 +57,49 @@ import {
 function assertDateRange(startDate: string, endDate: string) {
   if (startDate >= endDate) {
     throw new Error("Academic year end date must be after its start date.");
+  }
+}
+
+/**
+ * The unique indexes each catalog write may meet, and the field each one blames.
+ *
+ * Only the school-scoped code indexes are listed. Every catalog table also carries a
+ * `(school_id, id)` uniqueness that exists to support composite foreign keys, and a
+ * violation of that one is not a duplicate the administrator caused — it is a bug — so
+ * it is deliberately absent and falls through to the generic handler, where it is
+ * logged rather than reported as a form error.
+ *
+ * The class table's index spans the academic year as well as the school, because two
+ * years may each have a room called "A" and a check that ignored the year would refuse
+ * a class the school is entitled to create.
+ */
+const GRADE_CODE_CONSTRAINTS = { grades_school_code_unique: { field: "code", message: "This grade code is already used in this school." } } as const;
+const SUBJECT_CODE_CONSTRAINTS = { subjects_school_code_unique: { field: "code", message: "This subject code is already used in this school." } } as const;
+const CLASSROOM_CODE_CONSTRAINTS = { classrooms_school_year_code_unique: { field: "code", message: "This class code is already used in this academic year." } } as const;
+
+/**
+ * Runs a write and reports a duplicate code as a field-scoped refusal.
+ *
+ * Used instead of a pre-flight "is this code free" read, and the difference matters:
+ * a check taken before the insert answers about a moment that has already passed by the
+ * time the insert runs, so two concurrent saves of the same code both pass it and one
+ * of them still meets the index. Letting the index decide and mapping its answer means
+ * the duplicate is caught exactly when it exists.
+ *
+ * Anything that is not a unique violation is re-thrown untouched, so a genuine fault is
+ * still reported as a fault rather than being dressed up as a form error.
+ */
+async function mappingDuplicates<T>(
+  operation: () => Promise<T>,
+  constraints: Readonly<Record<string, { field: string; message: string }>>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (postgresErrorCode(error) !== UNIQUE_VIOLATION) throw error;
+    const refusal = fieldConflictFromConstraint(postgresErrorDetail(error), constraints);
+    if (refusal) throw refusal;
+    throw error;
   }
 }
 
@@ -150,7 +195,6 @@ export async function createAcademicYear(options: { headers: Headers; input: Cre
     return year;
   });
 }
-
 export async function transitionAcademicYear(options: { headers: Headers; input: TransitionAcademicYearInput }) {
   const context = await requireOperationalAdmin(options.headers);
   const input = transitionAcademicYearSchema.parse(options.input);
@@ -229,28 +273,28 @@ export async function createGrade(options: { headers: Headers; input: CreateGrad
   const context = await requireOperationalAdmin(options.headers);
   const input = createGradeSchema.parse(options.input);
   const db = getDb();
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => mappingDuplicates(async () => {
     const [grade] = await tx.insert(grades).values({ schoolId: context.schoolId, ...input }).returning();
     await writeAuditEvent(tx, {
       schoolId: context.schoolId, actorUserId: context.userId, actorMembershipId: context.membershipId,
       action: "GRADE_CREATED", entityType: "GRADE", entityId: grade.id, metadata: { code: grade.code },
     });
     return grade;
-  });
+  }, GRADE_CODE_CONSTRAINTS));
 }
 
 export async function createSubject(options: { headers: Headers; input: CreateSubjectInput }) {
   const context = await requireOperationalAdmin(options.headers);
   const input = createSubjectSchema.parse(options.input);
   const db = getDb();
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => mappingDuplicates(async () => {
     const [subject] = await tx.insert(subjects).values({ schoolId: context.schoolId, ...input }).returning();
     await writeAuditEvent(tx, {
       schoolId: context.schoolId, actorUserId: context.userId, actorMembershipId: context.membershipId,
       action: "SUBJECT_CREATED", entityType: "SUBJECT", entityId: subject.id, metadata: { code: subject.code },
     });
     return subject;
-  });
+  }, SUBJECT_CODE_CONSTRAINTS));
 }
 
 export async function archiveGrade(options: { headers: Headers; input: ArchiveCatalogItemInput }) {
@@ -290,7 +334,7 @@ export async function createClassroom(options: { headers: Headers; input: Create
   const input = createClassroomSchema.parse(options.input);
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => mappingDuplicates(async () => {
     const [year] = await tx.select().from(academicYears).where(and(
       eq(academicYears.id, input.academicYearId), eq(academicYears.schoolId, context.schoolId),
     )).limit(1);
@@ -308,7 +352,7 @@ export async function createClassroom(options: { headers: Headers; input: Create
       metadata: { academicYearId: classroom.academicYearId, gradeId: classroom.gradeId },
     });
     return classroom;
-  });
+  }, CLASSROOM_CODE_CONSTRAINTS));
 }
 
 /**
@@ -329,7 +373,7 @@ export async function updateClassroom(options: { headers: Headers; input: Update
   const input = updateClassroomSchema.parse(options.input);
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => mappingDuplicates(async () => {
     const [existing] = await tx.select().from(classrooms).where(and(
       eq(classrooms.id, input.classroomId), eq(classrooms.schoolId, context.schoolId), eq(classrooms.status, "ACTIVE"),
     )).limit(1);
@@ -360,7 +404,7 @@ export async function updateClassroom(options: { headers: Headers; input: Update
       },
     });
     return classroom;
-  });
+  }, CLASSROOM_CODE_CONSTRAINTS));
 }
 
 /**
@@ -502,7 +546,7 @@ export async function updateGrade(options: { headers: Headers; input: UpdateGrad
   const input = updateGradeSchema.parse(options.input);
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => mappingDuplicates(async () => {
     const [existing] = await tx.select().from(grades).where(and(
       eq(grades.id, input.gradeId), eq(grades.schoolId, context.schoolId), eq(grades.status, "ACTIVE"),
     )).limit(1);
@@ -521,7 +565,7 @@ export async function updateGrade(options: { headers: Headers; input: UpdateGrad
       },
     });
     return grade;
-  });
+  }, GRADE_CODE_CONSTRAINTS));
 }
 
 /**
@@ -574,7 +618,7 @@ export async function updateSubject(options: { headers: Headers; input: UpdateSu
   const input = updateSubjectSchema.parse(options.input);
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => mappingDuplicates(async () => {
     const [existing] = await tx.select().from(subjects).where(and(
       eq(subjects.id, input.subjectId), eq(subjects.schoolId, context.schoolId), eq(subjects.status, "ACTIVE"),
     )).limit(1);
@@ -593,7 +637,7 @@ export async function updateSubject(options: { headers: Headers; input: UpdateSu
       },
     });
     return subject;
-  });
+  }, SUBJECT_CODE_CONSTRAINTS));
 }
 
 /**

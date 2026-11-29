@@ -70,6 +70,23 @@ export const updateRegistrationMobileSchema = z.object({
   mobile: normalizedMobile,
 });
 
+/**
+ * Authorizing several numbers at once.
+ *
+ * The entry is the raw text rather than a pre-split array, because the split rule
+ * (`./bulk`) is the thing both sides have to agree on and a form that split the list
+ * itself would be a second implementation of it. The bound is generous enough for a
+ * pasted column of a few hundred numbers and small enough that the request cannot be
+ * used to submit an unbounded body.
+ *
+ * An empty list is refused here; the *individual* entries are not validated by this
+ * schema at all. That is the point: one bad number must not reject the batch, so each is
+ * classified by the service and reported on its own terms instead of failing the parse.
+ */
+export const bulkRegisterTeacherMobilesSchema = z.object({
+  mobiles: z.string().trim().min(1, "حداقل یک شماره همراه وارد کنید.").max(4000),
+});
+
 /** Deleting an authorized-but-unclaimed number outright. */
 export const deleteRegistrationSchema = z.object({ registrationId: uuid });
 
@@ -176,6 +193,7 @@ export const teacherListFilterSchema = z.object({
 });
 
 export type RegisterTeacherMobileInput = z.input<typeof registerTeacherMobileSchema>;
+export type BulkRegisterTeacherMobilesInput = z.input<typeof bulkRegisterTeacherMobilesSchema>;
 export type UpdateRegistrationMobileInput = z.input<typeof updateRegistrationMobileSchema>;
 export type UpdateTeacherInput = z.input<typeof updateTeacherSchema>;
 export type SetTeacherStatusInput = z.input<typeof setTeacherStatusSchema>;

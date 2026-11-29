@@ -89,10 +89,14 @@ product's OTP surface is `/otp/*`.
 
 Sign in as the School Admin and open **دبیران** (`/teachers`).
 
-1. **افزودن شماره همراه** (`/teachers/new`) asks for a mobile number only — no
-   name, no personnel code. Persian digits, `+98`, and `0098` spellings are all
-   accepted and normalized to `09XXXXXXXXX`. After a successful submit, **افزودن
-   شماره دیگر** returns a fresh form for the next number.
+1. **افزودن شماره همراه دبیران**, the page's primary action, opens a dialog that takes
+   one or more mobile numbers — the whole list a school onboards from, pasted as one
+   blob. No name and no personnel code: a number is authorized before anybody owns it.
+   Persian digits, `+98`, and `0098` spellings are all accepted and normalized to
+   `09XXXXXXXXX`, and commas, semicolons, spaces, and newlines all separate entries.
+   The dialog reads the list back as it is typed and, after submitting, reports what
+   became of every entry — a bad number is refused on its own rather than costing the
+   rest of the batch.
 2. Submitting only *authorizes the number*: no account, no membership, and nothing
    is sent. There is no invitation link, because there is nothing to send and no
    SMS provider. The admin's registration of the number is the invitation.
@@ -105,8 +109,9 @@ Sign in as the School Admin and open **دبیران** (`/teachers`).
    teacher supplied, and the verification state. The access decision — approve,
    reject, deactivate, or reactivate — is the same control here and in the
    teachers table, since both render the actions the transition matrix derives
-   for the teacher's current status. Before the teacher registers, both offer to
-   correct or delete the number instead.
+   for the teacher's current status; in the table the row's three-dot menu holds
+   every action, including that decision and the way into this page. Before the
+   teacher registers, both offer to correct or delete the number instead.
 
 Registration codes expire after `OTP_TTL_SECONDS` (default 120). A School Admin
 never sets a teacher's password and cannot change a teacher's role. The personnel

@@ -519,3 +519,53 @@ The audit gap is what made the feed unfixable as written. Only a *change* to an 
 The feed being a query is the property that matters, not the wording: there is no code path that composes a sentence from a comparison, so there is no path by which an entry can appear for something that did not happen. The empty state is the honest rendering of a log with nothing in it.
 
 **Consequences:** `AttendanceFeed` takes resolved activities instead of a count and a date; `getRecentActivities` supplies them, ordered newest first and limited to attendance and enrollment actions because those are what a teacher's dashboard is about. `TeacherDayPanel` renders `attendanceCompletionLabel` and `attendanceCompletionBadge`, so the empty, none, partial, and complete cases are one function with direct unit tests instead of ternaries that only a live clock could exercise. `submittedPeriodCount` keeps its meaning — a window state — and is no longer used for a completion claim. The rule is tested in `attendance-completion.test.ts`; the evidence underneath it is tested in `attendance.integration.test.ts` with a school that operates every day, so the dashboard's date-less "today" is not a function of the calendar in tests either.
+
+## ADR-044: Duplicate codes are caught by the index and attributed to a field
+
+**Status:** Accepted (extends the catalogue writes of ADR-041 and ADR-042; adds field-scoped refusals to the action boundary)
+
+**Decision:** A duplicate catalogue code is detected from the database's unique violation rather than from a read taken before the write, and it is reported as a sentence about the input the administrator typed.
+
+- `src/lib/db/errors.ts` owns the driver-error reading — `UNIQUE_VIOLATION`, `postgresErrorCode`, `postgresErrorDetail` — so the `cause`-chain walk exists once rather than in each feature that needs to match a constraint.
+- `src/lib/actions/conflict.ts` defines `FieldConflictError` (an `Error` carrying a `field`) and `fieldConflictFromConstraint`, which maps a flattened driver detail onto the constraint that names the rule.
+- `executeAction` (`src/lib/actions/execute.ts`) translates a `FieldConflictError` into an ordinary validation failure whose `fieldErrors` name that field, so it renders under the input through the existing `FieldErrors` slot.
+- The capacity bounds and the duplicate test live in `src/features/academics/validation.ts` as pure functions, read by both the Zod schema and the client forms, and the messages are translated in `lib/actions/messages.ts` like every other service message.
+
+**Rationale:** A pre-flight "is this code free" read is the obvious implementation and it is wrong: it answers about a moment that has passed by the time the insert runs, so two administrators saving the same code concurrently both pass their own check and one of them meets the index anyway. Letting the index decide means the duplicate is caught exactly when it exists, and the constraint mapping only decides *which field to blame* for a rule the database already enforced.
+
+The attribution is the part worth a decision record. A duplicate that reaches the generic handler is still refused, so the database is never wrong — but the administrator is shown a banner saying an error occurred, over a sentence naming the input they have to change. Carrying the field on the error type rather than parsing the message keeps the routing explicit: the action layer asks the error what it is, rather than guessing from wording which failures are field-shaped.
+
+**Consequences:** `createGrade`, `updateGrade`, `createSubject`, `updateSubject`, `createClassroom`, and `updateClassroom` wrap their writes in a constraint mapping; `classrooms_school_year_code_unique` is scoped to the year, so two academic years may each hold a room called "A". `CodeField` and `CapacityField` (`src/features/academics/components/classroom-fields.tsx`) check the same rules in the browser and disable the submit while a rule is broken, which is what makes a frontend check validation rather than a warning on a form that submits regardless — the server remains the authority. Persisted coverage in `academics.integration.test.ts` asserts the field each refusal names, that a rename onto an existing code is refused while re-saving a record's own code is not, that the same class code in a different year is allowed, and that zero and over-ceiling capacities are refused with nothing written. `validation.test.ts` covers the pure rules directly, including the Persian and Arabic digit and separator spellings.
+
+## ADR-045: A batch of numbers is one operation that reports per entry
+
+**Status:** Accepted (extends the teacher authorization of ADR-012 and the registration model of ADR-028)
+
+**Decision:** A School Admin may authorize several mobile numbers in one request, and the operation is per-entry in its outcome rather than all-or-nothing.
+
+- `src/features/teachers/bulk.ts` holds the pure parsing and classification: `splitMobileInput` separates on Latin and Persian commas, semicolons, and all whitespace; `classifyMobileInput` returns every entry with either its canonical number or a reason (`INVALID`, `DUPLICATE_IN_BATCH`), and never throws.
+- `registerTeacherMobiles` (`services.ts`) adds the third reason the pure layer cannot know — `ALREADY_REGISTERED`, from one school-scoped read of the batch — and writes the survivors in a single transaction with one audit event naming both counts.
+- The action is typed to its own payload rather than to `unknown`, because the counts and the per-entry reasons *are* the interface.
+
+**Rationale:** A school onboards teachers in a batch — a column out of a spreadsheet, a line from a message — and entering them one form field at a time is the whole reason the feature exists. The governing rule is that a bad entry is reported rather than fatal: one mistyped number must not cost the administrator the other nineteen. That is why the schema validates only that the text is non-empty and each entry is classified separately, and why nothing in the parsing throws.
+
+The duplicates are judged twice, and the two are different questions. Within the batch it is a statement about the source list the administrator pasted — either they have a duplicate worth knowing about or they mistyped — so the first occurrence is kept and the later ones reported. Against the school's rows it is a statement about this tenant only: the same number may legitimately be authorized at two schools, so the read is scoped by `schoolId` and a number held elsewhere does not block this school.
+
+One transaction rather than a loop of single registrations, because a batch that failed partway would leave some numbers registered and some not with no record the caller can act on, and because the "already registered here" check then costs one read instead of one per number. The `teacher_registrations_school_phone_unique` index stays the final authority, so two concurrent batches racing on the same number are decided by it; the loser meets the generic duplicate refusal rather than a clean per-entry rejection, which is the correct trade against serializing every batch.
+
+**Consequences:** `BulkAddMobileDialog` sits beside the single-number link on the teachers table. It reads the pasted text back as counts while typing — deliberately not classifying, since that verdict is the service's — and renders the result as both counts plus a list of each refused entry with its reason, so the administrator knows exactly which numbers did not go and why. `teacher-row-actions.tsx` was rebuilt around the same `RowMenu` the class table uses, with the access decision left as a visible button and the occasional actions behind the trigger; the unregistered-number correction became `EditMobileDialog` in place of a link to the teacher's page. Persisted coverage in `teachers.integration.test.ts` asserts the added and refused sets with their reasons, that one bad entry does not cost the batch, that tenancy scopes the already-registered check, that the audit event carries both counts, and that a batch with no survivors writes nothing at all.
+
+## ADR-046: The attendance summary is a panel of its own, and it never leaves the page
+
+**Status:** Accepted (corrects the empty state of ADR-039's workspace; adds `AttendanceSummaryPanel`)
+
+**Decision:** The administrator's attendance page renders a summary panel on every path, including when the filters leave no occurrence to open.
+
+- `AttendanceSummaryPanel` counts the day rather than the open register: the occurrences the filters left, the grade's whole day, how many are in session now, and which register is open if any.
+- When the filters empty the list it states that plainly, names the count it started from, and says that no partial statistics are shown — and the filter bar above it is the way out.
+
+**Rationale:** The register's own `SubmissionAside` counts the rows of the class whose register is open, so it cannot exist when no register is open; the panel was drawn from it and therefore disappeared exactly when the administrator narrowed the day to nothing. That is the moment the figure is most needed, because an empty list and a filtered-away list look identical and the summary is what tells them apart.
+
+The old path also risked the worse failure of the two: rendering the register's counts with no register would have produced zeros for a day nobody asked about, which reads as "nothing was recorded" rather than "nothing matched". The panel therefore shows nothing numeric when there is nothing to count, and says so, rather than filling the space.
+
+**Consequences:** `AttendanceWorkspace` renders the panel on both paths, in the same aside column, so the layout does not shift when a filter is applied. The empty-state copy names the count the grade holds, which is the one figure that makes the emptiness legible. Nothing about the register, the filters, or the window logic changed.

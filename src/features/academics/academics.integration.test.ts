@@ -6,6 +6,7 @@ vi.mock("server-only", () => ({}));
 import { and, eq } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
+import { FieldConflictError } from "@/lib/actions/conflict";
 import { academicYears, attendanceSessions, auditLogs, classrooms, enrollments, grades, schoolMemberships, schoolPeriods, schools, students, subjects, timetableEntries } from "@/lib/db/schema";
 import { archiveClassroom, createAcademicYear, createClassroom, createGrade, createSubject, deleteClassroom, deleteGrade, deleteSubject, transitionAcademicYear, updateClassroom, updateGrade, updateSchoolConfiguration, updateSubject } from "./services";
 import { listCatalogUsageForContext, listClassroomsForContext, listClassroomsWithTeachersForContext } from "./queries";
@@ -546,5 +547,100 @@ describe.skipIf(!canRun)("persisted Phase 4 school and academic management", () 
     const [after] = await db.select().from(classrooms).where(eq(classrooms.id, room.id));
     expect(after.code).toBe(`EE-${uniq}`);
   });
-
 });
+
+/**
+ * Duplicate catalogue codes, refused by the database and attributed to a field.
+ *
+ * The failure mode this guards is subtle: a duplicate that reaches the generic handler
+ * is still refused, so the write is never wrong — but the administrator is shown "an
+ * error occurred" over a sentence naming the field they have to change. These tests
+ * assert the *attribution*, which only works if the constraint name still matches what
+ * the service maps.
+ */
+describe.skipIf(!canRun)("catalogue code conflicts", () => {
+  let admin: Awaited<ReturnType<typeof createAuthUser>>;
+  let schoolId: string;
+  let yearId: string;
+  let gradeId: string;
+
+  beforeAll(async () => {
+    admin = await createAuthUser("conflicts");
+    const db = getDb();
+    const school = (await db.insert(schools).values({ name: "مدرسه تضاد کد", slug: `conflicts-${crypto.randomUUID().slice(0, 8)}` }).returning())[0];
+    schoolId = school.id;
+    await db.insert(schoolMemberships).values({ schoolId, userId: admin.id, role: "SCHOOL_ADMIN", status: "ACTIVE" });
+    gradeId = (await createGrade({ headers: admin.headers, input: { code: "CG1", name: "پایه تضاد", sortOrder: 1 } })).id;
+    yearId = (await createAcademicYear({ headers: admin.headers, input: { code: "CY1", name: "سال تضاد", startDate: "2030-09-23", endDate: "2031-06-20" } })).id;
+  });
+
+  it("attributes a duplicate grade code to the code field", async () => {
+    const conflict = await captureConflict(() =>
+      createGrade({ headers: admin.headers, input: { code: "CG1", name: "پایه دیگر", sortOrder: 2 } }));
+    expect(conflict.field).toBe("code");
+    // The school's other grades are untouched: the refusal is the whole effect.
+    const rows = await getDb().select({ id: grades.id }).from(grades).where(and(eq(grades.schoolId, schoolId), eq(grades.code, "CG1")));
+    expect(rows).toHaveLength(1);
+  });
+
+  it("attributes a duplicate subject code to the code field", async () => {
+    await createSubject({ headers: admin.headers, input: { code: "CS1", name: "درس تضاد" } });
+    const conflict = await captureConflict(() =>
+      createSubject({ headers: admin.headers, input: { code: "CS1", name: "درس دیگر" } }));
+    expect(conflict.field).toBe("code");
+  });
+
+  it("attributes a duplicate class code to the code field, scoped to the year", async () => {
+    await createClassroom({ headers: admin.headers, input: { academicYearId: yearId, gradeId, code: "CC1", name: "کلاس تضاد" } });
+    const conflict = await captureConflict(() =>
+      createClassroom({ headers: admin.headers, input: { academicYearId: yearId, gradeId, code: "CC1", name: "کلاس دیگر" } }));
+    expect(conflict.field).toBe("code");
+
+    // The same code in a different year is legal: the index spans the school *and* the
+    // year, because two years may each hold a room called "A".
+    const otherYear = await createAcademicYear({ headers: admin.headers, input: { code: "CY2", name: "سال دوم", startDate: "2031-09-23", endDate: "2032-06-20" } });
+    const allowed = await createClassroom({ headers: admin.headers, input: { academicYearId: otherYear.id, gradeId, code: "CC1", name: "کلاس سال دوم" } });
+    expect(allowed.code).toBe("CC1");
+  });
+
+  it("attributes a rename onto an existing code, and allows re-saving a record's own code", async () => {
+    const target = await createGrade({ headers: admin.headers, input: { code: "CG2", name: "پایه دوم", sortOrder: 3 } });
+    const conflict = await captureConflict(() =>
+      updateGrade({ headers: admin.headers, input: { gradeId: target.id, code: "CG1", name: "پایه دوم", sortOrder: 3 } }));
+    expect(conflict.field).toBe("code");
+
+    // Saving without touching the code is an ordinary save — the check excludes the
+    // record being edited rather than refusing it as a duplicate of itself.
+    const saved = await updateGrade({ headers: admin.headers, input: { gradeId: target.id, code: "CG2", name: "پایه دوم ویرایش‌شده", sortOrder: 4 } });
+    expect(saved).toMatchObject({ code: "CG2", name: "پایه دوم ویرایش‌شده", sortOrder: 4 });
+  });
+
+  it("refuses an unrealistic capacity at the schema, naming the bound", async () => {
+    // The floor is the database's own check constraint, so this is the same rule stated
+    // where the administrator can act on it rather than as a driver error.
+    await expect(createClassroom({ headers: admin.headers, input: { academicYearId: yearId, gradeId, code: "CC9", name: "ظرفیت صفر", capacity: 0 } }))
+      .rejects.toThrow();
+    await expect(createClassroom({ headers: admin.headers, input: { academicYearId: yearId, gradeId, code: "CC8", name: "ظرفیت بزرگ", capacity: 5000 } }))
+      .rejects.toThrow();
+
+    // Nothing was written by either attempt.
+    const rows = await getDb().select({ id: classrooms.id }).from(classrooms).where(and(eq(classrooms.schoolId, schoolId), eq(classrooms.code, "CC9")));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("accepts a blank capacity, because not having decided is not a mistake", async () => {
+    const room = await createClassroom({ headers: admin.headers, input: { academicYearId: yearId, gradeId, code: "CC7", name: "بدون ظرفیت" } });
+    expect(room.capacity).toBeNull();
+  });
+});
+
+/** Runs a write expected to fail and returns the field-scoped refusal it raised. */
+async function captureConflict(operation: () => Promise<unknown>): Promise<FieldConflictError> {
+  try {
+    await operation();
+  } catch (error) {
+    if (error instanceof FieldConflictError) return error;
+    throw error;
+  }
+  throw new Error("Expected a field conflict, but the write succeeded.");
+}

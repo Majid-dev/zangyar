@@ -1,9 +1,54 @@
 import { z } from "zod";
 
 import { isoDateSchema } from "@/lib/date-schema";
+import { toAsciiDigits } from "@/lib/digits";
+
+import { MAX_CLASSROOM_CAPACITY, MIN_CLASSROOM_CAPACITY, persianNumber } from "./validation";
 
 const dateSchema = isoDateSchema;
 const timezoneSchema = z.string().min(1).max(64);
+
+/**
+ * A catalogue code, as the school's own identifier.
+ *
+ * The length bound matches the column, and the message says what is wrong rather than
+ * leaving a bare "invalid": the code is what appears on the school's paperwork, so an
+ * administrator who has typed something too long should be told which limit they met.
+ * The value is trimmed so a trailing space — which the unique index would treat as a
+ * different code — never reaches the database.
+ */
+const catalogCode = z.string().trim().min(1, "کد الزامی است.").max(32, "کد نمی‌تواند بیشتر از ۳۲ نویسه باشد.");
+
+/**
+ * A class's declared capacity.
+ *
+ * Nullable because the column is, and the form may leave it blank. The floor is the
+ * database's own check constraint; the ceiling is named here so the message can state
+ * it instead of a generic bound failure. The number is accepted as a string first so a
+ * Persian-digit entry is normalized rather than coerced to NaN, which is what
+ * `z.coerce.number()` alone would do with "۳۰".
+ */
+const classroomCapacity = z
+  .preprocess(
+    (value) => {
+      if (typeof value !== "string") return value;
+      const trimmed = value.trim();
+      if (trimmed.length === 0) return null;
+      const ascii = toAsciiDigits(trimmed).replace(/[٫٬،,\s]/g, "");
+      return /^[+-]?\d+$/.test(ascii) ? Number(ascii) : trimmed;
+    },
+    z
+      .number({ message: "ظرفیت کلاس باید یک عدد درست باشد." })
+      .int("ظرفیت کلاس باید عدد صحیح باشد.")
+      .min(MIN_CLASSROOM_CAPACITY, `ظرفیت کلاس باید حداقل ${persianNumber(MIN_CLASSROOM_CAPACITY)} نفر باشد.`)
+      .max(MAX_CLASSROOM_CAPACITY, `ظرفیت کلاس نمی‌تواند بیشتر از ${persianNumber(MAX_CLASSROOM_CAPACITY)} نفر باشد.`)
+      .nullable(),
+  )
+  // Omitted, blank, and explicitly null all mean the same thing — the school has not
+  // recorded a capacity — so they converge on one value rather than three. The
+  // optionality sits outside the preprocess because the preprocess's input type is
+  // `unknown` and would otherwise demand a key the caller has no reason to send.
+  .optional();
 
 export const updateSchoolConfigurationSchema = z.object({
   name: z.string().trim().min(1).max(200),
@@ -34,14 +79,14 @@ export const transitionAcademicYearSchema = z.object({
 });
 
 export const createGradeSchema = z.object({
-  code: z.string().trim().min(1).max(32),
-  name: z.string().trim().min(1).max(120),
+  code: catalogCode,
+  name: z.string().trim().min(1, "نام پایه الزامی است.").max(120),
   sortOrder: z.coerce.number().int().min(0).max(10000).default(0),
 });
 
 export const createSubjectSchema = z.object({
-  code: z.string().trim().min(1).max(32),
-  name: z.string().trim().min(1).max(120),
+  code: catalogCode,
+  name: z.string().trim().min(1, "نام درس الزامی است.").max(120),
 });
 
 export const archiveCatalogItemSchema = z.object({
@@ -51,9 +96,9 @@ export const archiveCatalogItemSchema = z.object({
 export const createClassroomSchema = z.object({
   academicYearId: z.string().uuid(),
   gradeId: z.string().uuid(),
-  code: z.string().trim().min(1).max(32),
-  name: z.string().trim().min(1).max(120),
-  capacity: z.coerce.number().int().positive().max(1000).nullable().optional(),
+  code: catalogCode,
+  name: z.string().trim().min(1, "نام کلاس الزامی است.").max(120),
+  capacity: classroomCapacity,
 });
 
 /**
@@ -72,9 +117,9 @@ export const createClassroomSchema = z.object({
 export const updateClassroomSchema = z.object({
   classroomId: z.string().uuid(),
   gradeId: z.string().uuid(),
-  code: z.string().trim().min(1).max(32),
-  name: z.string().trim().min(1).max(120),
-  capacity: z.coerce.number().int().positive().max(1000).nullable().optional(),
+  code: catalogCode,
+  name: z.string().trim().min(1, "نام کلاس الزامی است.").max(120),
+  capacity: classroomCapacity,
 });
 
 /**
@@ -140,8 +185,8 @@ export const deleteClassroomSchema = z.object({
  */
 export const updateGradeSchema = z.object({
   gradeId: z.string().uuid(),
-  code: z.string().trim().min(1).max(32),
-  name: z.string().trim().min(1).max(120),
+  code: catalogCode,
+  name: z.string().trim().min(1, "نام پایه الزامی است.").max(120),
   sortOrder: z.coerce.number().int().min(0).max(10000),
 });
 
@@ -151,8 +196,8 @@ export const deleteGradeSchema = z.object({
 
 export const updateSubjectSchema = z.object({
   subjectId: z.string().uuid(),
-  code: z.string().trim().min(1).max(32),
-  name: z.string().trim().min(1).max(120),
+  code: catalogCode,
+  name: z.string().trim().min(1, "نام درس الزامی است.").max(120),
 });
 
 export const deleteSubjectSchema = z.object({

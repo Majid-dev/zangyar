@@ -1,13 +1,10 @@
 import { AppPage } from "@/components/layout/app-shell";
 import { BackLink, PageHeader } from "@/components/layout/page-header";
 import { requirePageAccess } from "@/features/shell/route-access";
-import { createClassroomAction } from "@/features/academics/actions";
 import { listAcademicYearsForContext, listClassroomsWithTeachersForContext, listGradesForContext } from "@/features/academics/queries";
 import { classroomTableFilterSchema } from "@/features/academics/schema";
-import { ActionForm, SubmitButton } from "@/components/ui/action-form";
-import { Field, Input } from "@/components/ui/field";
-import { SearchPicker } from "@/components/ui/search-picker";
 import { Panel, SectionHeading } from "@/components/ui/panel";
+import { ClassroomCreateForm } from "@/features/academics/components/classroom-create-form";
 import { ClassroomRowMenu } from "@/features/academics/components/classroom-actions";
 import { ClassroomFilters } from "@/features/academics/components/classroom-filters";
 import { toPersianDigits } from "@/lib/jalali";
@@ -59,6 +56,24 @@ export default async function ClassroomsPage({ searchParams }: { searchParams: P
   const gradeOptions = grades.map((grade) => ({ id: grade.id, name: grade.name }));
   const filtered = Boolean(filters.name || filters.code || filters.gradeId || filters.q);
 
+  // The codes already in use, grouped by academic year, so a new or edited class can be
+  // checked against the right set: the class code index spans the school *and* the year,
+  // so two years may each hold a room called "A" and checking across years would refuse
+  // a class the school is entitled to create.
+  //
+  // Drawn from the unfiltered list, because a filter must not change what the school is
+  // allowed to create: narrowing the table to one grade would otherwise make a code that
+  // exists in another grade look free.
+  const allClassrooms = filtered
+    ? await listClassroomsWithTeachersForContext(access.context)
+    : classrooms;
+  const peersByYear = new Map<string, { id: string; code: string; name: string }[]>();
+  for (const { classroom } of allClassrooms) {
+    const list = peersByYear.get(classroom.academicYearId) ?? [];
+    list.push({ id: classroom.id, code: classroom.code, name: classroom.name });
+    peersByYear.set(classroom.academicYearId, list);
+  }
+
   return (
     <AppPage>
       <PageHeader
@@ -81,20 +96,11 @@ export default async function ClassroomsPage({ searchParams }: { searchParams: P
           {openYears.length === 0 || grades.length === 0 ? (
             <p className="mt-5 text-sm leading-7 text-muted">برای ساخت کلاس، ابتدا یک سال تحصیلی و حداقل یک پایه ثبت کنید.</p>
           ) : (
-            <ActionForm action={createClassroomAction} className="mt-5 grid gap-4">
-              <Field label="سال تحصیلی" name="academicYearId">
-                <SearchPicker label="سال تحصیلی" name="academicYearId" required placeholder="انتخاب سال تحصیلی" options={openYears.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))} />
-              </Field>
-              <Field label="پایه" name="gradeId">
-                <SearchPicker label="پایه" name="gradeId" required placeholder="انتخاب پایه" options={grades.map((grade) => ({ value: grade.id, label: grade.name }))} />
-              </Field>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="کد کلاس" name="code"><Input name="code" placeholder="A" required dir="ltr" className="text-start" /></Field>
-                <Field label="ظرفیت" name="capacity" hint="اختیاری"><Input name="capacity" type="number" min="1" dir="ltr" className="text-start" /></Field>
-              </div>
-              <Field label="نام کلاس" name="name"><Input name="name" placeholder="کلاس اول الف" required /></Field>
-              <div><SubmitButton className="w-full" pendingLabel="در حال ایجاد…">ایجاد کلاس</SubmitButton></div>
-            </ActionForm>
+            <ClassroomCreateForm
+              years={openYears.map((year) => ({ id: year.id, name: year.name, code: year.code }))}
+              grades={gradeOptions}
+              peersByYear={peersByYear}
+            />
           )}
         </Panel>
 
@@ -162,6 +168,7 @@ export default async function ClassroomsPage({ searchParams }: { searchParams: P
                           <ClassroomRowMenu
                             classroom={classroom}
                             grades={gradeOptions}
+                            peers={peersByYear.get(classroom.academicYearId) ?? []}
                             academicYearName={yearNameById.get(classroom.academicYearId) ?? ""}
                             enrolledCount={enrolledCount}
                             timetableHourCount={timetableHourCount}

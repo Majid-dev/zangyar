@@ -11,6 +11,13 @@ import "server-only";
 
 const DOMAIN_MESSAGES: Record<string, string> = {
   "A record with these unique values already exists.": "رکوردی با این مقادیر تکراری از قبل وجود دارد.",
+  // Field-scoped duplicate refusals. These are raised as `FieldConflictError`, so the
+  // sentence is rendered under the input the field names rather than as a banner; they
+  // are translated here like every other service message so the wording stays in one
+  // place and stays Persian.
+  "This grade code is already used in this school.": "این کد پایه در این مدرسه قبلاً ثبت شده است؛ کد دیگری انتخاب کنید.",
+  "This subject code is already used in this school.": "این کد درس در این مدرسه قبلاً ثبت شده است؛ کد دیگری انتخاب کنید.",
+  "This class code is already used in this academic year.": "این کد کلاس در این سال تحصیلی قبلاً ثبت شده است؛ کد دیگری انتخاب کنید.",
   "Academic year end date must be after its start date.": "تاریخ پایان سال تحصیلی باید بعد از تاریخ شروع باشد.",
   "Academic year is not available for classrooms.": "سال تحصیلی انتخاب‌شده برای ساخت کلاس در دسترس نیست.",
   "Academic year not found.": "سال تحصیلی پیدا نشد.",
