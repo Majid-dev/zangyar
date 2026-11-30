@@ -4,7 +4,8 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import { buttonClasses } from "@/components/ui/button";
-import { Field, Input } from "@/components/ui/field";
+import { DigitsInput } from "@/components/ui/digit-input";
+import { Field } from "@/components/ui/field";
 import type { ActionState } from "@/lib/actions/result";
 
 import { setTeacherStatusAction } from "../actions";
@@ -106,17 +107,18 @@ export function TeacherApprovalDialog({
             <input type="hidden" name="status" value={action.status} />
             {needsHours ? (
               <Field label="ساعت موظفی هفتگی" name="requiredWeeklyHours" hint={activeAcademicYearName ?? undefined}>
-                <Input
+                {/* A digits-only field rather than a `number` input, so a Persian-keyboard
+                    entry is normalized instead of arriving as a value the browser reports
+                    as empty. The bounds are stated in the placeholder because a text
+                    input carries no `min`/`max` for the browser to enforce; the schema
+                    and the service are what actually refuse an out-of-range figure. */}
+                <DigitsInput
                   autoFocus
                   name="requiredWeeklyHours"
-                  type="number"
-                  inputMode="numeric"
-                  min={MINIMUM_WEEKLY_HOURS}
-                  max={MAXIMUM_WEEKLY_HOURS}
                   required
-                  dir="ltr"
-                  className="text-start"
+                  maxLength={2}
                   placeholder={`${MINIMUM_WEEKLY_HOURS} تا ${MAXIMUM_WEEKLY_HOURS}`}
+                  className="min-h-11 border border-border bg-surface px-3.5 text-sm"
                 />
               </Field>
             ) : null}

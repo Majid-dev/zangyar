@@ -564,13 +564,15 @@ describe.skipIf(!canRun)("teacher registration", () => {
     await registerTeacherMobile({ headers: admin.headers, input: { mobile: "09123330012" } });
     await requestTeacherRegistrationCode({ input: { mobile: "09123330012" } });
     await completeTeacherRegistration({
-      input: { mobile: "09123330012", code: FIXED_CODE, firstName: "پریسا", lastName: "شریفی", personnelCode: "P-7788", password: PASSWORD, confirmPassword: PASSWORD },
+      // A personnel code is digits only, so a code written with a prefix reaches storage as
+      // its digits — and a search for those digits is what finds the row.
+      input: { mobile: "09123330012", code: FIXED_CODE, firstName: "پریسا", lastName: "شریفی", personnelCode: "۱۲۳۴۵", password: PASSWORD, confirmPassword: PASSWORD },
     });
-    const byCode = await listTeachersForContext(context, teacherListFilterSchema.parse({ personnelCode: "P-7788", pageSize: 100 }));
+    const byCode = await listTeachersForContext(context, teacherListFilterSchema.parse({ personnelCode: "12345", pageSize: 100 }));
     expect(byCode.rows.map((row) => row.phoneNumber)).toContain("09123330012");
   });
 
-  it("stores the personnel code the teacher supplied on their profile", async () => {
+  it("stores the personnel code the teacher supplied on their profile, as digits", async () => {
     const userId = (await userIdFor("09123330012"))!;
     const [profile] = await getDb()
       .select({ personnelCode: teacherProfiles.personnelCode })
@@ -578,7 +580,7 @@ describe.skipIf(!canRun)("teacher registration", () => {
       .innerJoin(schoolMemberships, eq(schoolMemberships.id, teacherProfiles.membershipId))
       .where(and(eq(schoolMemberships.userId, userId), eq(schoolMemberships.schoolId, admin.schoolId)));
 
-    expect(profile.personnelCode).toBe("P-7788");
+    expect(profile.personnelCode).toBe("12345");
   });
 
   it("registers without a personnel code when the school issues none", async () => {
@@ -603,7 +605,9 @@ describe.skipIf(!canRun)("teacher registration", () => {
 
     await updateTeacher({
       headers: admin.headers,
-      input: { registrationId: registration.id, firstName: "مریم", lastName: "رضایی‌نژاد", personnelCode: "T-900" },
+      // Correcting the code to an ASCII spelling: the field is digits-only, and an admin's
+      // correction is normalized through the same rule as the teacher's own entry.
+      input: { registrationId: registration.id, firstName: "مریم", lastName: "رضایی‌نژاد", personnelCode: "900" },
     });
 
     const [user] = await getDb().select({ name: users.name }).from(users).where(eq(users.id, userId));
@@ -613,7 +617,7 @@ describe.skipIf(!canRun)("teacher registration", () => {
       .from(teacherProfiles)
       .where(eq(teacherProfiles.membershipId, (await getDb().select({ id: schoolMemberships.id }).from(schoolMemberships).where(and(eq(schoolMemberships.userId, userId), eq(schoolMemberships.schoolId, admin.schoolId))))[0].id));
     expect(profile.lastName).toBe("رضایی‌نژاد");
-    expect(profile.personnelCode).toBe("T-900");
+    expect(profile.personnelCode).toBe("900");
   });
 
   it("keeps registrations isolated between tenants", async () => {

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { ActionFeedback, ActionFieldErrorsProvider, FieldErrors } from "@/components/ui/action-form";
 import { Button } from "@/components/ui/button";
+import { DigitsInput } from "@/components/ui/digit-input";
 import { Field, Input } from "@/components/ui/field";
 import { SearchPicker } from "@/components/ui/search-picker";
 import { JalaliDatePicker } from "@/components/ui/jalali-date-picker";
@@ -116,8 +117,8 @@ export function StudentRegistrationWizard({ years, classrooms }: WizardProps) {
 
         {step === 0 ? (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="شماره دانش‌آموزی"><Input value={student.admissionNumber} onChange={(event) => updateStudent("admissionNumber", event.target.value)} required /></Field>
-            <Field label="کد ملی" hint="اختیاری"><Input value={student.nationalId ?? ""} onChange={(event) => updateStudent("nationalId", event.target.value || null)} inputMode="numeric" dir="ltr" className="text-start" /></Field>
+            <Field label="شماره دانش‌آموزی"><DigitsInput value={student.admissionNumber} onChange={(value) => updateStudent("admissionNumber", value)} required maxLength={32} /></Field>
+            <Field label="کد ملی" hint="اختیاری"><DigitsInput value={student.nationalId ?? ""} onChange={(value) => updateStudent("nationalId", value || null)} maxLength={10} /></Field>
             <Field label="نام"><Input value={student.firstName} onChange={(event) => updateStudent("firstName", event.target.value)} required /></Field>
             <Field label="نام خانوادگی"><Input value={student.lastName} onChange={(event) => updateStudent("lastName", event.target.value)} required /></Field>
             <Field label="تاریخ تولد" hint="اختیاری"><JalaliDatePicker name="wizard-birth-date" defaultValue={student.birthDate} onValueChange={(value) => updateStudent("birthDate", value)} /></Field>
@@ -132,7 +133,7 @@ export function StudentRegistrationWizard({ years, classrooms }: WizardProps) {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="نام"><Input value={guardian.firstName} onChange={(event) => updateGuardian(index, { firstName: event.target.value })} /></Field>
                   <Field label="نام خانوادگی"><Input value={guardian.lastName} onChange={(event) => updateGuardian(index, { lastName: event.target.value })} /></Field>
-                  <Field label="شماره همراه" hint="برای پیامک لازم است"><Input value={guardian.normalizedMobile ?? ""} onChange={(event) => updateGuardian(index, { normalizedMobile: event.target.value || null })} inputMode="tel" dir="ltr" className="text-start" /><FieldErrors name={`guardians.${index}.normalizedMobile`} /></Field>
+                  <Field label="شماره همراه" hint="برای پیامک لازم است"><DigitsInput value={guardian.normalizedMobile ?? ""} onChange={(value) => updateGuardian(index, { normalizedMobile: value || null })} maxLength={11} /><FieldErrors name={`guardians.${index}.normalizedMobile`} /></Field>
                   <Field label="ایمیل" hint="اختیاری"><Input value={guardian.email ?? ""} onChange={(event) => updateGuardian(index, { email: event.target.value || null })} type="email" dir="ltr" className="text-start" /><FieldErrors name={`guardians.${index}.email`} /></Field>
                   <GuardianRelationshipField label="رابطه با دانش‌آموز" name={`guardians.${index}.relationshipType`} value={guardian.relationshipType} onValueChange={(value) => updateGuardian(index, { relationshipType: value })} />
                   <div className="flex flex-wrap items-end gap-4 pb-2 text-xs font-bold text-primary sm:col-span-2"><label className="flex items-center gap-2"><input type="checkbox" checked={guardian.isPrimary} onChange={(event) => setGuardians((current) => current.map((item, currentIndex) => ({ ...item, isPrimary: currentIndex === index ? event.target.checked : false })))} className="size-4" /> ولی اصلی</label><label className="flex items-center gap-2"><input type="checkbox" checked={guardian.receivesSms} onChange={(event) => updateGuardian(index, { receivesSms: event.target.checked })} className="size-4" /> دریافت پیامک</label><label className="flex items-center gap-2"><input type="checkbox" checked={guardian.isEmergency} onChange={(event) => updateGuardian(index, { isEmergency: event.target.checked })} className="size-4" /> تماس اضطراری</label></div>

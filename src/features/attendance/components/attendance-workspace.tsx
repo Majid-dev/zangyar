@@ -751,11 +751,23 @@ function RegisterPanel({
           // taken for the first time every row is a first decision, not an edit.
           const changed = student.savedStatus !== null && student.savedStatus !== chosen;
           return (
-            <div key={student.id} className="grid gap-3 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_13rem] sm:items-center sm:px-5">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sage text-xs font-black text-primary tabular-nums">{toPersianDigits(index + 1)}</span>
+            // Below `sm` this is one row with the name and the buttons side by side, and
+            // `sm` upward it becomes the two-column table layout. The buttons are set
+            // inline on the small breakpoint rather than under the name, because a stack of
+            // forty students each two rows tall is a scroll a teacher takes a register
+            // through — the register is used standing at a classroom door, so the vertical
+            // height of a row is the thing that decides whether the page is usable.
+            //
+            // `flex-wrap` still lets a long name push the buttons onto their own line
+            // rather than squeezing them: a tap target is not shrunk to fit a name.
+            <div
+              key={student.id}
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:grid sm:grid-cols-[minmax(0,1fr)_13rem] sm:gap-3 sm:py-3.5 sm:px-5"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-sage text-[0.7rem] font-black text-primary tabular-nums sm:size-8 sm:text-xs">{toPersianDigits(index + 1)}</span>
                 <div className="min-w-0">
-                  <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-primary">
+                  <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-primary sm:gap-2">
                     <span className="truncate">{student.name}</span>
                     {/* A row the teacher has moved away from what is on record says so
                         on the row itself, so the change is visible in the place it was
@@ -776,13 +788,23 @@ function RegisterPanel({
                       </span>
                     ) : null}
                   </p>
-                  <p className="mt-0.5 text-xs text-muted">
+                  {/* The code and the recorded status are metadata rather than the thing
+                      being tapped, so on a phone they sit on one quiet line under the name
+                      instead of adding a third of a row each. */}
+                  <p className="mt-0.5 truncate text-[0.7rem] text-muted sm:text-xs">
                     کد {student.code}
                     {student.savedStatus ? <> · ثبت‌شده: {statusOptions.find((option) => option.value === student.savedStatus)?.label}</> : null}
                   </p>
                 </div>
               </div>
-              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={`وضعیت حضور ${student.name}`}>
+              {/* Four buttons that sit beside the name on a phone. `shrink-0` holds them at
+                  their tap size while the name truncates; `min-h-11` keeps each a full
+                  44px target, which is what makes an inline row still tappable. */}
+              <div
+                className="grid shrink-0 grid-cols-4 gap-1.5"
+                role="group"
+                aria-label={`وضعیت حضور ${student.name}`}
+              >
                 {statusOptions.map((option) => (
                   <button
                     key={option.value}
@@ -790,6 +812,9 @@ function RegisterPanel({
                     aria-pressed={chosen === option.value}
                     disabled={locked}
                     onClick={() => onSetStatus(student.enrollmentId, option.value)}
+                    // The short label on a phone, the full word on a wider screen: the
+                    // abbreviations are legible at a glance once the legend above has been
+                    // read, and the full words fit only where there is room for them.
                     className={`min-h-11 rounded-lg border text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${chosen === option.value ? option.selected : "border-border bg-surface text-muted hover:bg-sage/60"}`}
                   >
                     <span className="sm:hidden">{option.short}</span>

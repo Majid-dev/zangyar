@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ActionForm, ConfirmSubmitButton, SubmitButton } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DigitsInput } from "@/components/ui/digit-input";
 import { Field, Input } from "@/components/ui/field";
 
 import { toPersianDigits } from "@/lib/jalali";
@@ -104,7 +105,7 @@ function MobileCorrection({ teacher }: { teacher: TeacherDetail }) {
       <ActionForm action={updateRegistrationMobileAction} onSuccess={() => setEditing(false)} className="grid gap-3">
         <input type="hidden" name="registrationId" value={teacher.registrationId} />
         <Field label="شماره همراه تازه" name="mobile">
-          <Input name="mobile" type="tel" inputMode="tel" dir="ltr" required placeholder="09120000000" className="text-start" />
+          <DigitsInput name="mobile" required placeholder="09120000000" maxLength={11} className="min-h-11 border border-border bg-surface px-3.5 text-sm" />
         </Field>
         <p className="text-xs leading-6 text-muted">
           پیش از ثبت‌نام می‌توانید شماره را اصلاح کنید. پس از ثبت‌نام، شماره نام کاربری دبیر می‌شود و از این‌جا قابل تغییر نیست.
@@ -211,16 +212,13 @@ function WeeklyHoursForm({ teacher, hasActiveAcademicYear }: { teacher: TeacherD
             name="requiredWeeklyHours"
             hint={teacher.academicYearName ?? undefined}
           >
-            <Input
+            <DigitsInput
               name="requiredWeeklyHours"
-              type="number"
-              inputMode="numeric"
-              min={MINIMUM_WEEKLY_HOURS}
-              max={MAXIMUM_WEEKLY_HOURS}
-              defaultValue={teacher.requiredWeeklyHours ?? ""}
+              defaultValue={teacher.requiredWeeklyHours === null ? "" : String(teacher.requiredWeeklyHours)}
               required
-              dir="ltr"
-              className="text-start"
+              maxLength={2}
+              placeholder={`${MINIMUM_WEEKLY_HOURS} تا ${MAXIMUM_WEEKLY_HOURS}`}
+              className="min-h-11 border border-border bg-surface px-3.5 text-sm"
             />
           </Field>
           <p className="text-xs leading-6 text-muted">

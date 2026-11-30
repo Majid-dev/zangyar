@@ -11,6 +11,7 @@ import { getDb } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { OTP_PURPOSES } from "@/lib/otp/purpose";
 import { normalizeIranianMobile } from "@/lib/mobile";
+import { passwordRejections } from "@/lib/password";
 
 import { OtpError, requestOtp, verifyOtp } from "@/features/otp/service";
 
@@ -202,11 +203,18 @@ export function otpPlugin() {
         "/otp/reset-password",
         {
           method: "POST",
-          body: z.object({ mobile: mobileSchema, code: codeSchema, newPassword: z.string().min(8).max(128) }),
+          body: z.object({ mobile: mobileSchema, code: codeSchema, newPassword: z.string().max(128) }),
         },
         async (ctx) => {
           const normalized = normalizeIranianMobile(ctx.body.mobile);
           if (!normalized) throw APIError.fromStatus(401, { message: INVALID_CODE_MESSAGE });
+
+          // The password rules are the same ones the field displays, checked here
+          // because an endpoint is reachable without the form. A refused password is
+          // reported before the code is spent, so a mistyped secret does not cost the
+          // person their one-time code.
+          const refusal = passwordRejections(ctx.body.newPassword)[0];
+          if (refusal) throw APIError.fromStatus(400, { message: refusal.message });
 
           try {
             await verifyOtp({ purpose: "PASSWORD_RESET", mobile: normalized, code: ctx.body.code });

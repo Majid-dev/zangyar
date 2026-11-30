@@ -54,7 +54,7 @@ export default async function CatalogPage() {
               fields={[
                 { name: "code", label: "کد", placeholder: "G1", dir: "ltr" },
                 { name: "name", label: "نام پایه", placeholder: "پایه اول" },
-                { name: "sortOrder", label: "ترتیب" },
+                { name: "sortOrder", label: "ترتیب", digits: true },
               ]}
               peers={grades.map((grade) => ({ id: grade.id, code: grade.code, name: grade.name }))}
               peerLabel="پایه"

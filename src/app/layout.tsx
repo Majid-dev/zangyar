@@ -1,12 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { Vazirmatn } from "next/font/google";
+
+import { vazirmatn } from "@/lib/fonts";
 
 import "./globals.css";
-
-const vazirmatn = Vazirmatn({
-  subsets: ["arabic"],
-  variable: "--font-vazirmatn",
-});
 
 export const metadata: Metadata = {
   title: "زنگ‌یار | مدرسه در جریان، خانواده در کنار",

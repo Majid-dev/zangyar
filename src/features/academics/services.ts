@@ -1,12 +1,13 @@
 import "server-only";
 
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, gte, lte, ne, sql } from "drizzle-orm";
 
 import { fieldConflictFromConstraint } from "@/lib/actions/conflict";
 import { writeAuditEvent } from "@/lib/audit";
 import { requireSchoolRole } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
-import { UNIQUE_VIOLATION, postgresErrorCode, postgresErrorDetail } from "@/lib/db/errors";
+import { EXCLUSION_VIOLATION, UNIQUE_VIOLATION, postgresErrorCode, postgresErrorDetail } from "@/lib/db/errors";
+import { isEditableAcademicYear } from "./academic-year-rules";
 import { assertAcademicYearTransition, assertSchoolStatusTransition } from "./policy";
 
 import {
@@ -20,6 +21,7 @@ import {
   schoolSettings,
   schools,
   subjects,
+  teacherWeeklyHourRequirements,
   timetableEntries,
 } from "@/lib/db/schema";
 
@@ -29,10 +31,12 @@ import {
   createClassroomSchema,
   createGradeSchema,
   createSubjectSchema,
+  deleteAcademicYearSchema,
   deleteClassroomSchema,
   deleteGradeSchema,
   deleteSubjectSchema,
   transitionAcademicYearSchema,
+  updateAcademicYearSchema,
   updateClassroomSchema,
   updateGradeSchema,
   updateSubjectSchema,
@@ -43,16 +47,21 @@ import {
   type CreateClassroomInput,
   type CreateGradeInput,
   type CreateSubjectInput,
+  type DeleteAcademicYearInput,
   type DeleteClassroomInput,
   type DeleteGradeInput,
   type DeleteSubjectInput,
   type TransitionAcademicYearInput,
+  type UpdateAcademicYearInput,
   type UpdateClassroomInput,
   type UpdateGradeInput,
   type UpdateSubjectInput,
   type UpdateSchoolConfigurationInput,
   type UpdateSchoolStatusInput,
 } from "./schema";
+
+/** The transaction handle `getDb().transaction` hands its callback. */
+type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
 function assertDateRange(startDate: string, endDate: string) {
   if (startDate >= endDate) {
@@ -78,16 +87,23 @@ const SUBJECT_CODE_CONSTRAINTS = { subjects_school_code_unique: { field: "code",
 const CLASSROOM_CODE_CONSTRAINTS = { classrooms_school_year_code_unique: { field: "code", message: "This class code is already used in this academic year." } } as const;
 
 /**
- * Runs a write and reports a duplicate code as a field-scoped refusal.
+ * Runs a write and reports a duplicate code — or an overlapping range — as a
+ * field-scoped refusal.
  *
  * Used instead of a pre-flight "is this code free" read, and the difference matters:
  * a check taken before the insert answers about a moment that has already passed by the
  * time the insert runs, so two concurrent saves of the same code both pass it and one
- * of them still meets the index. Letting the index decide and mapping its answer means
- * the duplicate is caught exactly when it exists.
+ * of them still meets the index. Letting the constraint decide and mapping its answer
+ * means the duplicate is caught exactly when it exists.
  *
- * Anything that is not a unique violation is re-thrown untouched, so a genuine fault is
- * still reported as a fault rather than being dressed up as a form error.
+ * Two SQLSTATEs are matched rather than one. A unique index refuses a duplicate code;
+ * the academic years' `EXCLUDE` constraint refuses two overlapping ranges and reports
+ * `23P01` instead. Both are rules about the value the administrator typed, both are
+ * mapped to the same shape of refusal, and both are matched here so a caller does not
+ * have to know which mechanism its table happens to use.
+ *
+ * Anything else is re-thrown untouched, so a genuine fault is still reported as a fault
+ * rather than being dressed up as a form error.
  */
 async function mappingDuplicates<T>(
   operation: () => Promise<T>,
@@ -96,8 +112,12 @@ async function mappingDuplicates<T>(
   try {
     return await operation();
   } catch (error) {
-    if (postgresErrorCode(error) !== UNIQUE_VIOLATION) throw error;
+    const code = postgresErrorCode(error);
+    if (code !== UNIQUE_VIOLATION && code !== EXCLUSION_VIOLATION) throw error;
     const refusal = fieldConflictFromConstraint(postgresErrorDetail(error), constraints);
+    // An exclusion violation with no mapping is still a rule about two rows rather than a
+    // duplicate, so it falls through to the caller's generic handler instead of being
+    // reported with the duplicate sentence.
     if (refusal) throw refusal;
     throw error;
   }
@@ -175,13 +195,86 @@ export async function updateSchoolStatus(options: { headers: Headers; input: Upd
   });
 }
 
+/**
+ * How long a write waits for the school's academic-year lock before giving up.
+ *
+ * A transaction-scoped setting rather than a connection one, so it applies only to this
+ * transaction and is restored automatically. Five seconds is well beyond the time a
+ * read-then-write of one school's years takes, so a wait that long means a genuine
+ * stuck transaction rather than ordinary contention.
+ */
+const LOCK_TIMEOUT = sql`set local lock_timeout = '5s'`;
+
+/**
+ * Serializes academic-year writes for one school.
+ *
+ * Overlap and duplicate-code are both facts about the set of a school's years, so two
+ * concurrent writes can each be individually valid and jointly invalid — the classic
+ * read-then-write race. A transaction-scoped advisory lock keyed on the school makes
+ * the check and the write atomic with respect to each other without locking any rows:
+ * the second writer waits, then re-reads and sees the first one's row.
+ *
+ * The lock is taken *after* `lock_timeout` is set, so a writer that is waiting reports
+ * contention after five seconds instead of holding a pooled connection open.
+ *
+ * The key is a hash of the school id, so every request for the same tenant contends on
+ * the same lock and requests for different tenants never do. `hashtext` is a Postgres
+ * built-in, so no application-side registry of lock numbers is needed.
+ */
+async function lockSchoolAcademicYears(tx: Transaction, schoolId: string) {
+  await tx.execute(LOCK_TIMEOUT);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${schoolId}))`);
+}
+
+/**
+ * Refuses an academic-year range that overlaps another year of the same school.
+ *
+ * Read under the school's advisory lock, so the set it compares against cannot change
+ * between the check and the write. `excludeId` is the row being edited: without it,
+ * re-saving a year without touching its dates would report it as overlapping itself.
+ *
+ * The comparison is inclusive at both ends and is stated in SQL rather than in
+ * JavaScript so it uses the same date semantics as the column: `a.start <= b.end and
+ * b.start <= a.end` is the exact negation of "the two ranges are disjoint".
+ */
+async function assertNoRangeOverlap(
+  tx: Transaction,
+  input: { schoolId: string; startDate: string; endDate: string; excludeId?: string | null },
+) {
+  const [clash] = await tx
+    .select({ name: academicYears.name, startDate: academicYears.startDate, endDate: academicYears.endDate })
+    .from(academicYears)
+    .where(and(
+      eq(academicYears.schoolId, input.schoolId),
+      input.excludeId ? ne(academicYears.id, input.excludeId) : undefined,
+      lte(academicYears.startDate, input.endDate),
+      gte(academicYears.endDate, input.startDate),
+    ))
+    .limit(1);
+  if (clash) throw new Error("Academic year range overlaps another year.");
+}
+
+/**
+ * The unique indexes an academic-year write may meet, and where each one is reported.
+ *
+ * Both are on this table, and both are drawn from the database rather than from a
+ * pre-check so a concurrent write cannot slip between the check and the insert.
+ */
+const ACADEMIC_YEAR_CONSTRAINTS = {
+  academic_years_school_code_unique: { field: "code", message: "This academic year code is already used in this school." },
+  academic_years_no_range_overlap: { field: "endDate", message: "Academic year range overlaps another year." },
+} as const;
+
 export async function createAcademicYear(options: { headers: Headers; input: CreateAcademicYearInput }) {
   const context = await requireOperationalAdmin(options.headers);
   const input = createAcademicYearSchema.parse(options.input);
   assertDateRange(input.startDate, input.endDate);
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => mappingDuplicates(async () => {
+    await lockSchoolAcademicYears(tx, context.schoolId);
+    await assertNoRangeOverlap(tx, { schoolId: context.schoolId, ...input });
+
     const [year] = await tx.insert(academicYears).values({ schoolId: context.schoolId, ...input }).returning();
     await writeAuditEvent(tx, {
       schoolId: context.schoolId,
@@ -193,8 +286,204 @@ export async function createAcademicYear(options: { headers: Headers; input: Cre
       metadata: { code: year.code, startDate: year.startDate, endDate: year.endDate },
     });
     return year;
+  }, ACADEMIC_YEAR_CONSTRAINTS));
+}
+
+/**
+ * Change an academic year's identity in place.
+ *
+ * Only a draft or active year may be edited: a closed or archived year's dates were
+ * used to bound enrollments and attendance that already exist, so rewriting them would
+ * reinterpret records the school has, rather than describing a plan.
+ *
+ * The row is re-read inside the transaction and updated by id under the school's
+ * advisory lock, so two concurrent edits — or an edit racing a create — are decided by
+ * the database rather than by what a stale page believed. The previous values go into
+ * the audit event, which is the only place they survive.
+ */
+export async function updateAcademicYear(options: { headers: Headers; input: UpdateAcademicYearInput }) {
+  const context = await requireOperationalAdmin(options.headers);
+  const input = updateAcademicYearSchema.parse(options.input);
+  assertDateRange(input.startDate, input.endDate);
+  const db = getDb();
+
+  return db.transaction((tx) => mappingDuplicates(async () => {
+    await lockSchoolAcademicYears(tx, context.schoolId);
+
+    const [existing] = await tx.select().from(academicYears).where(and(
+      eq(academicYears.id, input.academicYearId),
+      eq(academicYears.schoolId, context.schoolId),
+    )).limit(1);
+    if (!existing) throw new Error("Academic year not found.");
+    if (!isEditableAcademicYear(existing.status)) throw new Error("Academic year is not editable.");
+
+    await assertNoRangeOverlap(tx, {
+      schoolId: context.schoolId,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      excludeId: existing.id,
+    });
+
+    const [year] = await tx.update(academicYears).set({
+      code: input.code,
+      name: input.name,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      updatedAt: new Date(),
+    }).where(and(
+      eq(academicYears.id, existing.id),
+      eq(academicYears.schoolId, context.schoolId),
+      // Compare-and-set on the status we observed, so a year closed in another tab
+      // while this form was open cannot be edited through the stale read.
+      eq(academicYears.status, existing.status),
+    )).returning();
+    if (!year) throw new Error("Academic year status changed concurrently.");
+
+    await writeAuditEvent(tx, {
+      schoolId: context.schoolId,
+      actorUserId: context.userId,
+      actorMembershipId: context.membershipId,
+      action: "ACADEMIC_YEAR_UPDATED",
+      entityType: "ACADEMIC_YEAR",
+      entityId: year.id,
+      metadata: {
+        before: { code: existing.code, name: existing.name, startDate: existing.startDate, endDate: existing.endDate },
+        after: { code: year.code, name: year.name, startDate: year.startDate, endDate: year.endDate },
+      },
+    });
+    return year;
+  }, ACADEMIC_YEAR_CONSTRAINTS));
+}
+
+/**
+ * Remove an academic year that nothing depends on.
+ *
+ * The gate is the point, and it is counted rather than assumed: a class, an
+ * enrollment, a timetable hour, a recorded register, a teacher's declared weekly
+ * hours, or a class activity all name an academic year, and each is a record of
+ * something the school did. Deleting the year they belong to would either break those
+ * references or — with a cascade — take them with it, so the answer is a refusal that
+ * names what is holding it.
+ *
+ * Every count is taken inside the same transaction that does the delete, under the
+ * school's advisory lock, and the row is deleted by id rather than trusted from the
+ * earlier read, so two concurrent deletes cannot both pass a check taken before either
+ * committed: the second finds no row and is refused.
+ *
+ * No cascading delete is issued here at all. Each dependency is checked by hand, so a
+ * table this sequence does not know about — a future feature's rows — either fails the
+ * delete loudly (the foreign keys are `on delete restrict`) or, if it were added with a
+ * cascade, would be a deliberate decision rather than a side effect of tidying up.
+ */
+export async function deleteAcademicYear(options: { headers: Headers; input: DeleteAcademicYearInput }) {
+  const context = await requireOperationalAdmin(options.headers);
+  const input = deleteAcademicYearSchema.parse(options.input);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    await lockSchoolAcademicYears(tx, context.schoolId);
+
+    const [existing] = await tx.select().from(academicYears).where(and(
+      eq(academicYears.id, input.academicYearId),
+      eq(academicYears.schoolId, context.schoolId),
+    )).limit(1);
+    if (!existing) throw new Error("Academic year not found.");
+    if (!isEditableAcademicYear(existing.status)) throw new Error("Academic year is not deletable.");
+
+    const held = await academicYearDependencies(tx, context.schoolId, existing.id);
+    if (held) throw new Error(held);
+
+    const [deleted] = await tx.delete(academicYears).where(and(
+      eq(academicYears.id, existing.id),
+      eq(academicYears.schoolId, context.schoolId),
+      // Only the status we observed may be removed, so a year activated concurrently is
+      // not deleted on the strength of a stale read that saw a draft.
+      eq(academicYears.status, existing.status),
+    )).returning();
+    if (!deleted) throw new Error("Academic year changed concurrently.");
+
+    await writeAuditEvent(tx, {
+      schoolId: context.schoolId,
+      actorUserId: context.userId,
+      actorMembershipId: context.membershipId,
+      action: "ACADEMIC_YEAR_DELETED",
+      entityType: "ACADEMIC_YEAR",
+      entityId: deleted.id,
+      // The year is gone, so the log is the only place its identity survives.
+      metadata: { code: deleted.code, name: deleted.name, startDate: deleted.startDate, endDate: deleted.endDate },
+    });
+    return deleted;
   });
 }
+
+/**
+ * The first dependency that blocks deleting an academic year, or null when none does.
+ *
+ * Ordered from the most specific to the least: a class is something the administrator
+ * can see and act on, a recorded register is not removable at all, and a teacher's
+ * weekly hours are configuration that can simply be changed. Reporting the first one
+ * found gives an action rather than a list to work through.
+ *
+ * Every count is scoped by the school as well as by the year, so a year id from another
+ * tenant cannot be probed for its usage — and each table is named explicitly rather
+ * than derived, because "what references an academic year" is exactly the list that
+ * must be kept correct when a table is added.
+ */
+async function academicYearDependencies(
+  tx: Transaction,
+  schoolId: string,
+  academicYearId: string,
+): Promise<string | null> {
+  const [enrolled] = await tx.select({ value: count() }).from(enrollments)
+    .where(and(eq(enrollments.schoolId, schoolId), eq(enrollments.academicYearId, academicYearId)));
+  if (Number(enrolled?.value ?? 0) > 0) return "Academic year has enrollments.";
+
+  const [recorded] = await tx.select({ value: count() }).from(attendanceSessions)
+    .where(and(eq(attendanceSessions.schoolId, schoolId), eq(attendanceSessions.academicYearId, academicYearId)));
+  if (Number(recorded?.value ?? 0) > 0) return "Academic year has attendance history.";
+
+  const [rooms] = await tx.select({ value: count() }).from(classrooms)
+    .where(and(eq(classrooms.schoolId, schoolId), eq(classrooms.academicYearId, academicYearId)));
+  if (Number(rooms?.value ?? 0) > 0) return "Academic year is used by classrooms.";
+
+  const [entries] = await tx.select({ value: count() }).from(timetableEntries)
+    .where(and(eq(timetableEntries.schoolId, schoolId), eq(timetableEntries.academicYearId, academicYearId)));
+  if (Number(entries?.value ?? 0) > 0) return "Academic year is used by the timetable.";
+
+  const [activities] = await tx.select({ value: count() }).from(classActivities)
+    .where(and(eq(classActivities.schoolId, schoolId), eq(classActivities.academicYearId, academicYearId)));
+  if (Number(activities?.value ?? 0) > 0) return "Academic year has class activities.";
+
+  const [hours] = await tx.select({ value: count() }).from(teacherWeeklyHourRequirements)
+    .where(and(eq(teacherWeeklyHourRequirements.schoolId, schoolId), eq(teacherWeeklyHourRequirements.academicYearId, academicYearId)));
+  if (Number(hours?.value ?? 0) > 0) return "Academic year has teacher weekly hours.";
+
+  return null;
+}
+/**
+ * The unique indexes an academic-year status transition may meet.
+ *
+ * Only the one-active-per-school index is listed: it is the rule an administrator trips by
+ * activating a year while another is active, and the message names what to do about it.
+ * The year's code and range indexes are reachable from the edit form rather than from this
+ * operation, so a violation of those here would be a bug rather than something to report.
+ */
+const TRANSITION_CONSTRAINTS = {
+  academic_years_one_active_per_school_idx: {
+    field: "status",
+    message: "Another academic year is already active.",
+  },
+} as const;
+
+/**
+ * Why a year cannot be activated, with the year that is already active named.
+ *
+ * A placeholder rather than a fixed sentence because the name is the part that makes it
+ * actionable: "another year is active" sends the administrator hunting, while naming it
+ * tells them to close that one first.
+ */
+const ACTIVE_YEAR_EXISTS_MESSAGE = "Another academic year is already active: {name}";
+
 export async function transitionAcademicYear(options: { headers: Headers; input: TransitionAcademicYearInput }) {
   const context = await requireOperationalAdmin(options.headers);
   const input = transitionAcademicYearSchema.parse(options.input);
@@ -209,17 +498,42 @@ export async function transitionAcademicYear(options: { headers: Headers; input:
     if (!currentYear) throw new Error("Academic year not found.");
     assertAcademicYearTransition(currentYear.status, input.status);
 
+    // At most one year per school may be active, which the database enforces with a
+    // partial unique index. That index is the authority — two tabs activating two years at
+    // once are decided by it, not by a check taken beforehand — but on its own it reports
+    // itself as a driver error, and "duplicate key value violates unique constraint
+    // academic_years_one_active_per_school_idx" is not a sentence an administrator can act
+    // on. So the rule is also stated here, where it can name the year already holding the
+    // status and say what to do about it; the index remains the backstop for the race this
+    // read cannot see.
+    if (input.status === "ACTIVE" && currentYear.status !== "ACTIVE") {
+      const [alreadyActive] = await tx
+        .select({ name: academicYears.name })
+        .from(academicYears)
+        .where(and(
+          eq(academicYears.schoolId, context.schoolId),
+          eq(academicYears.status, "ACTIVE"),
+        ))
+        .limit(1);
+      if (alreadyActive) throw new Error(ACTIVE_YEAR_EXISTS_MESSAGE.replace("{name}", alreadyActive.name));
+    }
+
     // Compare-and-set on the status we just observed, so a concurrent request can
-    // never overwrite a newer decision with a stale one.
-    const [year] = await tx
-      .update(academicYears)
-      .set({ status: input.status, closedAt: input.status === "CLOSED" ? new Date() : null, updatedAt: new Date() })
-      .where(and(
-        eq(academicYears.id, input.academicYearId),
-        eq(academicYears.schoolId, context.schoolId),
-        eq(academicYears.status, currentYear.status),
-      ))
-      .returning();
+    // never overwrite a newer decision with a stale one. The academic-year constraints are
+    // mapped too, so a write that loses the race above still reaches the operator as a
+    // sentence rather than as the index's own text.
+    const year = await mappingDuplicates(async () => {
+      const [updated] = await tx
+        .update(academicYears)
+        .set({ status: input.status, closedAt: input.status === "CLOSED" ? new Date() : null, updatedAt: new Date() })
+        .where(and(
+          eq(academicYears.id, input.academicYearId),
+          eq(academicYears.schoolId, context.schoolId),
+          eq(academicYears.status, currentYear.status),
+        ))
+        .returning();
+      return updated;
+    }, TRANSITION_CONSTRAINTS);
     if (!year) throw new Error("Academic year status changed concurrently.");
 
     // The sweep runs only on a real transition into CLOSED. CLOSED -> CLOSED is a

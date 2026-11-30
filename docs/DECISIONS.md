@@ -569,3 +569,118 @@ One transaction rather than a loop of single registrations, because a batch that
 The old path also risked the worse failure of the two: rendering the register's counts with no register would have produced zeros for a day nobody asked about, which reads as "nothing was recorded" rather than "nothing matched". The panel therefore shows nothing numeric when there is nothing to count, and says so, rather than filling the space.
 
 **Consequences:** `AttendanceWorkspace` renders the panel on both paths, in the same aside column, so the layout does not shift when a filter is applied. The empty-state copy names the count the grade holds, which is the one figure that makes the emptiness legible. Nothing about the register, the filters, or the window logic changed.
+
+## ADR-047: Numeric identity fields hold digits and nothing else
+
+**Status:** Accepted
+
+**Decision:** Every field whose value is an identifier rather than prose accepts digits and nothing else.
+
+- `src/lib/digits.ts` gains `toDigitsOnly`, the companion to `toAsciiDigits`: it translates Persian and Arabic numerals and then drops everything that is not an ASCII digit. `toAsciiDigits` is unchanged and keeps non-digits, because its callers translate values that legitimately hold them — a capacity string, a pasted list of numbers.
+- `src/components/ui/digit-input.tsx` is the one input for those fields: mobile numbers, one-time codes, personnel codes, admission numbers, national IDs, capacities, and weekly hours. It translates on input, refuses a keystroke that is not a digit, and filters a paste through the same path.
+- The personnel code becomes digits-only, which changes what is stored: an existing code holding letters keeps them until it is next edited. Its unique index is unchanged, so a code that becomes a collision through the translation is still refused by the database.
+
+**Rationale:** An identifier is searched and looked up as an exact string, so it must have exactly one spelling. A mobile number typed on a Persian keyboard produces `۰-۹`, which are different code points from the ASCII the account was stored under, and a lookup for one does not find the other. Translating at the input edge is what makes every later comparison work without each reader having to know about localized numerals.
+
+Rejection happens at the keystroke rather than after the fact, so a letter never appears in the field. It applies to a single typed character only: a paste is filtered instead, because a number copied out of a message routinely arrives with a trailing space or dash from the sentence around it, and discarding the whole paste over a formatting character loses the number the person was entering.
+
+**Consequences:** The fields on login, registration, and password reset are `DigitsInput`s, so a number typed on a Persian keyboard arrives in the same canonical spelling the account is stored under and a letter cannot be typed into them at all. Unit coverage is `src/lib/digits.test.ts`.
+
+## ADR-048: A password is ASCII, checked against one shared rule list, and never transformed
+
+**Status:** Accepted
+
+**Decision:** `src/lib/password.ts` holds the requirements as data — minimum length, ASCII only, no whitespace, at least one letter, one ASCII digit, and one special character — and is read by both the field that displays them and the schemas that enforce them.
+
+- `PasswordField` renders the list from the same array and marks each requirement as it is met. An empty value satisfies none of them, so an untouched field shows no checkmarks.
+- The value is submitted exactly as typed. Nothing is trimmed, translated, or otherwise rewritten.
+- The rules apply where a password is *chosen*: teacher registration, the public reset, and the signed-in password change. The current password is excluded, because it is whatever the account already has.
+- Every password field the product renders has a reveal control, including the ones that are not choosing a new password.
+
+**Rationale:** A password typed on a Persian keyboard can pick up characters visually identical to Latin ones but different in code point, and such a password cannot be typed again from a keyboard that renders the other glyph — the account is locked out by a secret its owner believes they know. Requiring ASCII removes that whole class of problem.
+
+It is refused with a sentence rather than transformed, because silently rewriting what somebody chose for a secret makes it a secret they cannot reproduce. That is the same reasoning as ADR-047 applied in the opposite direction: there the value is not secret and normalizing it is what makes it usable, here it is secret and any change is a lockout.
+
+The empty-value rule is stated explicitly rather than left to the regexes, because two of the six requirements are vacuously true on no input and a checklist showing them as satisfied before anything was typed would be a claim about a password that does not exist.
+
+Publishing the requirements is what makes the rule actionable. The alternative — a submission refused with no indication of which of six conditions failed — leaves the person guessing at the shape the field wants, and a rule nobody can satisfy is indistinguishable from a broken form.
+
+**Consequences:** The reset endpoint checks the rules before consuming the code, so a mistyped secret does not cost the person their one-time code. `AccountPasswordForm` keeps a plain revealed field for the current password, since a checklist beside an existing password would tell someone their working password fails rules it was never asked to satisfy. Coverage: `src/lib/password.test.ts` for the rules including the empty and boundary cases, and `teachers/schema.test.ts` for the policy through the registration schema.
+
+## ADR-049: A year's management status and its dates are separate facts, and its range is exclusive per school
+
+**Status:** Accepted
+
+**Decision:** A school's academic years may not overlap, their codes are unique within it, and whether today falls inside a year's range is presented as something distinct from whether the year is active.
+
+- `src/features/academics/academic-year-rules.ts` holds the pure rules: `rangesOverlap` (closed at both ends, so a shared boundary day is an overlap), `isDateActive` (`startDate <= today <= endDate`, display only), `isEditableAcademicYear` (draft and active), and the Jalali default range of 1 Mehr to 31 Khordad of the following year.
+- `createAcademicYear`, `updateAcademicYear`, and `deleteAcademicYear` each take a transaction-scoped advisory lock keyed on the school before reading the set they validate against, so the read and the write cannot interleave with another writer.
+- Migration `0016_academic_year_range_overlap` adds an `EXCLUDE USING gist` constraint on `(school_id WITH =, daterange(start_date, end_date, '[]') WITH &&)`. Its SQLSTATE `23P01` is mapped like a unique violation, so the end-date field carries the overlap sentence.
+- Only draft and active years may be edited or deleted. A closed or archived year's dates already bounded enrollments and registers.
+
+**Rationale:** Overlap and duplicate-code are facts about two rows, so a check followed by a write is a race: two requests can each read a consistent set and each write a row the other did not see. The advisory lock closes that window inside this application; the exclusion constraint closes it for every writer, including a script or a future service that forgets the lock. The constraint is the authority, and the service's own check is what turns a violation into a sentence rather than a driver error.
+
+Status and dates are kept apart because they answer different questions and disagreeing is the normal case. A school builds next year's structure while this year runs, so a draft year is not inactive because of its dates; and a year that was activated but has since expired is a real state an administrator needs to notice. Deriving "active" from the calendar would make a draft year selectable for classes merely because its range happened to include today.
+
+Deletion is gated on six counted dependencies — enrollments, attendance sessions, classrooms, timetable entries, class activities, and teacher weekly hours — and issues no cascade of its own. Each is refused with a sentence naming what holds it, and the foreign keys stay `on delete restrict` as a backstop for any table the list does not know about.
+
+**Consequences:** The years page shows both layers per row and flags only the disagreements — an active year outside its range, and a dated year that is not active — because those are the cases worth acting on. Its create and edit forms run the overlap rule live against the school's other years with the edited row excluded, which is what makes re-saving an untouched form an ordinary save rather than a reported self-collision. Errors appear beneath the button that was pressed, and nothing is cleared until the value changes or the form is resubmitted.
+
+Coverage: `academic-year-rules.test.ts` for the pure rules including both boundary cases, and the `academic year rules` suite in `academics.integration.test.ts` for the persisted behaviour — duplicate code attributed to the code field, every shape of overlap including a single shared day, editing without a self-collision, deletion of an eligible and an ineligible year, refusal to edit or delete a closed year, and cross-tenant refusal.
+
+## ADR-050: Vazirmatn ships with the application
+
+**Status:** Accepted
+
+**Decision:** The font is self-hosted from `public/fonts` through `next/font/local`, declared once in `src/lib/fonts.ts`, with `Tahoma, Segoe UI, system-ui, sans-serif` as the declared fallback chain.
+
+- Three variable woff2 subsets are committed: `arabic` (the Persian glyphs), `latin`, and `latin-ext`. Each covers the full 100–900 weight range.
+- `display: "swap"`, so text paints in the fallback immediately and is replaced when the font arrives.
+- The CSS variable is still `--font-vazirmatn`, so `globals.css`, `tailwind.config.ts`, and the theme token are untouched.
+
+**Rationale:** `next/font/google` downloads at *build* time, which makes internet access to `fonts.googleapis.com` a build dependency of a school product built for a market where that host is routinely unreachable. The failure is worse than a missing font: a build without access either fails outright or emits an `@font-face` pointing at a host the browser cannot reach, so every page silently renders in whatever the fallback happens to be. Committing the bytes removes the network from the equation entirely.
+
+The fallback chain is ordered for the platforms this actually runs on: Tahoma first because Windows is where a school office machine is and it has the fullest Persian coverage of the candidates, then Segoe UI, then `system-ui` for Android and iOS, whose system fonts already render Persian correctly.
+
+**Consequences:** `public/fonts/` carries ~102 KB of font data in the repository, and the built CSS references only `/_next/static/media/*.woff2` — verified by asserting zero occurrences of `fonts.googleapis` or `fonts.gstatic` in the rendered HTML and in the built CSS. A future licence or version change has to update the committed files rather than a version string.
+
+## ADR-051: The password requirement list is rendered once per form
+
+**Status:** Accepted
+
+**Decision:** `PasswordRequirements` is exported separately from `PasswordField`, and `PasswordField` takes `showRequirements` (default `true`). The account password form and the teacher registration form pass `showRequirements={false}` on both fields of a new/confirm pair and render the list once beneath the confirmation field.
+
+**Rationale:** Two identical checklists stacked between the confirmation field and the submit button is noise: the person reads one, and the second only adds height. The requirement text describes the password being chosen rather than the individual field, so it belongs at the end of the pair.
+
+The list is *not* simply removed from the second field and left on the first, which is what the instruction's wording ("below the new password confirmation field") rules out and what the layout argues for anyway — the confirmation is the last thing typed before submitting.
+
+**Consequences:** The account form now holds both new-password values in state, because the match between the two is a fact about the pair that neither field can see alone, and the single checklist renders from the confirmation field's text. Its submit is disabled on a mismatch, which was previously only reported by the server after a round trip. The login form's existing-field password input is unchanged: it is not choosing a password, so it shows no list at all.
+
+## ADR-052: A class's name is a field, and the year filter is its own control
+
+**Status:** Accepted
+
+**Decision:** The create-class form has a `name` field, and the class table has an academic-year filter beside its name, code, and grade filters.
+
+- The year filter defaults to the school's active year, resolved on the server. `?academicYearId=all` is the explicit "every year" value; the parameter being absent means "the default", so the two are distinguishable.
+- A concrete year admits that year's classes whatever its status; the DRAFT/ACTIVE exclusions apply only to the unfiltered list.
+- The create form's year picker still offers only years a class can be created in (not CLOSED or ARCHIVED), matching the service's own gate.
+
+**Rationale:** The name column was in the table while the field that sets it was not, so the form could not produce the record it sat beside. The name is plain text with no rule the browser can check, so it is a field like any other.
+
+The year filter earns its own control because the academic year is the coarsest way a school divides its classes: rolling over to next year leaves both years' rooms in one table, and "show me this year's" is the question asked most often. Defaulting to the active year is what makes the page open on current work; the explicit `all` value is what keeps the other years reachable, since an absent parameter cannot mean both "default" and "everything".
+
+**Consequences:** The class count and empty state describe the rows on screen, so they account for the year filter; the "clear filters" control drops every filter including the year, returning the page to the way it opens. The filter's clear control is suppressed when the year value came from the default rather than the address — otherwise it would appear on a page nobody had filtered and appear to do nothing when pressed. Filtering to one year re-reads the code-collision set across *all* operational years, because a filter must not change what the school is allowed to create.
+
+## ADR-053: A second active year is refused with the year in the way named
+
+**Status:** Accepted
+
+**Decision:** `transitionAcademicYear` checks for an existing ACTIVE year before writing, and raises `Another academic year is already active: {name}`. The message is translated by prefix in `lib/actions/messages`, so the year's own name reaches the operator. `mappingDuplicates` also maps the `academic_years_one_active_per_school_idx` violation, so a request that loses the race still reports the rule rather than the index.
+
+**Rationale:** At most one year per school may be active, enforced by a partial unique index. That index is the authority and stays so, but on its own it reports itself as a driver error — `duplicate key value violates unique constraint ...` — which is not a sentence an administrator can act on. Stating the rule in the service is what makes it actionable: naming the year that is already active tells the operator to close that one first, where "another year is active" would send them hunting.
+
+The check cannot replace the index, and does not try to: two tabs activating two different years at the same moment both pass a read taken before either writes. The index decides that race, and the constraint mapping is what keeps the loser's failure legible.
+
+**Consequences:** The activation control owns its own message line, which is always present so that a refusal appearing beneath it cannot reflow the row and push the button sideways. `executeAction` surfaces the sentence as the action's failure; `execute.test.ts` asserts both the named and unnamed forms reach the operator rather than collapsing to the generic failure. The draft year's status is unchanged by the refused attempt.
+

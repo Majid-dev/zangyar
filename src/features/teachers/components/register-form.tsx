@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useActionState, useState } from "react";
 
 import { ActionFeedback, SubmitButton } from "@/components/ui/action-form";
+import { DigitsInput } from "@/components/ui/digit-input";
 import { Field, Input } from "@/components/ui/field";
+import { PasswordField, PasswordRequirements } from "@/components/ui/password-field";
 import { normalizeIranianMobile } from "@/lib/mobile";
 import type { ActionState } from "@/lib/actions/result";
 
@@ -20,6 +22,12 @@ import { completeRegistrationAction, requestRegistrationCodeAction } from "../ac
  *
  * The number is typed here rather than carried in a link, because no school needs
  * to send anything: the admin's registration of the number is the invitation.
+ *
+ * Every numeric field is a `DigitsInput`, so Persian and Arabic numerals are
+ * translated and anything that is not a digit cannot be entered; the password field
+ * carries the product's requirement checklist, because registration is where a
+ * password is first chosen and a refusal with no visible rule is the one failure a
+ * person cannot act on.
  */
 export function TeacherRegistrationForm() {
   const [requestState, requestAction] = useActionState<ActionState<unknown>, FormData>(requestRegistrationCodeAction, null);
@@ -29,10 +37,20 @@ export function TeacherRegistrationForm() {
   // value; the server re-validates and re-normalizes it regardless.
   const [mobile, setMobile] = useState("");
   const [clientError, setClientError] = useState<string | null>(null);
+  // The confirmation field's text, held only so the single requirement checklist below it
+  // can track what is being typed. The password itself stays uncontrolled, because nothing
+  // here needs to compare the two — the server does that, and its refusal is reported
+  // under the confirmation field.
+  const [confirmation, setConfirmation] = useState("");
 
   const codeSent = Boolean(requestState?.ok);
   // An unauthorized number is reported explicitly; the message names no school.
   const notAuthorized = Boolean(requestState && !requestState.ok);
+  // The server's own refusal for a field, surfaced under that field. This form posts
+  // through `useActionState` rather than `ActionForm`, so it has no field-error
+  // context above it and reads the failure it needs directly.
+  const passwordError = completeState && !completeState.ok ? completeState.fieldErrors?.password?.[0] ?? null : null;
+  const confirmError = completeState && !completeState.ok ? completeState.fieldErrors?.confirmPassword?.[0] ?? null : null;
 
   if (completeState?.ok) {
     return (
@@ -72,18 +90,16 @@ export function TeacherRegistrationForm() {
       >
         <div className="grid gap-3">
           <label htmlFor="register-mobile" className="text-sm font-bold text-primary">شماره همراه</label>
-          <Input
+          <DigitsInput
             id="register-mobile"
             name="mobile"
-            type="tel"
-            inputMode="tel"
             autoComplete="tel"
-            dir="ltr"
             required
             value={mobile}
-            onChange={(event) => setMobile(event.target.value)}
+            onChange={setMobile}
             placeholder="09120000000"
-            className="min-h-12 text-base tracking-[0.06em] text-start"
+            maxLength={11}
+            className="min-h-12 border border-border bg-surface px-3.5 text-base tracking-[0.06em]"
           />
           {clientError ? <p role="alert" className="text-xs font-bold text-danger">{clientError}</p> : null}
           <div>
@@ -112,19 +128,29 @@ export function TeacherRegistrationForm() {
           </p>
 
           <Field label="کد تأیید" name="code" hint="رقم‌های ارسال‌شده">
-            <Input name="code" inputMode="numeric" dir="ltr" required autoComplete="one-time-code" className="text-start tracking-[0.3em]" />
+            <DigitsInput name="code" required autoComplete="one-time-code" maxLength={10} className="min-h-11 px-3.5 text-sm tracking-[0.3em]" />
           </Field>
           <Field label="نام" name="firstName"><Input name="firstName" required autoComplete="given-name" /></Field>
           <Field label="نام خانوادگی" name="lastName"><Input name="lastName" required autoComplete="family-name" /></Field>
-          <Field label="کد پرسنلی" name="personnelCode" hint="اختیاری">
-            <Input name="personnelCode" dir="ltr" className="text-start" autoComplete="off" />
+          <Field label="کد پرسنلی" name="personnelCode" hint="اختیاری؛ فقط رقم">
+            <DigitsInput name="personnelCode" autoComplete="off" maxLength={50} className="min-h-11 px-3.5 text-sm" />
           </Field>
-          <Field label="گذرواژه" name="password" hint="حداقل ۸ نویسه">
-            <Input name="password" type="password" autoComplete="new-password" required minLength={8} />
-          </Field>
-          <Field label="تکرار گذرواژه" name="confirmPassword">
-            <Input name="confirmPassword" type="password" autoComplete="new-password" required minLength={8} />
-          </Field>
+
+          <PasswordField label="گذرواژه" name="password" autoComplete="new-password" serverError={passwordError} showRequirements={false} />
+          {/* The confirmation is held to the same character rules, so the two fields
+              cannot disagree about what is acceptable — and revealing both is what
+              makes a mismatch visible. The rules are listed once, below this field,
+              rather than under both fields of the pair. */}
+          <PasswordField
+            label="تکرار گذرواژه"
+            name="confirmPassword"
+            autoComplete="new-password"
+            serverError={confirmError}
+            showRequirements={false}
+            value={confirmation}
+            onChange={setConfirmation}
+          />
+          <PasswordRequirements value={confirmation} />
 
           <SubmitButton size="lg" pendingLabel="در حال ثبت‌نام…">تکمیل ثبت‌نام</SubmitButton>
           <ActionFeedback state={completeState} />

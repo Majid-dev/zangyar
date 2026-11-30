@@ -13,10 +13,12 @@ import {
   createClassroomSchema,
   createGradeSchema,
   createSubjectSchema,
+  deleteAcademicYearSchema,
   deleteClassroomSchema,
   deleteGradeSchema,
   deleteSubjectSchema,
   transitionAcademicYearSchema,
+  updateAcademicYearSchema,
   updateClassroomSchema,
   updateGradeSchema,
   updateSchoolConfigurationSchema,
@@ -31,10 +33,12 @@ import {
   createClassroom,
   createGrade,
   createSubject,
+  deleteAcademicYear,
   deleteClassroom,
   deleteGrade,
   deleteSubject,
   transitionAcademicYear,
+  updateAcademicYear,
   updateClassroom,
   updateGrade,
   updateSchoolConfiguration,
@@ -78,6 +82,31 @@ export async function createAcademicYearAction(_previous: unknown, formData: For
     revalidateAcademics();
     return result;
   }, "سال تحصیلی ایجاد شد.");
+}
+
+export async function updateAcademicYearAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await updateAcademicYear({ headers: await headers(), input: updateAcademicYearSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    return result;
+  }, "سال تحصیلی ویرایش شد.");
+}
+
+/**
+ * Deleting an academic year.
+ *
+ * Attendance and the shell are revalidated as well as the academic pages, because the
+ * year is what scopes both of them: the dashboard's picker and the shell's year label
+ * are built from the same set this removes from.
+ */
+export async function deleteAcademicYearAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+  return executeAction(async () => {
+    const result = await deleteAcademicYear({ headers: await headers(), input: deleteAcademicYearSchema.parse(formDataToObject(formData)) });
+    revalidateAcademics();
+    revalidatePath("/attendance");
+    revalidatePath("/", "layout");
+    return result;
+  }, "سال تحصیلی حذف شد.");
 }
 
 export async function transitionAcademicYearAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {

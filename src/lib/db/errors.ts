@@ -16,6 +16,17 @@
 /** Postgres `unique_violation`. */
 export const UNIQUE_VIOLATION = "23505";
 
+/**
+ * Postgres `exclusion_violation`.
+ *
+ * Raised by an `EXCLUDE` constraint, which is how a rule about *two rows* is expressed:
+ * "these two academic years' date ranges must not intersect". It is a different SQLSTATE
+ * from a unique violation because the constraint is a different kind of rule, so a caller
+ * that wants to report it must look for this one too rather than assuming every
+ * structurally-invalid write is a duplicate.
+ */
+export const EXCLUSION_VIOLATION = "23P01";
+
 /** The SQLSTATE of a failure, unwrapping the driver's error envelope. */
 export function postgresErrorCode(error: unknown): string | undefined {
   let current: unknown = error;

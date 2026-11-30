@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import { ActionFeedback, ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DigitsInput } from "@/components/ui/digit-input";
 import { Field, Input } from "@/components/ui/field";
 import { SearchPicker } from "@/components/ui/search-picker";
 import { JalaliDatePicker } from "@/components/ui/jalali-date-picker";
@@ -54,8 +55,8 @@ export function StudentProfileCard({ student }: { student: { id: string; admissi
         className="grid gap-4 sm:grid-cols-2"
       >
         <input type="hidden" name="studentId" value={student.id} />
-        <Field label="شماره دانش‌آموزی"><Input name="admissionNumber" defaultValue={student.admissionNumber} required /></Field>
-        <Field label="کد ملی" hint="اختیاری"><Input name="nationalId" defaultValue={student.nationalId ?? ""} inputMode="numeric" className="text-start" /></Field>
+        <Field label="شماره دانش‌آموزی"><DigitsInput name="admissionNumber" defaultValue={student.admissionNumber} required maxLength={32} /></Field>
+        <Field label="کد ملی" hint="اختیاری"><DigitsInput name="nationalId" defaultValue={student.nationalId ?? ""} maxLength={10} /></Field>
         <Field label="نام"><Input name="firstName" defaultValue={student.firstName} required /></Field>
         <Field label="نام خانوادگی"><Input name="lastName" defaultValue={student.lastName} required /></Field>
         <Field label="تاریخ تولد" hint="اختیاری"><JalaliDatePicker name="birthDate" defaultValue={student.birthDate} /></Field>
@@ -150,7 +151,7 @@ export function GuardianPanel({ studentId, guardians }: { studentId: string; gua
               <input type="hidden" name="studentId" value={studentId} />
               <Field label="نام"><Input name="firstName" defaultValue={guardian.firstName} required /></Field>
               <Field label="نام خانوادگی"><Input name="lastName" defaultValue={guardian.lastName} required /></Field>
-              <Field label="شماره همراه"><Input name="normalizedMobile" defaultValue={guardian.normalizedMobile ?? ""} inputMode="tel" dir="ltr" className="text-start" /></Field>
+              <Field label="شماره همراه"><DigitsInput name="normalizedMobile" defaultValue={guardian.normalizedMobile ?? ""} maxLength={11} className="min-h-11 border border-border bg-surface px-3.5 text-sm" /></Field>
               <Field label="ایمیل" hint="اختیاری"><Input name="email" type="email" defaultValue={guardian.email ?? ""} dir="ltr" className="text-start" /></Field>
               <div className="sm:col-span-2">
                 <GuardianRelationshipField label="رابطه" name="relationshipType" value={guardian.relationshipType} />
@@ -231,7 +232,7 @@ function LinkGuardianForm({ studentId, existingCount }: { studentId: string; exi
         <p className="text-xs leading-6 text-muted sm:col-span-2">اگر ولی با همین شماره همراه از قبل در مدرسه ثبت شده باشد، همان پرونده بازاستفاده می‌شود.</p>
         <Field label="نام"><Input name="firstName" required /></Field>
         <Field label="نام خانوادگی"><Input name="lastName" required /></Field>
-        <Field label="شماره همراه" hint="برای پیامک لازم است"><Input name="normalizedMobile" inputMode="tel" dir="ltr" className="text-start" /></Field>
+        <Field label="شماره همراه" hint="برای پیامک لازم است"><DigitsInput name="normalizedMobile" maxLength={11} className="min-h-11 border border-border bg-surface px-3.5 text-sm" /></Field>
         <GuardianRelationshipField label="رابطه" />
         <label className="flex items-center gap-2 text-xs font-bold text-primary"><input type="checkbox" name="isPrimary" defaultChecked={existingCount === 0} className="size-4" /> ولی اصلی</label>
         <label className="flex items-center gap-2 text-xs font-bold text-primary"><input type="checkbox" name="receivesSms" defaultChecked className="size-4" /> دریافت پیامک</label>

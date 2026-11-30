@@ -63,8 +63,8 @@ export const updateSchoolStatusSchema = z.object({
 });
 
 export const createAcademicYearSchema = z.object({
-  code: z.string().trim().min(1).max(32),
-  name: z.string().trim().min(1).max(120),
+  code: z.string().trim().min(1, "کد الزامی است.").max(32),
+  name: z.string().trim().min(1, "نام الزامی است.").max(120),
   startDate: dateSchema,
   endDate: dateSchema,
 }).superRefine((value, context) => {
@@ -72,6 +72,24 @@ export const createAcademicYearSchema = z.object({
     context.addIssue({ code: "custom", path: ["endDate"], message: "تاریخ پایان باید بعد از تاریخ شروع باشد." });
   }
 });
+
+/**
+ * Editing an academic year in place.
+ *
+ * The same four fields creation takes, plus the row being edited. The code and the
+ * dates are revalidated against the school's *other* years — the row itself is
+ * excluded, or re-saving an untouched form would report the year as overlapping
+ * itself.
+ *
+ * No status is accepted: moving a year through its lifecycle is a different operation
+ * with its own confirmation and consequences (closing one terminates its enrollments),
+ * and folding it into this form would let a rename quietly activate a year.
+ */
+export const updateAcademicYearSchema = createAcademicYearSchema
+  .safeExtend({ academicYearId: z.string().uuid() });
+
+/** Deleting an academic year, when nothing depends on it. */
+export const deleteAcademicYearSchema = z.object({ academicYearId: z.string().uuid() });
 
 export const transitionAcademicYearSchema = z.object({
   academicYearId: z.string().uuid(),
@@ -144,17 +162,21 @@ export const classroomSearchSchema = z.object({
  * cannot be asked either one. Each is optional and they combine by intersection, so
  * any subset is a valid question and the empty form is the whole list.
  *
- * The grade is an id rather than a term because a grade is a row, not free text: a
- * school's grades are a short fixed list, and picking one is exact where typing part
- * of a name would also match another grade's.
+ * The grade and the academic year are ids rather than terms because each is a row, not
+ * free text: a school's grades and years are short fixed lists, and picking one is
+ * exact where typing part of a name would also match another row's.
  *
  * `q` is kept alongside them so a link or bookmark made before the columns were
  * split still narrows the list rather than silently widening it.
  */
+/** The class table's year filter: one year's id, or "all" to stop narrowing by year. */
+export const classroomYearFilterSchema = z.union([z.literal("all"), z.string().uuid()]);
+
 export const classroomTableFilterSchema = z.object({
   name: z.string().trim().max(80).optional(),
   code: z.string().trim().max(32).optional(),
   gradeId: z.string().uuid().optional(),
+  academicYearId: classroomYearFilterSchema.optional(),
   q: z.string().trim().max(80).optional(),
 });
 
@@ -207,6 +229,8 @@ export const deleteSubjectSchema = z.object({
 export type UpdateSchoolConfigurationInput = z.infer<typeof updateSchoolConfigurationSchema>;
 export type UpdateSchoolStatusInput = z.infer<typeof updateSchoolStatusSchema>;
 export type CreateAcademicYearInput = z.infer<typeof createAcademicYearSchema>;
+export type UpdateAcademicYearInput = z.infer<typeof updateAcademicYearSchema>;
+export type DeleteAcademicYearInput = z.infer<typeof deleteAcademicYearSchema>;
 export type TransitionAcademicYearInput = z.infer<typeof transitionAcademicYearSchema>;
 export type CreateGradeInput = z.infer<typeof createGradeSchema>;
 export type CreateSubjectInput = z.infer<typeof createSubjectSchema>;

@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
-import { Field } from "@/components/ui/field";
+import { Field, Input } from "@/components/ui/field";
 import { SearchPicker } from "@/components/ui/search-picker";
 import { createClassroomAction } from "../actions";
 import { CapacityField, CodeField, type CodePeer } from "./classroom-fields";
@@ -20,7 +20,13 @@ import { CapacityField, CodeField, type CodePeer } from "./classroom-fields";
  * The academic year is held here rather than left to the picker, because the code rule
  * depends on it: a class's code is unique *within its year*, so two years may each hold
  * a room called "A" and checking a new code against every year's classes would refuse a
- * class the school is entitled to create.
+ * class the school is entitled to create. The year still has to be chosen rather than
+ * defaulted, because the code check has no collision set until it is known — a form that
+ * pre-picked a year would disable its own submit until the administrator noticed.
+ *
+ * The name is a field of its own. It was removed at some point and the class table has a
+ * "نام کلاس" column, so reading the list and then being unable to set the value it shows
+ * is a form that cannot produce the record it sits beside.
  */
 export function ClassroomCreateForm({
   years,
@@ -52,6 +58,7 @@ export function ClassroomCreateForm({
           options={years.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))}
         />
       </Field>
+      <Field label="نام کلاس" name="name"><Input name="name" placeholder="مثلاً کلاس اول الف" required /></Field>
       <Field label="پایه" name="gradeId">
         <SearchPicker label="پایه" name="gradeId" required placeholder="انتخاب پایه" options={grades.map((grade) => ({ value: grade.id, label: grade.name }))} />
       </Field>

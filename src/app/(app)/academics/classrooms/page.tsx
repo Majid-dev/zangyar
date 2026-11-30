@@ -20,6 +20,12 @@ const numberFormat = new Intl.NumberFormat("fa-IR");
  * facts in the same six columns, which is what makes a list of forty scannable and
  * comparable, and what a grid of cards cannot do at any width.
  *
+ * The table opens on the active academic year, because that is the year a school is
+ * working in; "all years" is one pick away for a school that wants both years' rooms at
+ * once. The default is resolved on the server rather than written into the URL, so
+ * `?academicYearId=all` is expressible without losing the ability to open the page
+ * with no query string at all.
+ *
  * The filters are per column and live in the URL, so a narrowed table is a link. The
  * actions for a row collapse into one menu, because four buttons per row made the
  * actions the loudest thing in the table and left the columns squeezed.
@@ -33,42 +39,64 @@ export default async function ClassroomsPage({ searchParams }: { searchParams: P
   if (access.blocked) return access.blocked;
   const params = await searchParams;
   const text = (value: string | string[] | undefined) => (typeof value === "string" ? value : undefined);
+
+  const [years, grades] = await Promise.all([
+    listAcademicYearsForContext(access.context),
+    listGradesForContext(access.context),
+  ]);
+
+  // The active year is the default; a school with none active falls back to its most
+  // recent editable one, so the table still opens on something it can work in rather
+  // than on every year it has ever had.
+  const activeYear = years.find((year) => year.status === "ACTIVE")
+    ?? years.filter((year) => year.status === "DRAFT").at(-1)
+    ?? null;
+
   const parsed = classroomTableFilterSchema.safeParse({
     name: text(params.name),
     code: text(params.code),
     gradeId: text(params.gradeId),
+    academicYearId: text(params.academicYearId),
     q: text(params.q),
   });
   const filters = parsed.success ? parsed.data : {};
+  // `undefined` means the visitor did not choose; `"all"` means they chose to see every
+  // year. The two differ only here, where the first becomes the active year's id.
+  const yearFilter = filters.academicYearId ?? activeYear?.id ?? "all";
+  const queryYearId = yearFilter === "all" ? undefined : yearFilter;
 
-  const [years, grades, classrooms] = await Promise.all([
-    listAcademicYearsForContext(access.context),
-    listGradesForContext(access.context),
-    listClassroomsWithTeachersForContext(access.context, {
-      name: filters.name,
-      code: filters.code,
-      gradeId: filters.gradeId,
-      search: filters.q,
-    }),
-  ]);
-  const openYears = years.filter((year) => year.status !== "CLOSED" && year.status !== "ARCHIVED");
+  const classrooms = await listClassroomsWithTeachersForContext(access.context, {
+    name: filters.name,
+    code: filters.code,
+    gradeId: filters.gradeId,
+    academicYearId: queryYearId,
+    search: filters.q,
+  });
+
   const yearNameById = new Map(years.map((year) => [year.id, year.name]));
   const gradeOptions = grades.map((grade) => ({ id: grade.id, name: grade.name }));
-  const filtered = Boolean(filters.name || filters.code || filters.gradeId || filters.q);
+  const yearOptions = years.map((year) => ({ id: year.id, name: year.name, code: year.code }));
+  // A class is created in a year that is still being arranged. This is the same rule the
+  // service applies — a closed or archived year is refused — so the picker offers exactly
+  // the years a class can actually be created in, and the two cannot disagree.
+  const createYears = years
+    .filter((year) => year.status !== "CLOSED" && year.status !== "ARCHIVED")
+    .map((year) => ({ id: year.id, name: year.name, code: year.code }));
+  const filtered = Boolean(filters.name || filters.code || filters.gradeId || filters.q || filters.academicYearId);
 
-  // The codes already in use, grouped by academic year, so a new or edited class can be
-  // checked against the right set: the class code index spans the school *and* the year,
-  // so two years may each hold a room called "A" and checking across years would refuse
-  // a class the school is entitled to create.
+  // The codes already in use across every operational year, so a new class can be checked
+  // against the right set: the class code index spans the school *and* the year, so two
+  // years may each hold a room called "A" and checking across years would refuse a class
+  // the school is entitled to create.
   //
-  // Drawn from the unfiltered list, because a filter must not change what the school is
-  // allowed to create: narrowing the table to one grade would otherwise make a code that
-  // exists in another grade look free.
-  const allClassrooms = filtered
+  // Read without any filter at all — not the year filter, not the column filters — because
+  // a filter must not change what the school is allowed to create: narrowing the table to
+  // one year or one grade would otherwise make a code that exists elsewhere look free.
+  const operationalClassrooms = queryYearId
     ? await listClassroomsWithTeachersForContext(access.context)
     : classrooms;
   const peersByYear = new Map<string, { id: string; code: string; name: string }[]>();
-  for (const { classroom } of allClassrooms) {
+  for (const { classroom } of operationalClassrooms) {
     const list = peersByYear.get(classroom.academicYearId) ?? [];
     list.push({ id: classroom.id, code: classroom.code, name: classroom.name });
     peersByYear.set(classroom.academicYearId, list);
@@ -93,11 +121,11 @@ export default async function ClassroomsPage({ searchParams }: { searchParams: P
       <div className="mt-6 grid gap-4 lg:grid-cols-[21rem_minmax(0,1fr)]">
         <Panel className="self-start lg:sticky lg:top-6">
           <SectionHeading title="کلاس جدید" description="پس از ساخت کلاس، برنامه هفتگی آن را از فهرست کنار همین صفحه تکمیل کنید." />
-          {openYears.length === 0 || grades.length === 0 ? (
+          {createYears.length === 0 || grades.length === 0 ? (
             <p className="mt-5 text-sm leading-7 text-muted">برای ساخت کلاس، ابتدا یک سال تحصیلی و حداقل یک پایه ثبت کنید.</p>
           ) : (
             <ClassroomCreateForm
-              years={openYears.map((year) => ({ id: year.id, name: year.name, code: year.code }))}
+              years={createYears}
               grades={gradeOptions}
               peersByYear={peersByYear}
             />
@@ -108,9 +136,12 @@ export default async function ClassroomsPage({ searchParams }: { searchParams: P
           <Panel className="p-3 sm:p-4">
             <ClassroomFilters
               grades={gradeOptions}
+              years={yearOptions}
               name={filters.name ?? ""}
               code={filters.code ?? ""}
               gradeId={filters.gradeId ?? ""}
+              academicYearId={yearFilter}
+              academicYearIsDefault={filters.academicYearId === undefined}
             />
           </Panel>
 

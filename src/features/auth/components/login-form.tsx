@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { buttonClasses } from "@/components/ui/button";
+import { DigitsInput } from "@/components/ui/digit-input";
+import { PasswordInput } from "@/components/ui/password-field";
 import { normalizeIranianMobile } from "@/lib/mobile";
 import { signIn } from "@/lib/auth/client";
 import { loginWithOtp, requestOtpCode } from "@/lib/auth/otp-client";
@@ -24,6 +26,12 @@ type Mode = "password" | "otp";
  * forever, and since it disables both submit buttons the form would be left
  * permanently inert with no error shown. `finally` also covers a throw from the
  * auth client itself, which rejects rather than returning an `error`.
+ *
+ * The two numeric fields are `DigitsInput`s, so a number typed on a Persian keyboard
+ * arrives in the same canonical spelling the account was stored under, and neither a
+ * letter nor a space can be entered at all. The password keeps its reveal toggle: a
+ * failed sign-in that is actually a mistyped character is the most common way this
+ * form is used a second time.
  */
 export function LoginForm() {
   const router = useRouter();
@@ -173,17 +181,15 @@ export function LoginForm() {
           <MobileField id={mobileId} value={mobile} onChange={setMobile} disabled={pending} failure={failure} />
           <div className="grid gap-2">
             <label htmlFor={passwordId} className="text-sm font-bold text-primary">گذرواژه</label>
-            <input
+            <PasswordInput
               id={passwordId}
               name="password"
-              type="password"
+              label="گذرواژه"
               autoComplete="current-password"
-              required
               disabled={pending}
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              aria-invalid={failure?.field === "password" || undefined}
-              className="min-h-12 w-full rounded-xl border border-border bg-surface px-3.5 text-base text-foreground outline-none transition placeholder:text-muted/60 focus:border-secondary focus:ring-4 focus:ring-secondary/10 disabled:opacity-60"
+              invalid={failure?.field === "password"}
+              onChange={setPassword}
             />
             {failure?.field === "password" ? <p role="alert" className="text-xs font-bold text-danger">{failure.message}</p> : null}
           </div>
@@ -216,18 +222,17 @@ export function LoginForm() {
 
           <div className="grid gap-2">
             <label htmlFor={codeId} className="text-sm font-bold text-primary">کد تأیید</label>
-            <input
+            <DigitsInput
               id={codeId}
               name="code"
-              inputMode="numeric"
               autoComplete="one-time-code"
-              dir="ltr"
               required
               disabled={pending}
               value={code}
-              onChange={(event) => setCode(event.target.value)}
+              onChange={setCode}
+              maxLength={10}
               aria-invalid={failure?.field === "code" || undefined}
-              className="min-h-12 w-full rounded-xl border border-border bg-surface px-3.5 text-start text-base tracking-[0.3em] text-foreground outline-none transition focus:border-secondary focus:ring-4 focus:ring-secondary/10 disabled:opacity-60"
+              className="min-h-12 border border-border bg-surface px-3.5 text-base tracking-[0.3em]"
             />
             {failure?.field === "code" ? <p role="alert" className="text-xs font-bold text-danger">{failure.message}</p> : null}
           </div>
@@ -253,21 +258,19 @@ function MobileField({ id, value, onChange, disabled, failure }: { id: string; v
   return (
     <div className="grid gap-2">
       <label htmlFor={id} className="text-sm font-bold text-primary">شماره همراه</label>
-      <input
+      <DigitsInput
         id={id}
         name="mobile"
-        type="tel"
-        inputMode="tel"
         autoComplete="tel"
-        dir="ltr"
         required
         disabled={disabled}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange}
         aria-invalid={failure?.field === "mobile" || undefined}
         aria-describedby={failure?.field === "mobile" ? `${id}-error` : undefined}
         placeholder="09120000000"
-        className="min-h-12 w-full rounded-xl border border-border bg-surface px-3.5 text-start text-base tracking-[0.06em] text-foreground outline-none transition placeholder:text-muted/60 focus:border-secondary focus:ring-4 focus:ring-secondary/10 disabled:opacity-60"
+        maxLength={11}
+        className="min-h-12 border border-border bg-surface px-3.5 text-base tracking-[0.06em]"
       />
       {failure?.field === "mobile" ? <p id={`${id}-error`} role="alert" className="text-xs font-bold text-danger">{failure.message}</p> : null}
     </div>

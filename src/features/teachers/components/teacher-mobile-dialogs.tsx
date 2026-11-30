@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { ActionFeedback, SubmitButton } from "@/components/ui/action-form";
 import { buttonClasses } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog";
-import { Field, Input } from "@/components/ui/field";
+import { DigitsInput } from "@/components/ui/digit-input";
+import { Field } from "@/components/ui/field";
 import type { ActionState } from "@/lib/actions/result";
 
 import { registerTeacherMobilesAction, updateRegistrationMobileAction } from "../actions";
@@ -68,16 +69,14 @@ export function EditMobileDialog({
       <form action={submit} className="mt-5 grid gap-4">
         <input type="hidden" name="registrationId" value={registrationId} />
         <Field label="شماره همراه تازه" name="mobile">
-          <Input
+          <DigitsInput
             autoFocus
             name="mobile"
-            type="tel"
-            inputMode="tel"
-            dir="ltr"
             required
             placeholder="09120000000"
             defaultValue={phoneNumber}
-            className="text-start"
+            maxLength={11}
+            className="min-h-11 border border-border bg-surface px-3.5 text-sm"
           />
         </Field>
 
