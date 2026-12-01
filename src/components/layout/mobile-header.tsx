@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ProfileMenu } from "@/features/account/components/profile-menu";
 import type { ShellProfile } from "@/features/account/profile";
 import { BrandLockup } from "./brand";
-import { SidebarBrand, SidebarChrome } from "./app-sidebar";
+import { SidebarChrome } from "./app-sidebar";
 import type { NavSection } from "./nav-items";
 
 type MobileNavProps = {
@@ -69,16 +69,23 @@ export function MobileNav({ sections, schoolName, academicYearLabel, profile, ac
         <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="ناوبری اصلی">
           <button type="button" aria-label="بستن منوی ناوبری" onClick={close} className="absolute inset-0 bg-foreground/35" />
           <div id="mobile-navigation" className="absolute inset-y-0 end-0 flex w-[17.5rem] max-w-[85vw] flex-col border-s border-border bg-surface px-4 py-5 shadow-[0_0_40px_rgba(23,59,87,0.18)]">
-            <div className="flex items-center justify-between">
-              <SidebarBrand />
+            {/* The drawer carries no lockup of its own. The header that opened it is
+                still on screen directly above with the same mark and name, so a brand
+                inside the panel reads as a second application identity stacked on the
+                first rather than as this panel's title. The row is kept — with only
+                the close control in it — so the panel's first interactive element is
+                where a reader reaches for it. */}
+            <div className="flex items-center justify-end">
               <button type="button" aria-label="بستن منوی ناوبری" onClick={close} className="flex size-9 items-center justify-center rounded-xl text-lg text-muted hover:bg-sage">
                 ✕
               </button>
             </div>
-            <div className="mt-8 flex-1 overflow-y-auto">
-              {/* The account control is left out here: it already sits in the
-                  header beside this trigger, so repeating it would put two
-                  identical controls on one screen. */}
+            {/* The account control is left out here: it already sits in the
+                header beside this trigger, so repeating it would put two
+                identical controls on one screen. The brand is left out for the
+                same reason — both switches are the shell's way of saying the
+                drawer is a continuation of the header, not a second copy of it. */}
+            <div className="mt-5 flex min-h-0 flex-1 flex-col">
               <SidebarChrome
                 sections={sections}
                 schoolName={schoolName}
@@ -87,6 +94,7 @@ export function MobileNav({ sections, schoolName, academicYearLabel, profile, ac
                 active={active}
                 onNavigate={() => setOpen(false)}
                 showProfile={false}
+                showBrand={false}
               />
             </div>
           </div>

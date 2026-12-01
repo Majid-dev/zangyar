@@ -85,11 +85,11 @@ export type AttendanceWorkspaceData = {
   activeOnly: boolean;
 };
 
-const statusOptions: { value: AttendanceStatus; label: string; short: string; selected: string }[] = [
-  { value: "PRESENT", label: "حاضر", short: "ح", selected: "border-success/40 bg-success/12 text-success" },
-  { value: "ABSENT", label: "غایب", short: "غ", selected: "border-danger/40 bg-danger/12 text-danger" },
-  { value: "LATE", label: "تأخیر", short: "ت", selected: "border-warning/50 bg-warning/15 text-[#8b5a08]" },
-  { value: "EXCUSED", label: "موجه", short: "م", selected: "border-secondary/40 bg-secondary/12 text-secondary" },
+const statusOptions: { value: AttendanceStatus; label: string; selected: string }[] = [
+  { value: "PRESENT", label: "حاضر", selected: "border-success/40 bg-success/12 text-success" },
+  { value: "ABSENT", label: "غایب", selected: "border-danger/40 bg-danger/12 text-danger" },
+  { value: "LATE", label: "تأخیر", selected: "border-warning/50 bg-warning/15 text-[#8b5a08]" },
+  { value: "EXCUSED", label: "موجه", selected: "border-secondary/40 bg-secondary/12 text-secondary" },
 ];
 
 /** How each occurrence state paints, and the swatch the legend uses for it. */
@@ -751,18 +751,23 @@ function RegisterPanel({
           // taken for the first time every row is a first decision, not an edit.
           const changed = student.savedStatus !== null && student.savedStatus !== chosen;
           return (
-            // Below `sm` this is one row with the name and the buttons side by side, and
-            // `sm` upward it becomes the two-column table layout. The buttons are set
-            // inline on the small breakpoint rather than under the name, because a stack of
-            // forty students each two rows tall is a scroll a teacher takes a register
-            // through — the register is used standing at a classroom door, so the vertical
-            // height of a row is the thing that decides whether the page is usable.
+            // Below `sm` the row is a column: the name on its own line and the four status
+            // buttons on the line under it, each a quarter of the row's width. `sm` upward
+            // it becomes the two-column table layout and nothing about it changes.
             //
-            // `flex-wrap` still lets a long name push the buttons onto their own line
-            // rather than squeezing them: a tap target is not shrunk to fit a name.
+            // The buttons sat beside the name on a phone before this, which bought a
+            // shorter row at the cost of the thing the row exists for — four tap targets
+            // squeezed into whatever the name left over, on the screen where a teacher is
+            // standing at a classroom door. Given the full width and a quarter each, the
+            // labels are comfortably readable at every phone width, and the row is still
+            // only two lines tall.
+            //
+            // There is deliberately no `flex-wrap`: a wrapped group would size itself by
+            // its content rather than by the row, which is how the buttons previously ended
+            // up narrower than the letters on them. The name truncates instead (`min-w-0`).
             <div
               key={student.id}
-              className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:grid sm:grid-cols-[minmax(0,1fr)_13rem] sm:gap-3 sm:py-3.5 sm:px-5"
+              className="flex flex-col gap-2 px-4 py-3 sm:grid sm:grid-cols-[minmax(0,1fr)_13rem] sm:items-center sm:gap-3 sm:py-3.5 sm:px-5"
             >
               <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
                 <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-sage text-[0.7rem] font-black text-primary tabular-nums sm:size-8 sm:text-xs">{toPersianDigits(index + 1)}</span>
@@ -797,11 +802,16 @@ function RegisterPanel({
                   </p>
                 </div>
               </div>
-              {/* Four buttons that sit beside the name on a phone. `shrink-0` holds them at
-                  their tap size while the name truncates; `min-h-11` keeps each a full
-                  44px target, which is what makes an inline row still tappable. */}
+              {/* Four buttons on their own line below the name on a phone, each a quarter
+                  of the row's width, and the table's second column on `sm` upward.
+
+                  Sizing is the row's job on the small breakpoint rather than the group's:
+                  the group is `w-full` there and the columns split it evenly, so the four
+                  are always equal, always fit, and never wrap. On `sm` upward the parent
+                  becomes the two-column grid, so the group simply fills its 13rem column
+                  and the labels get the extra room the roomier breakpoint has. */}
               <div
-                className="grid shrink-0 grid-cols-4 gap-1.5"
+                className="grid w-full grid-cols-4 gap-1.5 sm:min-w-0"
                 role="group"
                 aria-label={`وضعیت حضور ${student.name}`}
               >
@@ -812,13 +822,13 @@ function RegisterPanel({
                     aria-pressed={chosen === option.value}
                     disabled={locked}
                     onClick={() => onSetStatus(student.enrollmentId, option.value)}
-                    // The short label on a phone, the full word on a wider screen: the
-                    // abbreviations are legible at a glance once the legend above has been
-                    // read, and the full words fit only where there is room for them.
-                    className={`min-h-11 rounded-lg border text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${chosen === option.value ? option.selected : "border-border bg-surface text-muted hover:bg-sage/60"}`}
+                    // The full word at every size, now that a quarter of the row is wide
+                    // enough to carry it: the abbreviations only ever existed because the
+                    // group was collapsing to its content, and a tap target labelled "ح"
+                    // asks the teacher to remember a legend instead of reading the button.
+                    className={`min-h-11 overflow-hidden whitespace-nowrap rounded-lg border px-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${chosen === option.value ? option.selected : "border-border bg-surface text-muted hover:bg-sage/60"}`}
                   >
-                    <span className="sm:hidden">{option.short}</span>
-                    <span className="hidden sm:inline">{option.label}</span>
+                    {option.label}
                   </button>
                 ))}
               </div>

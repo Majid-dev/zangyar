@@ -6,11 +6,20 @@ import { requirePageAccess } from "@/features/shell/route-access";
 import { listAcademicYearsForContext, listClassroomsForContext } from "@/features/academics/queries";
 import { getSchoolTimetableSettings, getTimetableGridForContext } from "@/features/scheduling/queries";
 import { TimetableGrid } from "@/features/scheduling/components/timetable-grid";
+import { TimetableScopeForm } from "@/features/scheduling/components/timetable-scope-form";
 import { Button } from "@/components/ui/button";
-import { Field } from "@/components/ui/field";
-import { SearchPicker } from "@/components/ui/search-picker";
 import { Panel, SectionHeading } from "@/components/ui/panel";
 import { toPersianDigits } from "@/lib/jalali";
+
+/**
+ * What "every year at once" is spelled as in the URL.
+ *
+ * A sentinel rather than an empty parameter, because the two states have to be told
+ * apart: a first visit arrives with no `academicYearId` at all and should land on the
+ * school's active year, while choosing "همه سال‌ها" is a deliberate request for a class
+ * list that crosses years. An empty value could only mean one of those.
+ */
+const ALL_YEARS = "all";
 
 /**
  * One classroom's weekly timetable, and the interface that fills it.
@@ -25,6 +34,13 @@ import { toPersianDigits } from "@/lib/jalali";
  * `getTimetableGridForContext`, so the teacher list, the hours each teacher already
  * holds, and the assignments drawn in the cells all come from one consistent read
  * rather than from several that could disagree.
+ *
+ * The year is the page's scope, not a filter over a list: the classes shown are the
+ * year's classes, read here rather than sent to the browser to narrow, and the year
+ * defaults to the school's active one so a plain `/academics/timetable` opens on the
+ * year the school is actually working in instead of on every year's classes at once.
+ * `TimetableScopeForm` owns the interaction; this page owns the resolution, which is
+ * what keeps a stale year-and-class pair out of the URL in the first place.
  */
 export default async function TimetablePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const access = await requirePageAccess(["SCHOOL_ADMIN"]);
@@ -38,13 +54,47 @@ export default async function TimetablePage({ searchParams }: { searchParams: Pr
     listClassroomsForContext(access.context),
     getSchoolTimetableSettings(access.context),
   ]);
-  const scopedClassrooms = requestedYearId ? classrooms.filter((classroom) => classroom.academicYearId === requestedYearId) : classrooms;
+
+  // The year on screen. An explicit choice is honoured — including the sentinel — and
+  // an unqualified visit falls back to the active year, then to the first year the
+  // school has, so the page is never broader than the school meant it to be.
+  const activeYear = years.find((year) => year.status === "ACTIVE") ?? null;
+  const selectedYearId = requestedYearId === ALL_YEARS
+    ? ALL_YEARS
+    : requestedYearId ?? activeYear?.id ?? years[0]?.id ?? ALL_YEARS;
+  const selectedYear = years.find((year) => year.id === selectedYearId) ?? null;
+
+  // The classes of that year, and only those. A class id left over from another year is
+  // not found here, which is what makes switching years safe: the page cannot open a
+  // register for a class the year on screen does not hold.
+  const scopedClassrooms = selectedYearId === ALL_YEARS
+    ? classrooms
+    : classrooms.filter((classroom) => classroom.academicYearId === selectedYearId);
   const selectedClassroom = scopedClassrooms.find((classroom) => classroom.id === requestedClassroomId) ?? null;
   const grid = selectedClassroom
     ? await getTimetableGridForContext(access.context, { classroomId: selectedClassroom.id, academicYearId: selectedClassroom.academicYearId })
     : null;
 
-  const readyForSlots = classrooms.length > 0 && settings.operatingDays.length > 0 && grid !== null && grid.periods.length > 0;
+  const readyForSlots = scopedClassrooms.length > 0 && settings.operatingDays.length > 0 && grid !== null && grid.periods.length > 0;
+
+  /**
+   * Why the class picker is empty, when it is.
+   *
+   * The two causes need different answers and the picker alone cannot tell them apart:
+   * a school that has never made a year, and a year that has no classes in it yet. The
+   * wording follows the read the picker is built from — `listClassroomsForContext`
+   * returns active classes of draft and active years — so "کلاس فعالی ثبت نشده" is a
+   * statement about what was looked for rather than a guess.
+   */
+  const noClasses = years.length === 0
+    ? {
+      title: "هنوز سال تحصیلی ثبت نشده است",
+      description: "برنامه هفتگی به یک سال تحصیلی و کلاس‌های آن نیاز دارد. ابتدا از سال‌های تحصیلی یک سال بسازید، سپس برای آن کلاس تعریف کنید.",
+    }
+    : {
+      title: "این سال تحصیلی کلاس فعالی ندارد",
+      description: "برای این سال هنوز کلاسی ساخته نشده، یا کلاس‌های آن بایگانی شده‌اند. از بخش کلاس‌ها برای این سال کلاس بسازید یا سال دیگری را انتخاب کنید.",
+    };
 
   return (
     <AppPage>
@@ -57,24 +107,37 @@ export default async function TimetablePage({ searchParams }: { searchParams: Pr
 
       <div className="mt-6">
         <Panel>
-          <SectionHeading title="انتخاب کلاس" description="برنامه هفتگی همیشه برای یک کلاس و یک سال تحصیلی نمایش داده می‌شود." />
-          <form method="get" className="mt-4 flex flex-wrap items-end gap-3">
-            <div className="min-w-56 flex-1">
-              <Field label="سال تحصیلی" name="academicYearId">
-                <SearchPicker label="سال تحصیلی" name="academicYearId" defaultValue={requestedYearId ?? ""} allLabel="همه سال‌ها" options={years.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))} />
-              </Field>
-            </div>
-            <div className="min-w-56 flex-1">
-              <Field label="کلاس" name="classroomId">
-                <SearchPicker label="کلاس" name="classroomId" defaultValue={selectedClassroom?.id ?? ""} allLabel="انتخاب کلاس" options={scopedClassrooms.map((classroom) => ({ value: classroom.id, label: `${classroom.name} [${classroom.code}]` }))} />
-              </Field>
-            </div>
-            <Button type="submit" variant="secondary">نمایش برنامه</Button>
-          </form>
+          <SectionHeading
+            title="انتخاب کلاس"
+            description={selectedYear
+              ? `کلاس‌های سال «${selectedYear.name}» نمایش داده می‌شوند.`
+              : "برنامه هفتگی همیشه برای یک کلاس و یک سال تحصیلی نمایش داده می‌شود."}
+          />
+          <TimetableScopeForm
+            years={years.map((year) => ({ id: year.id, name: year.name, code: year.code, status: year.status }))}
+            classrooms={scopedClassrooms.map((classroom) => ({ id: classroom.id, name: classroom.name, code: classroom.code }))}
+            selectedYearId={selectedYearId}
+            selectedClassroomId={selectedClassroom?.id ?? ""}
+            allYearsValue={ALL_YEARS}
+          />
         </Panel>
       </div>
 
-      {!readyForSlots ? (
+      {scopedClassrooms.length === 0 ? (
+        <div className="mt-4">
+          <Panel>
+            <SectionHeading
+              title={noClasses.title}
+              description={noClasses.description}
+              action={
+                <Link href={years.length === 0 ? "/academics/years" : "/academics/classrooms"}>
+                  <Button variant="secondary" size="sm">{years.length === 0 ? "ساخت سال تحصیلی" : "ساخت کلاس"}</Button>
+                </Link>
+              }
+            />
+          </Panel>
+        </div>
+      ) : !readyForSlots ? (
         <div className="mt-4">
           <Panel>
             <SectionHeading
@@ -102,7 +165,7 @@ export default async function TimetablePage({ searchParams }: { searchParams: Pr
             }}
           />
         </div>
-      ) : classrooms.length > 0 && !selectedClassroom ? (
+      ) : scopedClassrooms.length > 0 && !selectedClassroom ? (
         <div className="mt-4">
           <Panel><p className="text-sm text-muted">برای مشاهده برنامه هفتگی، یک کلاس انتخاب کنید.</p></Panel>
         </div>

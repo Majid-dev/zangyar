@@ -152,16 +152,24 @@ export function AcademicYearDeleteDialog({
  * The activation is the one action on a year that fails for an ordinary reason: at most one
  * year per school may be active, so activating this one while another is active is refused.
  * That refusal has to land somewhere the administrator is already looking, and it has to
- * not move the control they just pressed — a message that appears *after* the button in a
- * row of buttons reflows the whole row and pushes the button sideways.
+ * not move the control they just pressed.
  *
- * So the message gets a line of its own beneath the button, and that line is always
- * present. Reserving it costs a few pixels on the rows that can be activated and nothing
- * anywhere else, which is the price of a refusal that cannot be missed or misread.
+ * The first attempt at this put the message under the button in the row's flow, which fixed
+ * nothing: the row is a wrapping flex container, so a sentence wide enough to be read wrapped
+ * the controls onto a second line and pushed the button the administrator had just clicked
+ * sideways and down — the whole row reflowed around a message about it. Reserving a line
+ * could not help either, because the reserved line was inside the same wrapping row and had
+ * no width of its own until the message arrived to give it one.
  *
- * `useActionState` rather than `ActionForm`, because `ActionForm` appends its feedback
- * after its children — which is exactly the below-the-button placement this exists to
- * avoid.
+ * So the failure is taken *out* of the row's flow entirely: the message is absolutely
+ * positioned under the button, anchored to a wrapper that is only as wide as the button. It
+ * reads as a line under the control, the row never reflows, and the surrounding table cannot
+ * move — which is what "does not disrupt the surrounding UI" has to mean here. It is
+ * bottom-anchored (`top-full`) so it grows downward, away from the row it belongs to.
+ *
+ * A tooltip would have been smaller still, but a refusal that only exists under a pointer is
+ * a refusal a touch-screen administrator may never see. This is visible without interaction,
+ * announced through `aria-live`, and positioned so that being visible costs no layout.
  */
 export function AcademicYearActivateAction({
   academicYearId,
@@ -174,17 +182,24 @@ export function AcademicYearActivateAction({
   const failure = state && !state.ok ? state.message : null;
 
   return (
-    <form action={formAction} className="grid gap-0.5">
+    <form action={formAction} className="relative">
       <input type="hidden" name="academicYearId" value={academicYearId} />
       <input type="hidden" name="status" value="ACTIVE" />
       <SubmitButton size="sm" variant="secondary" pendingLabel="در حال فعال‌سازی…">فعال‌سازی</SubmitButton>
-      {/* `aria-live` rather than a plain element: the failure arrives without a
-          navigation, so nothing about the page announces it otherwise. The name is in the
-          label so the button is unambiguous when two draft years are both actionable. */}
-      <span className="min-h-4 text-[0.7rem] font-bold leading-4 text-danger" role="status" aria-live="polite">
-        {failure ? <span className="sr-only">فعال‌سازی «{academicYearName}» انجام نشد: </span> : null}
-        {failure}
-      </span>
+      {/* `role="status"` plus `aria-live` rather than a plain element: the failure arrives
+          without a navigation, so nothing about the page announces it otherwise. The name is
+          in the screen-reader half of the label so the refusal is unambiguous when two draft
+          years are both actionable. */}
+      {failure ? (
+        <p
+          role="status"
+          aria-live="polite"
+          className="absolute start-0 top-full z-10 mt-1 w-max max-w-[16rem] rounded-lg border border-danger/30 bg-surface px-2 py-1 text-[0.7rem] font-bold leading-4 text-danger shadow-[0_6px_16px_rgba(23,59,87,0.12)]"
+        >
+          <span className="sr-only">فعال‌سازی «{academicYearName}» انجام نشد: </span>
+          {failure}
+        </p>
+      ) : null}
     </form>
   );
 }
