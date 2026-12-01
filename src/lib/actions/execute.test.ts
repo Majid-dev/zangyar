@@ -74,6 +74,44 @@ describe("executeAction", () => {
     expect(result.message).toBe("این بازه با یک ثبت‌نام قبلی هم‌پوشانی دارد.");
   });
 
+  it("names the year already active, rather than reporting a generic failure", async () => {
+    // Activating a second year is refused by the one-active-per-school index, and the
+    // service states the rule ahead of it so the year in the way can be named. The
+    // placeholder sentence is matched by prefix, so both the named and unnamed forms have
+    // to reach the operator as a *translated* sentence — a failure that reached the
+    // generic handler instead is what this guards against, and it is also what happened
+    // before the message existed.
+    const named = await executeAction(async () => {
+      throw new Error("Another academic year is already active: سال تحصیلی ۱۴۰۵–۱۴۰۶");
+    });
+    expect(named.ok).toBe(false);
+    if (named.ok) return;
+    expect(named.message).toContain("سال تحصیلی ۱۴۰۵–۱۴۰۶");
+    expect(named.message).toContain("فعال");
+    // Not the generic sentence, which is the failure mode this test exists for.
+    expect(named.message).not.toBe("انجام این عملیات ممکن نشد. لطفاً دوباره تلاش کنید.");
+
+    const unnamed = await executeAction(async () => {
+      throw new Error("Another academic year is already active.");
+    });
+    expect(unnamed.ok).toBe(false);
+    if (unnamed.ok) return;
+    expect(unnamed.message).toBe("سال تحصیلی دیگری از قبل فعال است. ابتدا آن را ببندید، سپس این سال را فعال کنید.");
+  });
+
+  it("translates the academic-year range and code refusals", async () => {
+    for (const [raw, expected] of [
+      ["Academic year range overlaps another year.", "بازه زمانی انتخاب‌شده با سال تحصیلی دیگری هم‌پوشانی دارد."],
+      ["This academic year code is already used in this school.", "این کد سال تحصیلی قبلاً ثبت شده است."],
+      ["Academic year is not available for classrooms.", "سال تحصیلی انتخاب‌شده برای ساخت کلاس در دسترس نیست."],
+    ] as const) {
+      const result = await executeAction(async () => { throw new Error(raw); });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.message).toBe(expected);
+    }
+  });
+
   it("never leaks an unmapped internal message", async () => {
     const result = await executeAction(async () => {
       throw new Error("relation \"students\" does not exist at character 42");

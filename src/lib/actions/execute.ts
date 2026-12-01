@@ -4,6 +4,7 @@ import { ZodError } from "zod";
 
 import { AuthorizationError } from "@/lib/auth/authorization-core";
 
+import { FieldConflictError } from "./conflict";
 import { safeLogMessage, toUserMessage } from "./messages";
 import { actionFailure, actionSuccess, type ActionResult } from "./result";
 
@@ -39,6 +40,15 @@ export async function executeAction<T>(operation: ActionOperation<T>, successMes
     return actionSuccess(data, successMessage);
   } catch (error) {
     if (error instanceof ZodError) return zodFailure(error);
+
+    // Before the generic path, because this one is not a failure to report but a
+    // sentence about a field: it comes back as validation input so the message is
+    // rendered under the input the administrator is looking at, and so the form
+    // behaves the same whether the rule was caught by the schema or the index.
+    if (error instanceof FieldConflictError) {
+      const translated = toUserMessage(error);
+      return actionFailure("validation", "اطلاعات واردشده را بررسی کنید.", { [error.field]: [translated.message] });
+    }
 
     const translated = toUserMessage(error);
     if (!translated.known) console.error("Server action failed:", safeLogMessage(error));

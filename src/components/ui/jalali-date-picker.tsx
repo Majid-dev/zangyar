@@ -26,6 +26,10 @@ type JalaliDatePickerProps = {
   describedBy?: string;
   timezone?: string;
   onValueChange?: (iso: string | null) => void;
+  /** Earliest selectable day, inclusive, as Gregorian ISO. */
+  min?: string | null;
+  /** Latest selectable day, inclusive, as Gregorian ISO. */
+  max?: string | null;
 };
 
 function buildMonthGrid(view: JalaliDate) {
@@ -57,6 +61,8 @@ export function JalaliDatePicker({
   describedBy,
   timezone = "Asia/Tehran",
   onValueChange,
+  min = null,
+  max = null,
 }: JalaliDatePickerProps) {
   const initial = isoToJalali(defaultValue);
   const [selectedIso, setSelectedIso] = useState<string | null>(initial ? defaultValue ?? null : null);
@@ -72,6 +78,39 @@ export function JalaliDatePicker({
   const todayJalali = useMemo(() => isoToJalali(todayIsoValue), [todayIsoValue]);
   const cells = useMemo(() => buildMonthGrid(view), [view]);
 
+  /**
+   * Whether a day may be chosen. The bounds are Gregorian ISO, compared as
+   * strings, which is exact for the `YYYY-MM-DD` shape; an absent bound leaves
+   * that side open so a caller that does not configure a window is unchanged.
+   */
+  const isSelectable = (iso: string) => (!min || iso >= min) && (!max || iso <= max);
+
+  /**
+   * The years the selector offers: the calendar years the bounds fall in, or a
+   * window around today when the caller sets none. Using the bounds rather than a
+   * fixed count is what lets a birth-date field reach twenty years back without
+   * every other picker growing the same list.
+   */
+  const selectableYears = useMemo(() => {
+    const thisYear = (todayJalali?.jy ?? view.jy);
+    const fromYear = min ? (isoToJalali(min)?.jy ?? thisYear - 10) : thisYear - 10;
+    const toYear = max ? (isoToJalali(max)?.jy ?? thisYear) : thisYear + 10;
+    const years: number[] = [];
+    for (let year = fromYear; year <= toYear; year += 1) years.push(year);
+    return years;
+  }, [min, max, todayJalali?.jy, view.jy]);
+  function refuseOutOfRange() {
+    setError(
+      min && max
+        ? `تاریخ باید بین ${formatJalaliDate(isoToJalali(min) ?? { jy: 1405, jm: 1, jd: 1 })} و ${formatJalaliDate(isoToJalali(max) ?? { jy: 1405, jm: 1, jd: 1 })} باشد.`
+        : max
+          ? "تاریخ نمی‌تواند بعد از امروز باشد."
+          : min
+            ? `تاریخ نمی‌تواند قبل از ${formatJalaliDate(isoToJalali(min) ?? { jy: 1405, jm: 1, jd: 1 })} باشد.`
+            : "",
+    );
+  }
+
   function commit(iso: string | null, jalali: JalaliDate | null) {
     setSelectedIso(iso);
     setText(jalali ? formatJalaliDate(jalali, "numeric") : "");
@@ -80,6 +119,11 @@ export function JalaliDatePicker({
   }
 
   function selectDay(day: number, iso: string) {
+    if (!isSelectable(iso)) {
+      refuseOutOfRange();
+      return;
+    }
+    setError(null);
     commit(iso, { ...view, jd: day });
     setOpen(false);
   }
@@ -97,6 +141,10 @@ export function JalaliDatePicker({
     const parsed = parseJalaliInput(text);
     if ("error" in parsed) {
       setError(parsed.error);
+      return;
+    }
+    if (!isSelectable(parsed.iso)) {
+      refuseOutOfRange();
       return;
     }
     const jalali = isoToJalali(parsed.iso);
@@ -230,7 +278,7 @@ export function JalaliDatePicker({
                 onChange={(event) => setView((current) => ({ ...current, jy: Number(event.target.value), jd: 1 }))}
                 className="min-h-9 cursor-pointer rounded-xl border border-border bg-surface px-2 text-xs font-bold tabular-nums text-primary outline-none transition-colors hover:border-secondary focus:border-secondary focus:ring-4 focus:ring-secondary/10"
               >
-                {Array.from({ length: 21 }, (_, index) => (todayJalali?.jy ?? view.jy) - 10 + index).map((year) => (
+                {selectableYears.map((year) => (
                   <option key={year} value={year}>{toPersianDigits(year)}</option>
                 ))}
               </select>
@@ -257,6 +305,7 @@ export function JalaliDatePicker({
               if (!cell) return <span key={`empty-${index}`} aria-hidden="true" />;
               const isSelected = selectedIso === cell.iso;
               const isToday = todayJalaliValue(cell.iso, todayIsoValue);
+              const enabled = isSelectable(cell.iso);
               return (
                 <button
                   key={cell.iso}
@@ -264,14 +313,17 @@ export function JalaliDatePicker({
                   data-day
                   role="gridcell"
                   aria-selected={isSelected}
+                  aria-disabled={!enabled || undefined}
                   aria-label={formatJalaliDate({ ...view, jd: cell.day })}
                   onClick={() => selectDay(cell.day, cell.iso)}
                   className={`flex size-9 items-center justify-center rounded-xl text-xs font-bold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-secondary ${
-                    isSelected
-                      ? "bg-primary text-white"
-                      : isToday
-                        ? "bg-accent/20 text-[#8b5a08] ring-1 ring-accent/50 hover:bg-accent/30"
-                        : "text-primary hover:bg-sage hover:text-primary"
+                    !enabled
+                      ? "cursor-not-allowed text-muted/35"
+                      : isSelected
+                        ? "bg-primary text-white"
+                        : isToday
+                          ? "bg-accent/20 text-[#8b5a08] ring-1 ring-accent/50 hover:bg-accent/30"
+                          : "text-primary hover:bg-sage hover:text-primary"
                   }`}
                 >
                   {toPersianDigits(cell.day)}

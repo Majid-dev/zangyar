@@ -85,11 +85,11 @@ export type AttendanceWorkspaceData = {
   activeOnly: boolean;
 };
 
-const statusOptions: { value: AttendanceStatus; label: string; short: string; selected: string }[] = [
-  { value: "PRESENT", label: "حاضر", short: "ح", selected: "border-success/40 bg-success/12 text-success" },
-  { value: "ABSENT", label: "غایب", short: "غ", selected: "border-danger/40 bg-danger/12 text-danger" },
-  { value: "LATE", label: "تأخیر", short: "ت", selected: "border-warning/50 bg-warning/15 text-[#8b5a08]" },
-  { value: "EXCUSED", label: "موجه", short: "م", selected: "border-secondary/40 bg-secondary/12 text-secondary" },
+const statusOptions: { value: AttendanceStatus; label: string; selected: string }[] = [
+  { value: "PRESENT", label: "حاضر", selected: "border-success/40 bg-success/12 text-success" },
+  { value: "ABSENT", label: "غایب", selected: "border-danger/40 bg-danger/12 text-danger" },
+  { value: "LATE", label: "تأخیر", selected: "border-warning/50 bg-warning/15 text-[#8b5a08]" },
+  { value: "EXCUSED", label: "موجه", selected: "border-secondary/40 bg-secondary/12 text-secondary" },
 ];
 
 /** How each occurrence state paints, and the swatch the legend uses for it. */
@@ -335,20 +335,34 @@ function AttendanceWorkspaceForm({ workspace, role, view }: { workspace: Attenda
           title: "هیچ زنگی با این فیلترها هم‌خوان نیست",
           description: `این پایه ${numberFormat.format(workspace.totalSlotCount)} زنگ دارد، اما هیچ‌کدام با فیلترهای انتخاب‌شده هم‌خوان نیست. فیلترها را پاک کنید یا آن‌ها را تغییر دهید.`,
         };
+    // The summary panel is rendered on this path too, and that is the whole point of
+    // the branch. It used to disappear with the register, so an administrator who
+    // narrowed the day to nothing lost the one panel that says what the school's
+    // attendance looks like — which is the figure they were looking at when they
+    // started filtering, and the figure that tells them whether the empty list is a
+    // problem or just their own filter. It carries an empty state instead of figures,
+    // because inventing zeros for a day nobody asked to see counted would read as
+    // "nothing was recorded", which is a different and much worse statement.
     return (
-      <div className="space-y-4">
-        {role === "SCHOOL_ADMIN" ? <AttendanceFilterBar workspace={workspace} view={view} /> : null}
-        <Panel>
-          <SectionHeading
-            title={empty.title}
-            description={empty.description}
-            // The empty state names the other reading of the day, so it has to offer it:
-            // an empty screen that says "switch the view" and carries no control for
-            // switching is a dead end, and this is the one state where the toggle is the
-            // only thing to do.
-            action={role === "SCHOOL_ADMIN" && workspace.activeOnly ? <ViewToggle activeOnly /> : undefined}
-          />
-        </Panel>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="space-y-4">
+          {role === "SCHOOL_ADMIN" ? <AttendanceFilterBar workspace={workspace} view={view} /> : null}
+          <Panel>
+            <SectionHeading
+              title={empty.title}
+              description={empty.description}
+              // The empty state names the other reading of the day, so it has to offer it:
+              // an empty screen that says "switch the view" and carries no control for
+              // switching is a dead end, and this is the one state where the toggle is the
+              // only thing to do.
+              action={role === "SCHOOL_ADMIN" && workspace.activeOnly ? <ViewToggle activeOnly /> : undefined}
+            />
+          </Panel>
+        </div>
+
+        <aside className="space-y-4 xl:sticky xl:top-6 xl:self-start">
+          <AttendanceSummaryPanel workspace={workspace} view={view} />
+        </aside>
       </div>
     );
   }
@@ -405,8 +419,87 @@ function AttendanceWorkspaceForm({ workspace, role, view }: { workspace: Attenda
           isPending={isPending}
           actionState={actionState}
         />
-      ) : null}
+      ) : (
+        // No register is open — every occurrence the filters allow is unanswered, or the
+        // day is in session nowhere — but the panel still stands, with the summary of what
+        // the filters left. Hiding it here is what made a narrowed day look like a school
+        // with no attendance at all.
+        <aside className="space-y-4 xl:sticky xl:top-6 xl:self-start">
+          <AttendanceSummaryPanel workspace={workspace} view={view} />
+        </aside>
+      )}
     </div>
+  );
+}
+
+/**
+ * The day at a glance, which never leaves the page.
+ *
+ * Deliberately not the register's own summary — that one counts the rows of the class
+ * whose register is open, and it cannot exist when no register is open. This counts the
+ * *day*: how many occurrences are available, how many the scope holds in all, and how
+ * many are running right now. That makes it the one panel that can answer "is this empty
+ * list a real problem or my own filter", which is exactly the question an administrator
+ * has when the register is not there.
+ *
+ * It shows no figures at all when there is nothing to summarize — neither when a filter
+ * emptied the list nor when the scope has no periods today — because a row of zeros is
+ * read as "nothing was recorded", which is a claim about the school rather than about the
+ * filter. The two causes are named separately, since the fix differs: clear the filters,
+ * or pick another grade.
+ *
+ * The title names the day rather than the grade, because a teacher reaches this panel too
+ * and has no grade scope — their scope is their own week.
+ */
+function AttendanceSummaryPanel({ workspace, view }: { workspace: AttendanceWorkspaceData; view: AttendanceView }) {
+  const shown = workspace.slots.length;
+  const total = workspace.totalSlotCount;
+  const graded = workspace.filterOptions.grades.find((grade) => grade.id === workspace.gradeScopeId);
+  const nothingToSummarize = shown === 0;
+
+  return (
+    <Panel>
+      <SectionHeading
+        eyebrow={graded ? `پایه ${graded.name}` : undefined}
+        title="جمع‌بندی روز"
+        description={view === "active" && !nothingToSummarize ? "فقط زنگ‌های در حال برگزاری شمرده می‌شوند." : undefined}
+      />
+      {nothingToSummarize ? (
+        <div className="mt-5 grid gap-3">
+          <p className="rounded-xl bg-sage/60 p-4 text-sm leading-7 text-muted" role="status">
+            {total > 0
+              ? `با فیلترهای انتخاب‌شده هیچ زنگی برای ثبت یا بازبینی حضور و غیاب در دسترس نیست. این پایه در کل ${numberFormat.format(total)} زنگ دارد؛ برای دیدن آن‌ها فیلترها را پاک کنید یا تغییر دهید.`
+              : workspace.daySlotCount === 0
+                ? "برای این روز زنگی در برنامه نیست، بنابراین چیزی برای جمع‌بندی وجود ندارد."
+                : "کلاس‌های این پایه امروز زنگی ندارند؛ پایه دیگری را انتخاب کنید یا برنامه هفتگی را بررسی کنید."}
+          </p>
+          <p className="text-xs leading-6 text-muted">
+            تا زمانی که زنگی در دسترس نباشد، این جمع‌بندی عددی نشان نمی‌دهد؛ آمار ناقص گمراه‌کننده است.
+          </p>
+        </div>
+      ) : (
+        <dl className="mt-5 grid gap-3 text-xs">
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted">زنگ‌های در دسترس</dt>
+            <dd className="font-bold tabular-nums text-primary">{numberFormat.format(shown)}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted">کل زنگ‌های این پایه</dt>
+            <dd className="font-bold tabular-nums text-primary">{numberFormat.format(total)}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted">در حال برگزاری در این لحظه</dt>
+            <dd className="font-bold tabular-nums text-primary">{numberFormat.format(workspace.activeSlotCount)}</dd>
+          </div>
+          {workspace.slot ? (
+            <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+              <dt className="text-muted">زنگ باز</dt>
+              <dd className="truncate font-bold text-primary">{workspace.slot.classroomName}</dd>
+            </div>
+          ) : null}
+        </dl>
+      )}
+    </Panel>
   );
 }
 
@@ -658,11 +751,28 @@ function RegisterPanel({
           // taken for the first time every row is a first decision, not an edit.
           const changed = student.savedStatus !== null && student.savedStatus !== chosen;
           return (
-            <div key={student.id} className="grid gap-3 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_13rem] sm:items-center sm:px-5">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sage text-xs font-black text-primary tabular-nums">{toPersianDigits(index + 1)}</span>
+            // Below `sm` the row is a column: the name on its own line and the four status
+            // buttons on the line under it, each a quarter of the row's width. `sm` upward
+            // it becomes the two-column table layout and nothing about it changes.
+            //
+            // The buttons sat beside the name on a phone before this, which bought a
+            // shorter row at the cost of the thing the row exists for — four tap targets
+            // squeezed into whatever the name left over, on the screen where a teacher is
+            // standing at a classroom door. Given the full width and a quarter each, the
+            // labels are comfortably readable at every phone width, and the row is still
+            // only two lines tall.
+            //
+            // There is deliberately no `flex-wrap`: a wrapped group would size itself by
+            // its content rather than by the row, which is how the buttons previously ended
+            // up narrower than the letters on them. The name truncates instead (`min-w-0`).
+            <div
+              key={student.id}
+              className="flex flex-col gap-2 px-4 py-3 sm:grid sm:grid-cols-[minmax(0,1fr)_13rem] sm:items-center sm:gap-3 sm:py-3.5 sm:px-5"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-sage text-[0.7rem] font-black text-primary tabular-nums sm:size-8 sm:text-xs">{toPersianDigits(index + 1)}</span>
                 <div className="min-w-0">
-                  <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-primary">
+                  <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-primary sm:gap-2">
                     <span className="truncate">{student.name}</span>
                     {/* A row the teacher has moved away from what is on record says so
                         on the row itself, so the change is visible in the place it was
@@ -683,13 +793,28 @@ function RegisterPanel({
                       </span>
                     ) : null}
                   </p>
-                  <p className="mt-0.5 text-xs text-muted">
+                  {/* The code and the recorded status are metadata rather than the thing
+                      being tapped, so on a phone they sit on one quiet line under the name
+                      instead of adding a third of a row each. */}
+                  <p className="mt-0.5 truncate text-[0.7rem] text-muted sm:text-xs">
                     کد {student.code}
                     {student.savedStatus ? <> · ثبت‌شده: {statusOptions.find((option) => option.value === student.savedStatus)?.label}</> : null}
                   </p>
                 </div>
               </div>
-              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={`وضعیت حضور ${student.name}`}>
+              {/* Four buttons on their own line below the name on a phone, each a quarter
+                  of the row's width, and the table's second column on `sm` upward.
+
+                  Sizing is the row's job on the small breakpoint rather than the group's:
+                  the group is `w-full` there and the columns split it evenly, so the four
+                  are always equal, always fit, and never wrap. On `sm` upward the parent
+                  becomes the two-column grid, so the group simply fills its 13rem column
+                  and the labels get the extra room the roomier breakpoint has. */}
+              <div
+                className="grid w-full grid-cols-4 gap-1.5 sm:min-w-0"
+                role="group"
+                aria-label={`وضعیت حضور ${student.name}`}
+              >
                 {statusOptions.map((option) => (
                   <button
                     key={option.value}
@@ -697,10 +822,13 @@ function RegisterPanel({
                     aria-pressed={chosen === option.value}
                     disabled={locked}
                     onClick={() => onSetStatus(student.enrollmentId, option.value)}
-                    className={`min-h-11 rounded-lg border text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${chosen === option.value ? option.selected : "border-border bg-surface text-muted hover:bg-sage/60"}`}
+                    // The full word at every size, now that a quarter of the row is wide
+                    // enough to carry it: the abbreviations only ever existed because the
+                    // group was collapsing to its content, and a tap target labelled "ح"
+                    // asks the teacher to remember a legend instead of reading the button.
+                    className={`min-h-11 overflow-hidden whitespace-nowrap rounded-lg border px-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${chosen === option.value ? option.selected : "border-border bg-surface text-muted hover:bg-sage/60"}`}
                   >
-                    <span className="sm:hidden">{option.short}</span>
-                    <span className="hidden sm:inline">{option.label}</span>
+                    {option.label}
                   </button>
                 ))}
               </div>

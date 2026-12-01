@@ -1,17 +1,20 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 
 import { writeAuditEvent } from "@/lib/audit";
 import { getAuthForTransaction, mobileAccountEmail } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { UNIQUE_VIOLATION, postgresErrorCode, postgresErrorDetail } from "@/lib/db/errors";
 import { accounts, academicYears, schoolMemberships, schools, teacherProfiles, teacherRegistrations, teacherWeeklyHourRequirements, users } from "@/lib/db/schema";
 import { normalizeIranianMobile } from "@/lib/mobile";
 import { requestOtp, verifyOtp } from "@/features/otp/service";
 
+import { classifyMobileInput, type BulkRegistrationOutcome } from "./bulk";
 import { MISSING_HOURS_ON_APPROVAL_MESSAGE, NO_ACTIVE_YEAR_MESSAGE, isSchedulable } from "./hours";
 import { requireTeacherManagementAccess } from "./policy";
 import {
+  bulkRegisterTeacherMobilesSchema,
   completeTeacherRegistrationSchema,
   deleteRegistrationSchema,
   registerTeacherMobileSchema,
@@ -19,6 +22,7 @@ import {
   setTeacherWeeklyHoursSchema,
   updateRegistrationMobileSchema,
   updateTeacherSchema,
+  type BulkRegisterTeacherMobilesInput,
   type CompleteTeacherRegistrationInput,
   type RegisterTeacherMobileInput,
   type SetTeacherStatusInput,
@@ -31,36 +35,9 @@ import { canTransitionTeacherStatus, teacherDecisionFor, type MembershipStatus }
 type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 type AuthContext = Awaited<ReturnType<typeof getAuthForTransaction>["$context"]>;
 
-const DUPLICATE_ROW = "23505";
-
-/** Postgres unique-violation code, unwrapping Drizzle's query-error envelope. */
-function postgresErrorCode(error: unknown): string | undefined {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && typeof current === "object" && current !== null; depth += 1) {
-    const code = (current as { code?: unknown }).code;
-    if (typeof code === "string") return code;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return undefined;
-}
-
-/** Everything the driver knows about a failure, flattened so a caller can match on a constraint name. */
-function postgresErrorDetail(error: unknown): string {
-  const parts: string[] = [];
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && typeof current === "object" && current !== null; depth += 1) {
-    const candidate = current as { message?: unknown; detail?: unknown; constraint?: unknown; cause?: unknown };
-    for (const value of [candidate.message, candidate.detail, candidate.constraint]) {
-      if (typeof value === "string") parts.push(value);
-    }
-    current = candidate.cause;
-  }
-  return parts.join(" | ");
-}
-
 /** Maps a database write failure onto a domain sentence. */
 function databaseConflict(error: unknown, fallback: string): never {
-  if (postgresErrorCode(error) === DUPLICATE_ROW) {
+  if (postgresErrorCode(error) === UNIQUE_VIOLATION) {
     const detail = postgresErrorDetail(error);
     if (detail.includes("teacher_registrations_school_phone_unique")) {
       throw new Error("This mobile number is already registered at this school.");
@@ -72,6 +49,9 @@ function databaseConflict(error: unknown, fallback: string): never {
       throw new Error("This person already belongs to this school.");
     }
     if (detail.includes("user_phone_number_unique")) {
+      throw new Error("This mobile number already belongs to another account.");
+    }
+    if (detail.includes("users_phone_number_unique")) {
       throw new Error("This mobile number already belongs to another account.");
     }
     throw new Error("A record with these unique values already exists.");
@@ -217,6 +197,104 @@ export async function registerTeacherMobile(options: { headers: Headers; input: 
       databaseConflict(error, "The mobile number could not be registered.");
     }
   });
+}
+
+/**
+ * Authorizes several mobile numbers in one operation.
+ *
+ * Written as one transaction rather than a loop of `registerTeacherMobile` calls, for
+ * two reasons. The duplicates have to be judged against the school's rows *and* against
+ * each other, and a batch of individual transactions would let the second half of the
+ * list see a state the first half had already committed to — which is fine — but would
+ * also mean a failure partway through leaves some numbers registered and some not, with
+ * no record the caller can act on. And the check for "already registered here" is one
+ * read of the whole batch instead of one read per number.
+ *
+ * One bad number does not fail the batch. Each entry is classified first — invalid,
+ * duplicated within the pasted list, already authorized — and only the ones that survive
+ * all three are written; everything else comes back in `rejected` with its reason, so
+ * the administrator can see exactly what happened to each. A single typo in a list of
+ * twenty must not cost them the other nineteen.
+ *
+ * The `teacher_registrations_school_phone_unique` index is the final authority and is
+ * still there: the read above is what produces the per-number reason, but two concurrent
+ * batches racing on the same number are decided by the index, and one of them meets the
+ * generic duplicate refusal rather than a clean per-entry rejection. That is the correct
+ * trade — resolving it would mean serializing every batch — and the outcome is still no
+ * duplicate row.
+ */
+export async function registerTeacherMobiles(options: { headers: Headers; input: BulkRegisterTeacherMobilesInput }) {
+  const context = await requireTeacherManagementAccess(options.headers);
+  const input = bulkRegisterTeacherMobilesSchema.parse(options.input);
+  const candidates = classifyMobileInput(input.mobiles);
+  const valid = candidates.filter((candidate) => candidate.reason === null && candidate.mobile !== null);
+
+  // The one read that turns "not yet known to be a duplicate" into a verdict. Scoped to
+  // the school, so a number authorized at another school does not block this one: a
+  // teacher may legitimately be on two schools' lists.
+  //
+  // The `REVOKED` exclusion mirrors the index this check is standing in for.
+  // `teacher_registrations_school_phone_unique` is partial — `where status <> 'REVOKED'` —
+  // because withdrawing an authorization frees the number to be authorized again. A check
+  // that counted a legacy revoked row would report a number as taken that the index would
+  // happily accept, refusing a registration the school is entitled to make.
+  const existingRows = valid.length === 0
+    ? []
+    : await getDb()
+      .select({ phoneNumber: teacherRegistrations.phoneNumber })
+      .from(teacherRegistrations)
+      .where(and(
+        eq(teacherRegistrations.schoolId, context.schoolId),
+        inArray(teacherRegistrations.phoneNumber, valid.map((candidate) => candidate.mobile as string)),
+        ne(teacherRegistrations.status, "REVOKED"),
+      ));
+  const alreadyRegistered = new Set(existingRows.map((row) => row.phoneNumber));
+
+  const toWrite: string[] = [];
+  const rejected: BulkRegistrationOutcome["rejected"] = [];
+  for (const candidate of candidates) {
+    if (candidate.reason !== null) {
+      rejected.push({ raw: candidate.raw, mobile: candidate.mobile, reason: candidate.reason });
+      continue;
+    }
+    if (alreadyRegistered.has(candidate.mobile as string)) {
+      rejected.push({ raw: candidate.raw, mobile: candidate.mobile, reason: "ALREADY_REGISTERED" });
+      continue;
+    }
+    toWrite.push(candidate.mobile as string);
+  }
+
+  if (toWrite.length === 0) return { added: [], rejected } satisfies BulkRegistrationOutcome;
+
+  const added = await getDb().transaction(async (tx) => {
+    const rows = await tx
+      .insert(teacherRegistrations)
+      .values(toWrite.map((phoneNumber) => ({
+        schoolId: context.schoolId,
+        phoneNumber,
+        status: "PENDING" as const,
+        createdByUserId: context.userId,
+      })))
+      .returning({ id: teacherRegistrations.id, phoneNumber: teacherRegistrations.phoneNumber });
+
+    // One audit event for the batch rather than one per number: the administrator
+    // performed one operation, and the numbers are the record's own key, so repeating
+    // them in metadata would put contact details in the trail for no benefit. The count
+    // is what the trail needs to say.
+    await writeAuditEvent(tx, {
+      schoolId: context.schoolId,
+      actorUserId: context.userId,
+      actorMembershipId: context.membershipId,
+      action: "TEACHER_REGISTRATIONS_BULK_CREATED",
+      entityType: "TEACHER_REGISTRATION",
+      entityId: context.schoolId,
+      metadata: { added: rows.length, rejected: rejected.length },
+    });
+
+    return rows.map((row) => ({ mobile: row.phoneNumber }));
+  });
+
+  return { added, rejected } satisfies BulkRegistrationOutcome;
 }
 
 /**

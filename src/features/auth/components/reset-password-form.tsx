@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useId, useState } from "react";
 
 import { buttonClasses } from "@/components/ui/button";
+import { DigitsInput } from "@/components/ui/digit-input";
+import { PasswordField } from "@/components/ui/password-field";
 import { normalizeIranianMobile } from "@/lib/mobile";
+import { passwordRefusal } from "@/lib/password";
 import { requestOtpCode, resetPasswordWithOtp } from "@/lib/auth/otp-client";
 
 type Failure = { message: string; field?: "mobile" | "code" | "password" | "form" };
@@ -15,11 +18,15 @@ type Failure = { message: string; field?: "mobile" | "code" | "password" | "form
  * The request step answers identically whether or not the number has an account, so
  * it cannot be used to discover which numbers are registered. A successful reset
  * also revokes other sessions server-side.
+ *
+ * The new password carries the product's requirement checklist, because this is a
+ * place a password is *chosen* and a rule visible nowhere is a rule the person cannot
+ * satisfy. The check runs before the code is spent, so a mistyped secret does not cost
+ * the one-time code that was sent.
  */
 export function ResetPasswordForm() {
   const mobileId = useId();
   const codeId = useId();
-  const passwordId = useId();
 
   const [mobile, setMobile] = useState("");
   const [code, setCode] = useState("");
@@ -73,8 +80,11 @@ export function ResetPasswordForm() {
       setFailure({ message: "کد تأیید را وارد کنید.", field: "code" });
       return;
     }
-    if (password.length < 8) {
-      setFailure({ message: "گذرواژه باید حداقل ۸ نویسه باشد.", field: "password" });
+    // The same rules the field displays, checked here so the round trip is not spent
+    // on a password that cannot be accepted — and so the one-time code survives it.
+    const refusal = passwordRefusal(password);
+    if (refusal) {
+      setFailure({ message: refusal, field: "password" });
       return;
     }
 
@@ -114,19 +124,18 @@ export function ResetPasswordForm() {
     <form onSubmit={onSubmit} noValidate className="mt-8 grid gap-5">
       <div className="grid gap-2">
         <label htmlFor={mobileId} className="text-sm font-bold text-primary">شماره همراه</label>
-        <input
+        <DigitsInput
           id={mobileId}
-          type="tel"
-          inputMode="tel"
+          name="mobile"
           autoComplete="tel"
-          dir="ltr"
           required
           disabled={pending}
           value={mobile}
-          onChange={(event) => setMobile(event.target.value)}
+          onChange={setMobile}
           aria-invalid={failure?.field === "mobile" || undefined}
           placeholder="09120000000"
-          className="min-h-12 w-full rounded-xl border border-border bg-surface px-3.5 text-start text-base tracking-[0.06em] text-foreground outline-none transition placeholder:text-muted/60 focus:border-secondary focus:ring-4 focus:ring-secondary/10 disabled:opacity-60"
+          maxLength={11}
+          className="min-h-12 border border-border bg-surface px-3.5 text-base tracking-[0.06em]"
         />
         {failure?.field === "mobile" ? <p role="alert" className="text-xs font-bold text-danger">{failure.message}</p> : null}
       </div>
@@ -142,33 +151,31 @@ export function ResetPasswordForm() {
 
       <div className="grid gap-2">
         <label htmlFor={codeId} className="text-sm font-bold text-primary">کد تأیید</label>
-        <input
+        <DigitsInput
           id={codeId}
-          inputMode="numeric"
+          name="code"
           autoComplete="one-time-code"
-          dir="ltr"
           required
           disabled={pending}
           value={code}
-          onChange={(event) => setCode(event.target.value)}
-          className="min-h-12 w-full rounded-xl border border-border bg-surface px-3.5 text-start text-base tracking-[0.3em] text-foreground outline-none transition focus:border-secondary focus:ring-4 focus:ring-secondary/10 disabled:opacity-60"
+          onChange={setCode}
+          maxLength={10}
+          className="min-h-12 border border-border bg-surface px-3.5 text-base tracking-[0.3em]"
         />
       </div>
 
-      <div className="grid gap-2">
-        <label htmlFor={passwordId} className="text-sm font-bold text-primary">گذرواژه‌ی تازه</label>
-        <input
-          id={passwordId}
-          type="password"
-          autoComplete="new-password"
-          required
-          minLength={8}
-          disabled={pending}
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          className="min-h-12 w-full rounded-xl border border-border bg-surface px-3.5 text-base text-foreground outline-none transition focus:border-secondary focus:ring-4 focus:ring-secondary/10 disabled:opacity-60"
-        />
-      </div>
+      <PasswordField
+        label="گذرواژه‌ی تازه"
+        name="newPassword"
+        autoComplete="new-password"
+        value={password}
+        onChange={setPassword}
+        onValidityChange={(valid) => {
+          // The field's own verdict decides whether a refusal under it is still true,
+          // so correcting the value clears the message without a resubmission.
+          if (valid && failure?.field === "password") setFailure(null);
+        }}
+      />
 
       {failure && (failure.field === "code" || failure.field === "password" || failure.field === "form") ? (
         <p role="alert" className="rounded-xl border border-danger/25 bg-danger/8 px-3.5 py-3 text-sm font-bold leading-6 text-danger">{failure.message}</p>

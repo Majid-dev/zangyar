@@ -4,7 +4,7 @@ import { and, asc, count, eq, ilike, inArray, or } from "drizzle-orm";
 
 import { requireSchoolAccess, requireSchoolRole, type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
-import { academicYears, classrooms, enrollments, grades, schoolSettings, subjects, timetableEntries, users, schoolMemberships } from "@/lib/db/schema";
+import { academicYears, attendanceSessions, classActivities, classrooms, enrollments, grades, schoolSettings, subjects, teacherWeeklyHourRequirements, timetableEntries, users, schoolMemberships } from "@/lib/db/schema";
 
 export async function getSchoolConfiguration(options: { headers: Headers; schoolId?: string }) {
   const context = await requireSchoolAccess({ headers: options.headers, schoolId: options.schoolId });
@@ -19,6 +19,48 @@ export async function listAcademicYears(options: { headers: Headers; schoolId?: 
 
 export async function listAcademicYearsForContext(context: ActiveSchoolMembership) {
   return getDb().select().from(academicYears).where(eq(academicYears.schoolId, context.schoolId)).orderBy(asc(academicYears.startDate));
+}
+
+/**
+ * What each of the school's academic years has recorded against it.
+ *
+ * The six counts are exactly the dependencies that block deleting a year, read here so
+ * the interface can name them before the administrator commits: a delete dialog that
+ * promises "nothing depends on this" and a service that then refuses is worse than no
+ * confirmation at all. One grouped read per table rather than one per year, so a school
+ * with a decade of years still costs six queries.
+ *
+ * The service counts again inside its own transaction, because this is a page render and a
+ * row can be added between it and the delete. This read is for the interface; that one is
+ * the rule — and the two lists must stay the same length, or the dialog will offer a
+ * deletion the service is about to refuse.
+ */
+export async function academicYearUsageForContext(context: ActiveSchoolMembership) {
+  const db = getDb();
+  const [classroomRows, enrollmentRows, timetableRows, sessionRows, activityRows, hourRows] = await Promise.all([
+    db.select({ academicYearId: classrooms.academicYearId, count: count(classrooms.id) }).from(classrooms)
+      .where(eq(classrooms.schoolId, context.schoolId)).groupBy(classrooms.academicYearId),
+    db.select({ academicYearId: enrollments.academicYearId, count: count(enrollments.id) }).from(enrollments)
+      .where(eq(enrollments.schoolId, context.schoolId)).groupBy(enrollments.academicYearId),
+    db.select({ academicYearId: timetableEntries.academicYearId, count: count(timetableEntries.id) }).from(timetableEntries)
+      .where(eq(timetableEntries.schoolId, context.schoolId)).groupBy(timetableEntries.academicYearId),
+    db.select({ academicYearId: attendanceSessions.academicYearId, count: count(attendanceSessions.id) }).from(attendanceSessions)
+      .where(eq(attendanceSessions.schoolId, context.schoolId)).groupBy(attendanceSessions.academicYearId),
+    db.select({ academicYearId: classActivities.academicYearId, count: count(classActivities.id) }).from(classActivities)
+      .where(eq(classActivities.schoolId, context.schoolId)).groupBy(classActivities.academicYearId),
+    db.select({ academicYearId: teacherWeeklyHourRequirements.academicYearId, count: count(teacherWeeklyHourRequirements.id) }).from(teacherWeeklyHourRequirements)
+      .where(eq(teacherWeeklyHourRequirements.schoolId, context.schoolId)).groupBy(teacherWeeklyHourRequirements.academicYearId),
+  ]);
+
+  const toMap = (rows: { academicYearId: string; count: number }[]) => new Map(rows.map((row) => [row.academicYearId, Number(row.count)]));
+  return {
+    classrooms: toMap(classroomRows),
+    enrollments: toMap(enrollmentRows),
+    timetableHours: toMap(timetableRows),
+    sessions: toMap(sessionRows),
+    activities: toMap(activityRows),
+    weeklyHours: toMap(hourRows),
+  };
 }
 
 export async function listGrades(options: { headers: Headers; schoolId?: string }) {
@@ -113,9 +155,16 @@ export async function listClassroomsForContext(context: ActiveSchoolMembership, 
  * The school's classes, with how much of each is scheduled.
  *
  * The filters are per column and combine by intersection: `name` matches the class's
- * name, `code` its code, and `gradeId` names one grade outright. They are applied in
- * SQL rather than over the returned rows, because the table is the page's main content
- * and narrowing it in the query keeps the payload the size of what is shown.
+ * name, `code` its code, and `gradeId` and `academicYearId` each name one row outright.
+ * They are applied in SQL rather than over the returned rows, because the table is the
+ * page's main content and narrowing it in the query keeps the payload the size of what
+ * is shown.
+ *
+ * The academic year filter narrows what is *read*. A concrete year admits its classes
+ * whatever that year's status is, because a school looking at last year's rooms is
+ * asking a real question and an archived year's classes would otherwise be visible
+ * nowhere. `academicYearId` left unset is the unfiltered list, which is what the
+ * operational exclusions below apply to.
  *
  * `q` is the older single term kept working: it matches the name, the code, and the
  * grade's name and code at once, so a link or a habit formed before the columns were
@@ -129,7 +178,7 @@ export async function listClassroomsForContext(context: ActiveSchoolMembership, 
  */
 export async function listClassroomsWithTeachersForContext(
   context: ActiveSchoolMembership,
-  options: { search?: string; name?: string; code?: string; gradeId?: string } = {},
+  options: { search?: string; name?: string; code?: string; gradeId?: string; academicYearId?: string } = {},
 ) {
   const like = (value: string | undefined) => (value?.trim() ? `%${value.trim()}%` : undefined);
   const namePattern = like(options.name);
@@ -151,7 +200,11 @@ export async function listClassroomsWithTeachersForContext(
     .where(and(
       eq(classrooms.schoolId, context.schoolId),
       eq(classrooms.status, "ACTIVE"),
-      inArray(academicYears.status, ["DRAFT", "ACTIVE"]),
+      // "No year filter" keeps the operational exclusions, so the list a school opens
+      // by default is its current work. Naming one year lifts them: that is a request
+      // to read a specific year, and its own status is not a reason to withhold it.
+      options.academicYearId ? undefined : inArray(academicYears.status, ["DRAFT", "ACTIVE"]),
+      options.academicYearId ? eq(classrooms.academicYearId, options.academicYearId) : undefined,
       namePattern ? ilike(classrooms.name, namePattern) : undefined,
       codePattern ? ilike(classrooms.code, codePattern) : undefined,
       options.gradeId ? eq(classrooms.gradeId, options.gradeId) : undefined,

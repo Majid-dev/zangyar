@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { ActionFeedback, ActionFieldErrorsProvider, FieldErrors } from "@/components/ui/action-form";
 import { Button } from "@/components/ui/button";
+import { DigitsInput } from "@/components/ui/digit-input";
 import { Field, Input } from "@/components/ui/field";
 import { SearchPicker } from "@/components/ui/search-picker";
 import { JalaliDatePicker } from "@/components/ui/jalali-date-picker";
@@ -12,6 +13,7 @@ import { GuardianRelationshipField } from "./guardian-relationship-field";
 import type { ActionState } from "@/lib/actions/result";
 import { formatPersianDate } from "@/lib/date";
 import { registerStudentAction } from "../actions";
+import { birthDateRefusal, birthDateWindow, nationalIdRefusal, studentIdRefusal } from "../student-rules";
 import type { RegisterStudentInput } from "../schema";
 
 type YearOption = { id: string; name: string; code: string; status: string };
@@ -29,7 +31,7 @@ export function StudentRegistrationWizard({ years, classrooms }: WizardProps) {
   const [step, setStep] = useState(0);
   const [state, setState] = useState<ActionState<unknown>>(null);
   const [isPending, startTransition] = useTransition();
-  const [student, setStudent] = useState<RegisterStudentInput["student"]>({ admissionNumber: "", firstName: "", lastName: "", nationalId: null, birthDate: null });
+  const [student, setStudent] = useState<RegisterStudentInput["student"]>({ admissionNumber: "", firstName: "", lastName: "", nationalId: "", birthDate: "" });
   const [guardians, setGuardians] = useState<GuardianDraft[]>([emptyGuardian()]);
   const [academicYearId, setAcademicYearId] = useState("");
   const [classroomId, setClassroomId] = useState("");
@@ -40,6 +42,7 @@ export function StudentRegistrationWizard({ years, classrooms }: WizardProps) {
   const selectedYear = activeYears.find((year) => year.id === academicYearId);
   const selectedClassroom = availableClassrooms.find((classroom) => classroom.id === classroomId);
   const fieldErrors = state && !state.ok ? state.fieldErrors : undefined;
+  const { earliest: birthMin, latest: birthMax } = birthDateWindow();
 
   function updateStudent<K extends keyof RegisterStudentInput["student"]>(key: K, value: RegisterStudentInput["student"][K]) {
     setStudent((current) => ({ ...current, [key]: value }));
@@ -51,9 +54,16 @@ export function StudentRegistrationWizard({ years, classrooms }: WizardProps) {
 
   function next() {
     setState(null);
-    if (step === 0 && (!student.admissionNumber || !student.firstName || !student.lastName)) {
-      setState({ ok: false, kind: "validation", message: "شماره دانش‌آموزی، نام و نام خانوادگی را وارد کنید." });
-      return;
+    if (step === 0) {
+      const identityRefusal = studentIdRefusal(student.admissionNumber) ?? nationalIdRefusal(student.nationalId) ?? birthDateRefusal(student.birthDate);
+      if (identityRefusal) {
+        setState({ ok: false, kind: "validation", message: identityRefusal });
+        return;
+      }
+      if (!student.firstName || !student.lastName) {
+        setState({ ok: false, kind: "validation", message: "نام و نام خانوادگی را وارد کنید." });
+        return;
+      }
     }
     if (step === 1 && guardians.some((guardian) => !guardian.firstName || !guardian.lastName || !guardian.relationshipType)) {
       setState({ ok: false, kind: "validation", message: "نام، نام خانوادگی و رابطه‌ی هر ولی را تکمیل کنید." });
@@ -116,11 +126,11 @@ export function StudentRegistrationWizard({ years, classrooms }: WizardProps) {
 
         {step === 0 ? (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="شماره دانش‌آموزی"><Input value={student.admissionNumber} onChange={(event) => updateStudent("admissionNumber", event.target.value)} required /></Field>
-            <Field label="کد ملی" hint="اختیاری"><Input value={student.nationalId ?? ""} onChange={(event) => updateStudent("nationalId", event.target.value || null)} inputMode="numeric" dir="ltr" className="text-start" /></Field>
-            <Field label="نام"><Input value={student.firstName} onChange={(event) => updateStudent("firstName", event.target.value)} required /></Field>
-            <Field label="نام خانوادگی"><Input value={student.lastName} onChange={(event) => updateStudent("lastName", event.target.value)} required /></Field>
-            <Field label="تاریخ تولد" hint="اختیاری"><JalaliDatePicker name="wizard-birth-date" defaultValue={student.birthDate} onValueChange={(value) => updateStudent("birthDate", value)} /></Field>
+            <Field label="شماره دانش‌آموزی" name="student.admissionNumber"><DigitsInput value={student.admissionNumber} onChange={(value) => updateStudent("admissionNumber", value)} required maxLength={11} placeholder="۸ تا ۱۱ رقم" /></Field>
+            <Field label="کد ملی" name="student.nationalId"><DigitsInput value={student.nationalId} onChange={(value) => updateStudent("nationalId", value)} maxLength={10} placeholder="۱۰ رقم" /></Field>
+            <Field label="نام" name="student.firstName"><Input value={student.firstName} onChange={(event) => updateStudent("firstName", event.target.value)} required /></Field>
+            <Field label="نام خانوادگی" name="student.lastName"><Input value={student.lastName} onChange={(event) => updateStudent("lastName", event.target.value)} required /></Field>
+            <Field label="تاریخ تولد" name="student.birthDate"><JalaliDatePicker name="wizard-birth-date" defaultValue={student.birthDate} min={birthMin} max={birthMax} onValueChange={(value) => updateStudent("birthDate", value ?? "")} /></Field>
           </div>
         ) : null}
 
@@ -132,7 +142,7 @@ export function StudentRegistrationWizard({ years, classrooms }: WizardProps) {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="نام"><Input value={guardian.firstName} onChange={(event) => updateGuardian(index, { firstName: event.target.value })} /></Field>
                   <Field label="نام خانوادگی"><Input value={guardian.lastName} onChange={(event) => updateGuardian(index, { lastName: event.target.value })} /></Field>
-                  <Field label="شماره همراه" hint="برای پیامک لازم است"><Input value={guardian.normalizedMobile ?? ""} onChange={(event) => updateGuardian(index, { normalizedMobile: event.target.value || null })} inputMode="tel" dir="ltr" className="text-start" /><FieldErrors name={`guardians.${index}.normalizedMobile`} /></Field>
+                  <Field label="شماره همراه" hint="برای پیامک لازم است"><DigitsInput value={guardian.normalizedMobile ?? ""} onChange={(value) => updateGuardian(index, { normalizedMobile: value || null })} maxLength={11} /><FieldErrors name={`guardians.${index}.normalizedMobile`} /></Field>
                   <Field label="ایمیل" hint="اختیاری"><Input value={guardian.email ?? ""} onChange={(event) => updateGuardian(index, { email: event.target.value || null })} type="email" dir="ltr" className="text-start" /><FieldErrors name={`guardians.${index}.email`} /></Field>
                   <GuardianRelationshipField label="رابطه با دانش‌آموز" name={`guardians.${index}.relationshipType`} value={guardian.relationshipType} onValueChange={(value) => updateGuardian(index, { relationshipType: value })} />
                   <div className="flex flex-wrap items-end gap-4 pb-2 text-xs font-bold text-primary sm:col-span-2"><label className="flex items-center gap-2"><input type="checkbox" checked={guardian.isPrimary} onChange={(event) => setGuardians((current) => current.map((item, currentIndex) => ({ ...item, isPrimary: currentIndex === index ? event.target.checked : false })))} className="size-4" /> ولی اصلی</label><label className="flex items-center gap-2"><input type="checkbox" checked={guardian.receivesSms} onChange={(event) => updateGuardian(index, { receivesSms: event.target.checked })} className="size-4" /> دریافت پیامک</label><label className="flex items-center gap-2"><input type="checkbox" checked={guardian.isEmergency} onChange={(event) => updateGuardian(index, { isEmergency: event.target.checked })} className="size-4" /> تماس اضطراری</label></div>

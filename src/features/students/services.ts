@@ -8,7 +8,7 @@ import { getSchoolBusinessDate } from "@/lib/date";
 import { academicYears, classrooms, enrollments, guardians, studentGuardians, students } from "@/lib/db/schema";
 
 import { requireStudentManagementAccess } from "./policy";
-import { normalizeAdmissionNumber, normalizeMobile, normalizeNationalId } from "./normalization";
+import { normalizeMobile } from "./normalization";
 import {
   closeEnrollmentSchema,
   createEnrollmentSchema,
@@ -38,14 +38,36 @@ import {
   type UpdateStudentInput,
 } from "./schema";
 
+import { fieldConflictFromConstraint } from "@/lib/actions/conflict";
+import { postgresErrorCode, postgresErrorDetail, UNIQUE_VIOLATION, EXCLUSION_VIOLATION } from "@/lib/db/errors";
+
 function databaseConflict(error: unknown, fallback: string): never {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    const code = (error as { code?: string }).code;
-    if (code === "23505") throw new Error("A record with these unique values already exists.");
-    if (code === "23P01") throw new Error("Enrollment dates overlap an existing enrollment.");
+  if (postgresErrorCode(error) === UNIQUE_VIOLATION) {
+    const refusal = fieldConflictFromConstraint(postgresErrorDetail(error), STUDENT_IDENTITY_CONSTRAINTS);
+    if (refusal) throw refusal;
+    throw new Error("A record with these unique values already exists.");
+  }
+  if (postgresErrorCode(error) === EXCLUSION_VIOLATION) {
+    throw new Error("Enrollment dates overlap an existing enrollment.");
   }
   throw error instanceof Error ? error : new Error(fallback);
 }
+
+/**
+ * The unique rules a student write can meet, and the field each one blames.
+ *
+ * The two platform-wide indexes are listed first because they are the rules the
+ * registration form can actually avoid: an operator typing a student number that
+ * already exists anywhere should be told it belongs to that field, not handed a
+ * banner. `(school_id, id)` exists only to support the composite foreign keys and
+ * a violation of it is a bug, so it is deliberately absent and falls through to
+ * the generic conflict sentence.
+ */
+const STUDENT_IDENTITY_CONSTRAINTS = {
+  students_admission_number_unique: { field: "admissionNumber", message: "This student number is already used." },
+  students_national_id_unique: { field: "nationalId", message: "This national ID is already registered." },
+  students_school_admission_unique: { field: "admissionNumber", message: "This student number is already used." },
+} as const;
 
 async function assertEnrollmentResources(tx: Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0], schoolId: string, input: { studentId: string; academicYearId: string; classroomId: string }) {
   const [student] = await tx.select().from(students).where(and(eq(students.id, input.studentId), eq(students.schoolId, schoolId))).limit(1);
@@ -89,10 +111,10 @@ export async function registerStudent(options: { headers: Headers; input: Regist
     return await db.transaction(async (tx) => {
       const [student] = await tx.insert(students).values({
         schoolId: context.schoolId,
-        admissionNumber: normalizeAdmissionNumber(input.student.admissionNumber),
+        admissionNumber: input.student.admissionNumber,
         firstName: input.student.firstName,
         lastName: input.student.lastName,
-        nationalId: normalizeNationalId(input.student.nationalId),
+        nationalId: input.student.nationalId,
         birthDate: input.student.birthDate,
       }).returning();
 
@@ -142,10 +164,10 @@ export async function createStudent(options: { headers: Headers; input: CreateSt
     return await db.transaction(async (tx) => {
       const [student] = await tx.insert(students).values({
         schoolId: context.schoolId,
-        admissionNumber: normalizeAdmissionNumber(input.admissionNumber),
+        admissionNumber: input.admissionNumber,
         firstName: input.firstName,
         lastName: input.lastName,
-        nationalId: normalizeNationalId(input.nationalId),
+        nationalId: input.nationalId,
         birthDate: input.birthDate,
       }).returning();
       await writeAuditEvent(tx, { schoolId: context.schoolId, actorUserId: context.userId, actorMembershipId: context.membershipId, action: "STUDENT_CREATED", entityType: "STUDENT", entityId: student.id, metadata: { admissionNumber: student.admissionNumber } });
@@ -162,8 +184,6 @@ export async function updateStudent(options: { headers: Headers; input: UpdateSt
     return await getDb().transaction(async (tx) => {
       const [student] = await tx.update(students).set({
         ...changes,
-        admissionNumber: changes.admissionNumber ? normalizeAdmissionNumber(changes.admissionNumber) : undefined,
-        nationalId: changes.nationalId === undefined ? undefined : normalizeNationalId(changes.nationalId),
         updatedAt: new Date(),
       }).where(and(eq(students.id, studentId), eq(students.schoolId, context.schoolId))).returning();
       if (!student) throw new Error("Student not found.");

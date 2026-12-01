@@ -2,6 +2,7 @@ import { ProfileMenu } from "@/features/account/components/profile-menu";
 import type { ShellProfile } from "@/features/account/profile";
 import { BrandLockup } from "./brand";
 import { AppNav } from "./app-nav";
+import { SidebarScroll } from "./sidebar-scroll";
 import type { NavSection } from "./nav-items";
 
 type SidebarChromeProps = {
@@ -19,6 +20,15 @@ type SidebarChromeProps = {
    * one too many.
    */
   showProfile?: boolean;
+  /**
+   * Whether the brand belongs above the menu.
+   *
+   * False inside the mobile drawer, for the same reason the account control is left
+   * out of it: the drawer's own header already carries the mark and the name, and a
+   * chrome that renders the lockup a second time would put two logos and two
+   * "زنگ‌یار" at the top of one panel.
+   */
+  showBrand?: boolean;
 };
 
 export function SidebarBrand() {
@@ -58,16 +68,18 @@ export function SidebarFooter({
   return <ProfileMenu profile={profile} variant="popover" />;
 }
 
-export function SidebarChrome({ sections, schoolName, academicYearLabel, profile, active, onNavigate, showProfile = true }: SidebarChromeProps) {
+export function SidebarChrome({ sections, schoolName, academicYearLabel, profile, active, onNavigate, showProfile = true, showBrand = true }: SidebarChromeProps) {
   return (
     <>
-      <SidebarBrand />
-      <div className="mt-6">
+      {showBrand ? <SidebarBrand /> : null}
+      {/* With no brand above it the context block is the top of the panel, so the
+          margin that separated the two has nothing left to separate it from. */}
+      <div className={showBrand ? "mt-6" : ""}>
         <SidebarSchoolContext schoolName={schoolName} academicYearLabel={academicYearLabel} />
       </div>
-      <div className="mt-6 flex-1 overflow-y-auto">
+      <SidebarScroll className="mt-6 flex-1">
         <AppNav sections={sections} active={active} onNavigate={onNavigate} />
-      </div>
+      </SidebarScroll>
       <SidebarFooter profile={profile} showProfile={showProfile} />
     </>
   );

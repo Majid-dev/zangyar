@@ -5,7 +5,8 @@ import { useId, useState } from "react";
 
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { Field, Input } from "@/components/ui/field";
-import { Icon } from "@/components/layout/icon";
+import { PasswordField, PasswordInput, PasswordRequirements } from "@/components/ui/password-field";
+import { passwordRefusal } from "@/lib/password";
 import { changeOwnPasswordAction, updateOwnProfileAction } from "../actions";
 
 /**
@@ -117,66 +118,96 @@ export function AccountProfileForm({
  * Password change.
  *
  * The current password is required and is proven by the auth server against the
- * stored hash; this form never learns or forwards a hash. Each field has its own
- * visibility toggle, because confirming a mistyped new password is the whole
- * reason the confirmation field exists.
+ * stored hash; this form never learns or forwards a hash. The current password is
+ * entered through a plain field with a reveal control — not the requirement
+ * checklist — because it is whatever the account already has, and showing today's
+ * rules beside an existing password would mark it as failing rules it was never
+ * asked to satisfy.
+ *
+ * The new password gets the checklist, and both fields that hold a new password can be
+ * revealed independently: confirming a mistyped secret is the whole reason the
+ * confirmation field exists, and revealing both is what makes a mismatch visible.
+ *
+ * The checklist is rendered once, under the confirmation field. Each of the two fields
+ * would otherwise draw its own copy, and two identical lists stacked between the
+ * confirmation and the button is the duplication this page was asked to remove; the
+ * requirement text is about the password being chosen, so it belongs at the end of the
+ * pair rather than beside either one alone.
  */
 export function AccountPasswordForm() {
+  // Both new-password values are held here, because everything the submit depends on is a
+  // fact about the pair: the single checklist renders from the field it sits under, and
+  // the match between the two is something neither field can see on its own. Deriving the
+  // verdicts from these two values rather than keeping three more pieces of state is what
+  // keeps them from drifting out of step with what is in the inputs.
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const newPasswordValid = newPassword.length > 0 && passwordRefusal(newPassword) === null;
+  const confirmed = confirmation.length > 0 && passwordRefusal(confirmation) === null;
+  const mismatch = confirmation.length > 0 && newPassword !== confirmation;
+
   return (
     <ActionForm action={changeOwnPasswordAction} className="grid gap-4">
-      <PasswordField label="گذرواژه‌ی فعلی" name="currentPassword" autoComplete="current-password" />
-      <PasswordField label="گذرواژه‌ی تازه" name="newPassword" autoComplete="new-password" hint="حداقل ۸ نویسه" />
-      <PasswordField label="تکرار گذرواژه‌ی تازه" name="confirmPassword" autoComplete="new-password" />
+      <CurrentPasswordField />
+      <PasswordField
+        label="گذرواژه‌ی تازه"
+        name="newPassword"
+        autoComplete="new-password"
+        showRequirements={false}
+        value={newPassword}
+        onChange={setNewPassword}
+      />
+      <PasswordField
+        label="تکرار گذرواژه‌ی تازه"
+        name="confirmPassword"
+        autoComplete="new-password"
+        showRequirements={false}
+        value={confirmation}
+        onChange={setConfirmation}
+      />
+
+      {/* A confirmation that does not match is stated before the submit, because the
+          confirmation field's own rules cannot see what the first field holds. */}
+      {mismatch ? <p role="alert" className="text-xs font-bold text-danger">تکرار گذرواژه با گذرواژه‌ی تازه یکسان نیست.</p> : null}
+
+      {/* The one copy of the rules for this form, directly below the confirmation field. */}
+      <PasswordRequirements value={confirmation} />
 
       <p className="rounded-xl bg-sage/70 px-3.5 py-3 text-xs leading-6 text-muted">
         پس از تغییر، همین نشست و نشست‌های دیگر شما فعال می‌مانند و لازم نیست دوباره وارد شوید. گذرواژه به‌صورت متن ساده ذخیره یا ثبت نمی‌شود.
       </p>
 
       <div>
-        <SubmitButton pendingLabel="در حال تغییر…">تغییر گذرواژه</SubmitButton>
+        <SubmitButton pendingLabel="در حال تغییر…" disabled={!newPasswordValid || !confirmed || mismatch}>تغییر گذرواژه</SubmitButton>
       </div>
     </ActionForm>
   );
 }
 
-function PasswordField({
-  label,
-  name,
-  autoComplete,
-  hint,
-}: {
-  label: string;
-  name: string;
-  autoComplete: "current-password" | "new-password";
-  hint?: string;
-}) {
-  const [visible, setVisible] = useState(false);
-  const inputId = useId();
-
+/**
+ * The password the account already has, with a reveal control.
+ *
+ * Deliberately not held to the new password's rules: an account whose password
+ * predates them must still be able to change it, and a checklist would tell someone
+ * their working password is unacceptable without offering anything to do about it.
+ * The reveal control is what makes a mistyped current password recoverable here,
+ * rather than being reported as a wrong password by the server.
+ */
+function CurrentPasswordField() {
+  const [value, setValue] = useState("");
   return (
-    <Field label={label} name={name} hint={hint}>
-      <span className="relative flex items-center">
-        <Input
-          id={inputId}
-          name={name}
-          type={visible ? "text" : "password"}
-          autoComplete={autoComplete}
-          required
-          minLength={8}
-          maxLength={128}
-          className="pe-12"
-        />
-        <button
-          type="button"
-          onClick={() => setVisible((value) => !value)}
-          aria-label={visible ? `پنهان کردن ${label}` : `نمایش ${label}`}
-          aria-pressed={visible}
-          aria-controls={inputId}
-          className="absolute end-1.5 flex size-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-sage hover:text-primary"
-        >
-          <Icon name={visible ? "eye-off" : "eye"} />
-        </button>
-      </span>
-    </Field>
+    <div className="grid gap-2">
+      <label htmlFor="current-password" className="text-sm font-bold text-primary">گذرواژه‌ی فعلی</label>
+      <PasswordInput
+        id="current-password"
+        name="currentPassword"
+        label="گذرواژه‌ی فعلی"
+        autoComplete="current-password"
+        value={value}
+        onChange={setValue}
+        minLength={1}
+        maxLength={128}
+      />
+    </div>
   );
 }

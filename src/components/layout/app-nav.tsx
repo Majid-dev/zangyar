@@ -32,10 +32,13 @@ export function AppNav({ sections, onNavigate, active }: { sections: readonly Na
   const currentHref = active ?? activeHref(pathname, sections);
 
   return (
-    <nav className="space-y-7" aria-label="ناوبری اصلی">
+    <nav className="space-y-6" aria-label="ناوبری اصلی">
       {sections.map((section) => (
         <div key={section.label}>
-          <p className="px-3 text-[11px] font-bold text-muted">{section.label}</p>
+          {/* The group's name, styled in `globals.css`. It is a real heading for the
+              list under it rather than a small caption, so it is marked as one — the
+              menu is the page's primary navigation and its groups are its outline. */}
+          <h2 className="nav-section-label">{section.label}</h2>
           <div className="mt-2 space-y-1">
             {section.items.map((item) => {
               const isActive = !item.disabled && item.href === currentHref;

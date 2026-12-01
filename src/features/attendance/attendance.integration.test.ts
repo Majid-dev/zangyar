@@ -28,6 +28,7 @@ import {
   users,
 } from "@/lib/db/schema";
 import { getTeacherHourReportForContext } from "@/features/scheduling/queries";
+import { nationalIdWithChecksum } from "@/features/students/student-rules";
 import { resolveApplicableShift, schoolDayOfWeek } from "@/features/scheduling/week";
 import { getAttendanceWorkspaceForContext, listAttendanceSlotsForContext } from "./queries";
 import { submitAttendanceForContext } from "./services";
@@ -75,7 +76,7 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     academicYearId.value = year.id;
     const [grade] = await db.insert(grades).values({ schoolId: school.id, code: "G1", name: "پایه اول" }).returning();
     const [classroom] = await db.insert(classrooms).values({ schoolId: school.id, academicYearId: year.id, gradeId: grade.id, code: "A", name: "کلاس اول" }).returning();
-    const [student] = await db.insert(students).values({ schoolId: school.id, admissionNumber: "1", firstName: "آرین", lastName: "احمدی" }).returning();
+    const [student] = await db.insert(students).values({ schoolId: school.id, admissionNumber: "10000001", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("10000001"), birthDate: "2016-01-01" }).returning();
     const enrollment = await db.insert(enrollments).values({ schoolId: school.id, studentId: student.id, academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23" }).returning();
     const [guardian] = await db.insert(guardians).values({ schoolId: school.id, firstName: "مریم", lastName: "احمدی", normalizedMobile: "09120000000" }).returning();
     await db.insert(studentGuardians).values({ schoolId: school.id, studentId: student.id, guardianId: guardian.id, relationshipType: "مادر", receivesSms: true });
@@ -601,7 +602,7 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     const [rotatingYear] = await db.insert(academicYears).values({ schoolId: rotatingSchool.id, code: "1405", name: "سال چرخشی", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }).returning();
     const [rotatingGrade] = await db.insert(grades).values({ schoolId: rotatingSchool.id, code: "G1", name: "پایه" }).returning();
     const [rotatingClassroom] = await db.insert(classrooms).values({ schoolId: rotatingSchool.id, academicYearId: rotatingYear.id, gradeId: rotatingGrade.id, code: "A", name: "کلاس" }).returning();
-    const [rotatingStudent] = await db.insert(students).values({ schoolId: rotatingSchool.id, admissionNumber: "1", firstName: "رها", lastName: "چرخشی" }).returning();
+    const [rotatingStudent] = await db.insert(students).values({ schoolId: rotatingSchool.id, admissionNumber: "10000002", firstName: "رها", lastName: "چرخشی", nationalId: nationalIdWithChecksum("10000002"), birthDate: "2016-01-02" }).returning();
     const [rotatingEnrollment] = await db.insert(enrollments).values({ schoolId: rotatingSchool.id, studentId: rotatingStudent.id, academicYearId: rotatingYear.id, classroomId: rotatingClassroom.id, startDate: "2026-09-23" }).returning();
     await db.insert(schoolOperatingDays).values([1, 2, 3, 4, 5].map((dayOfWeek) => ({ schoolId: rotatingSchool.id, dayOfWeek })));
     // Noon opening, late-afternoon closing: the pair the deadline must follow.
@@ -682,7 +683,11 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     const [classroom] = await db.insert(classrooms).values({
       schoolId: school.id, academicYearId: year.id, gradeId: grade.id, code: "A", name: "کلاس روزانه",
     }).returning();
-    const [student] = await db.insert(students).values({ schoolId: school.id, admissionNumber: "1", firstName: "رها", lastName: "روزانه" }).returning();
+    // The student number and national ID are platform-unique now, and this helper
+    // mints a new school on each call, so the identity is derived from a fresh UUID
+    // rather than repeating one constant that a second call would collide on.
+    const identitySeed = String(parseInt(crypto.randomUUID().replace(/\D/g, "").slice(0, 8), 10) % 100000000).padStart(8, "0");
+    const [student] = await db.insert(students).values({ schoolId: school.id, admissionNumber: `1000${identitySeed.slice(-4)}`, firstName: "رها", lastName: "روزانه", nationalId: nationalIdWithChecksum(identitySeed), birthDate: "2016-01-03" }).returning();
     const [enrollment] = await db.insert(enrollments).values({
       schoolId: school.id, studentId: student.id, academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23",
     }).returning();

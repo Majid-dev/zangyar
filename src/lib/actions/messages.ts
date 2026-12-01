@@ -11,10 +11,29 @@ import "server-only";
 
 const DOMAIN_MESSAGES: Record<string, string> = {
   "A record with these unique values already exists.": "رکوردی با این مقادیر تکراری از قبل وجود دارد.",
+  // Field-scoped duplicate refusals. These are raised as `FieldConflictError`, so the
+  // sentence is rendered under the input the field names rather than as a banner; they
+  // are translated here like every other service message so the wording stays in one
+  // place and stays Persian.
+  "This grade code is already used in this school.": "این کد پایه در این مدرسه قبلاً ثبت شده است؛ کد دیگری انتخاب کنید.",
+  "This subject code is already used in this school.": "این کد درس در این مدرسه قبلاً ثبت شده است؛ کد دیگری انتخاب کنید.",
+  "This class code is already used in this academic year.": "این کد کلاس در این سال تحصیلی قبلاً ثبت شده است؛ کد دیگری انتخاب کنید.",
+  "This academic year code is already used in this school.": "این کد سال تحصیلی قبلاً ثبت شده است.",
+  "Academic year range overlaps another year.": "بازه زمانی انتخاب‌شده با سال تحصیلی دیگری هم‌پوشانی دارد.",
   "Academic year end date must be after its start date.": "تاریخ پایان سال تحصیلی باید بعد از تاریخ شروع باشد.",
   "Academic year is not available for classrooms.": "سال تحصیلی انتخاب‌شده برای ساخت کلاس در دسترس نیست.",
   "Academic year not found.": "سال تحصیلی پیدا نشد.",
+  "Academic year is not editable.": "این سال تحصیلی قابل ویرایش نیست. فقط سال‌های پیش‌نویس و فعال ویرایش می‌شوند.",
+  "Academic year is not deletable.": "این سال تحصیلی قابل حذف نیست. فقط سال‌های پیش‌نویس و فعال حذف می‌شوند.",
+  "Academic year has enrollments.": "این سال تحصیلی ثبت‌نام دانش‌آموز دارد و حذف آن سابقه‌ی مدرسه را از بین می‌برد؛ در عوض آن را ببندید.",
+  "Academic year has attendance history.": "برای این سال تحصیلی حضور و غیاب ثبت شده است و حذف آن سابقه‌ی مدرسه را از بین می‌برد؛ در عوض آن را ببندید.",
+  "Academic year is used by classrooms.": "این سال تحصیلی کلاس دارد؛ ابتدا کلاس‌های آن را حذف یا به سال دیگری منتقل کنید.",
+  "Academic year is used by the timetable.": "این سال تحصیلی در برنامه هفتگی استفاده شده است؛ ابتدا آن ساعت‌ها را از برنامه بردارید.",
+  "Academic year has class activities.": "این سال تحصیلی فعالیت کلاسی دارد؛ حذف آن این سابقه را از بین می‌برد.",
+  "Academic year has teacher weekly hours.": "برای دبیران این سال تحصیلی ساعت موظفی ثبت شده است؛ ابتدا آن‌ها را حذف کنید.",
+  "Academic year changed concurrently.": "این سال تحصیلی همزمان تغییر کرده است. صفحه را دوباره بارگذاری کنید.",
   "Academic year status changed concurrently.": "وضعیت این سال تحصیلی همزمان تغییر کرده است. صفحه را دوباره بارگذاری کنید.",
+  "Another academic year is already active.": "سال تحصیلی دیگری از قبل فعال است. ابتدا آن را ببندید، سپس این سال را فعال کنید.",
   "Active enrollment not found.": "ثبت‌نام فعالی برای این دانش‌آموز پیدا نشد.",
   "Archived guardians cannot be linked.": "ولی بایگانی‌شده را نمی‌توان به دانش‌آموز متصل کرد.",
   "Attendance includes a student outside the effective classroom roster.": "فهرست حضور شامل دانش‌آموزی خارج از ترکیب مؤثر کلاس است.",
@@ -36,6 +55,8 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Guardian not found.": "ولی پیدا نشد.",
   "Guardian relationship not found.": "ارتباط ولی و دانش‌آموز پیدا نشد.",
   "National ID must contain 10 digits.": "کد ملی باید ۱۰ رقم باشد.",
+  "This student number is already used.": "این کد دانش‌آموزی از قبل برای دانش‌آموزی دیگر ثبت شده است؛ حتی در مدرسه‌ای دیگر.",
+  "This national ID is already registered.": "این کد ملی از قبل برای دانش‌آموزی دیگر ثبت شده است؛ حتی در مدرسه‌ای دیگر.",
   "Only an active academic year is available for enrollment.": "برای ثبت‌نام، فقط سال تحصیلی فعال در دسترس است.",
   "School is not operational.": "مدرسه در وضعیت عملیاتی نیست.",
   "School membership not found.": "عضویت مدرسه پیدا نشد.",
@@ -105,6 +126,23 @@ function transitionMessage(raw: string) {
 }
 
 /**
+ * The already-active-year refusal, which embeds the name of the year in the way.
+ *
+ * Matched by prefix because the sentence carries a value the administrator needs, and a
+ * fixed entry could not. The name is taken verbatim from the database, which is the
+ * school's own text rather than anything a request supplied, so passing it through is
+ * showing the operator their own data and not a leak.
+ */
+function activeYearMessage(raw: string) {
+  const prefix = "Another academic year is already active: ";
+  if (!raw.startsWith(prefix)) return null;
+  const name = raw.slice(prefix.length).trim();
+  return name
+    ? `«${name}» از قبل فعال است. ابتدا آن را ببندید، سپس این سال را فعال کنید.`
+    : "سال تحصیلی دیگری از قبل فعال است. ابتدا آن را ببندید، سپس این سال را فعال کنید.";
+}
+
+/**
  * OTP refusals that carry a retry hint, so the operator learns how long to wait.
  * These embed a computed number, so they are matched by prefix rather than exactly.
  */
@@ -151,6 +189,9 @@ export function toUserMessage(error: unknown): { message: string; known: boolean
 
   const transition = transitionMessage(error.message);
   if (transition) return { message: transition, known: true };
+
+  const activeYear = activeYearMessage(error.message);
+  if (activeYear) return { message: activeYear, known: true };
 
   const throttle = otpThrottleMessage(error.message);
   if (throttle) return { message: throttle, known: true };

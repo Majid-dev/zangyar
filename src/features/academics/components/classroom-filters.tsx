@@ -10,11 +10,18 @@ import { SearchPicker } from "@/components/ui/search-picker";
  * The class table's filters, one per column.
  *
  * Each column that a school actually compares by gets its own control: the name and
- * the code are free-text because they are typed values, and the grade is a select
- * because a school's grades are a short fixed list where picking one is exact. They
+ * the code are free-text because they are typed values, and the grade and the academic
+ * year are pickers because both are short fixed lists where picking one is exact. They
  * combine by intersection and are independent — setting a grade does not clear the
  * name — so "the rooms called الف in grade ten" is expressible and so is any single
  * one of them alone.
+ *
+ * The academic year is a filter on this table rather than only a property of a row,
+ * because it is the coarsest way a school divides its classes: a school rolling over to
+ * next year keeps both years' rooms in this table, and "show me this year's" is the
+ * question asked most often. It is *not* the same control as the create form's year
+ * picker above it — that one decides which year a new class belongs to, this one
+ * narrows what is being read.
  *
  * The values live in the URL rather than in component state, so a filtered table is a
  * link an administrator can send, and the server decides which rows match. The
@@ -27,14 +34,28 @@ import { SearchPicker } from "@/components/ui/search-picker";
  */
 export function ClassroomFilters({
   grades,
+  years,
   name = "",
   code = "",
   gradeId = "",
+  academicYearId = "",
+  academicYearIsDefault = false,
 }: {
   grades: { id: string; name: string }[];
+  years: { id: string; name: string; code: string }[];
   name?: string;
   code?: string;
   gradeId?: string;
+  academicYearId?: string;
+  /**
+   * Whether the year shown came from the page's default rather than from the address.
+   *
+   * The picker always has a value — the active year when the visitor has not chosen — so
+   * the value alone cannot say whether a filter is in force. Without this the clear
+   * control would be on screen for a page nobody has filtered, and pressing it would
+   * appear to do nothing because it returns to exactly the year already shown.
+   */
+  academicYearIsDefault?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -80,10 +101,20 @@ export function ClassroomFilters({
     timers.current[key] = window.setTimeout(() => write({ [key]: value.trim() || null }), 250);
   }
 
-  const hasFilters = Boolean(name || code || gradeId);
+  const hasFilters = Boolean(name || code || gradeId || (academicYearId && !academicYearIsDefault));
 
   return (
     <div className="flex flex-wrap items-end gap-3">
+      <div className="grid min-w-0 flex-1 gap-2 text-xs font-bold text-primary sm:min-w-[8rem]">
+        <span>سال تحصیلی</span>
+        <SearchPicker
+          label="سال تحصیلی"
+          value={academicYearId}
+          onChange={(next) => write({ academicYearId: next || null })}
+          allLabel="همه سال‌ها"
+          options={years.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))}
+        />
+      </div>
       <div className="grid min-w-0 flex-1 gap-2 text-xs font-bold text-primary sm:min-w-[10rem]">
         <label htmlFor="classroom-filter-name">نام کلاس</label>
         <Input
@@ -125,7 +156,11 @@ export function ClassroomFilters({
               for (const timer of Object.values(timers.current)) if (timer !== null) window.clearTimeout(timer);
               setNameValue("");
               setCodeValue("");
-              write({ name: null, code: null, gradeId: null });
+              // Every filter is dropped, including the year — which puts the page back on
+              // its default year rather than on "all years". Clearing means "back to how
+              // this page opens", and the year picker still offers "all years" for the
+              // school that wants every year at once.
+              write({ name: null, code: null, gradeId: null, academicYearId: null });
             }}
             className="min-h-9 rounded-xl border border-border bg-surface px-3 text-xs font-bold text-primary transition-colors hover:border-secondary/40 hover:text-secondary disabled:opacity-60"
           >

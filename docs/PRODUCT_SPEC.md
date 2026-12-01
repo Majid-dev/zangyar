@@ -55,7 +55,8 @@ A school-owned contact record associated with one or more students. A guardian m
 ### Student and guardian management
 
 - Create school-local student records.
-- Store an optional national ID, unique within the school when provided.
+- Create school-local student records with a mandatory student number (8–11 digits) and mandatory national ID (10 digits, Iranian checksum); both are unique across the whole platform, including archived students and other schools.
+- Require a mandatory birth date placing the student under 19 at registration (exactly 19 is refused); the picker allows dates from 20 years ago to today.
 - Create school-local guardian contact records.
 - Associate multiple guardians with a student.
 - Associate one guardian with multiple students.

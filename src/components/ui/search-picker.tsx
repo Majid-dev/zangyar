@@ -3,6 +3,7 @@
 import { useId, useRef, useState } from "react";
 
 import { Input } from "./field";
+import { PICKER_CLOSED, pickerTransition, type PickerState } from "./search-picker-behavior";
 
 export type SearchPickerOption = { value: string; label: string };
 
@@ -74,7 +75,6 @@ export function SearchPicker({
   align?: "start" | "end";
   className?: string;
 }) {
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   // Uncontrolled mode: the picker is its own source of truth when no `value` is given,
@@ -84,6 +84,18 @@ export function SearchPicker({
   const current = isControlled ? value : internal;
   const listboxId = useId();
   const blurTimer = useRef<number | null>(null);
+  /**
+   * The open/closed state, together with whether the gesture in progress has already
+   * opened the list.
+   *
+   * One piece of state rather than two, because the rule connecting them is a small
+   * machine — "a press that is what opened the list must not have its own click undo it,
+   * but a press on an already-open list must" — and `pickerTransition` is that machine,
+   * with tests. Keeping the claim in a `useRef` beside a separate `useState` is what let
+   * the two disagree, and the disagreement was the first-click bug.
+   */
+  const [picker, setPicker] = useState<PickerState>(PICKER_CLOSED);
+  const open = picker.open;
 
   const selected = options.find((option) => option.value === current) ?? null;
   const normalized = query.trim();
@@ -99,9 +111,14 @@ export function SearchPicker({
   const displayValue = open ? query : selected?.label ?? allLabel ?? "";
 
   function close() {
-    setOpen(false);
+    setPicker(PICKER_CLOSED);
     setQuery("");
     setActiveIndex(0);
+  }
+
+  /** Ask for the list to be shown. Idempotent, and claims the gesture's click. */
+  function requestOpen() {
+    setPicker((state) => pickerTransition(state, "open"));
   }
 
   function choose(next: string) {
@@ -119,7 +136,7 @@ export function SearchPicker({
       event.preventDefault();
       setQuery((current) => current + event.key);
       setActiveIndex(0);
-      setOpen(true);
+      requestOpen();
       return;
     }
     if (event.key === "Backspace" && open) {
@@ -131,7 +148,7 @@ export function SearchPicker({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!open) {
-        setOpen(true);
+        requestOpen();
         return;
       }
       const step = event.key === "ArrowDown" ? 1 : -1;
@@ -181,15 +198,34 @@ export function SearchPicker({
         // avoid. Typing still works: the key handler below opens the list and the
         // keystroke is applied to the query itself.
         readOnly
-        onFocus={() => { if (!disabled) setOpen(true); }}
-        onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setOpen(true); }}
-        // The toggle. `onFocus` alone cannot do this: focus only fires when it changes,
-        // and picking an option leaves focus on this input because the option's
-        // mousedown is prevented — so a second click raised no event at all and the
-        // list stayed shut until the user clicked away and back.
-        onClick={() => { if (!disabled) setOpen((current) => !current); setQuery(""); setActiveIndex(0); }}
+        // Two events ask to open the list, because one of them is not delivered
+        // everywhere: `focus` is what keyboard navigation raises, and `pointerdown` is
+        // what a press raises before the click behind it. Both go through the same
+        // transition, so whichever arrives first claims the gesture's click and the
+        // second is a no-op rather than a contradiction.
+        onFocus={() => {
+          if (disabled) return;
+          requestOpen();
+        }}
+        onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); requestOpen(); }}
+        onPointerDown={() => {
+          if (disabled) return;
+          setPicker((state) => pickerTransition(state, "press"));
+        }}
+        // The click behind the press, and the toggle that reopens a list closed while the
+        // field kept focus — which is the state picking an option leaves behind, and the
+        // only way back to the options. Which of the two this is, the transition decides.
+        // No query to clear here either way: the only state that can hold one is an open
+        // list, and every path that closes one resets it.
+        onClick={() => {
+          if (disabled) return;
+          setPicker((state) => pickerTransition(state, "click"));
+        }}
         onKeyDown={onKeyDown}
         onBlur={() => {
+          // A press whose click never completed — focus lost mid-gesture — must not leave
+          // its claim behind to swallow the next click.
+          setPicker((state) => pickerTransition(state, "blur"));
           // A short grace period, because the click that picks an option lands on the
           // list after the field has already lost focus; closing immediately would eat
           // the selection. Clearing on unmount keeps a stray timer from firing late.
