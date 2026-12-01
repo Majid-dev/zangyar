@@ -2,14 +2,69 @@ import { z } from "zod";
 
 import { isoDateSchema } from "@/lib/date-schema";
 
-import { isValidIranianMobile, isValidNationalId, normalizeAdmissionNumber, normalizeMobile, normalizeNationalId } from "./normalization";
+import { isValidIranianMobile, normalizeMobile } from "./normalization";
+import { birthDateRefusal, isValidNationalIdChecksum, nationalIdRefusal, normalizeNationalIdInput, normalizeStudentId, studentIdRefusal } from "./student-rules";
 
 const uuid = z.string().uuid();
 
 export const dateSchema = isoDateSchema;
 
-const normalizedAdmissionNumber = z.string().trim().min(1).max(64).transform(normalizeAdmissionNumber);
-const normalizedNationalId = z.preprocess((value) => normalizeNationalId(typeof value === "string" ? value : null), z.string().regex(/^\d{10}$/, "کد ملی باید ۱۰ رقم باشد.").nullable());
+/**
+ * The student number: 8–11 ASCII digits, normalized from Persian/Arabic numerals
+ * and the surrounding whitespace. A value outside that shape is refused with a
+ * sentence rather than truncated, so nothing is silently rewritten on its way to
+ * the database.
+ *
+ * A conflicting rule that cannot be stated as a regex — the platform-wide
+ * uniqueness of both identifiers — is left to the unique indexes, which is the
+ * only place a concurrent save can be settled. See `services.ts`.
+ */
+const studentId = z
+  .string()
+  .trim()
+  .superRefine((value, context) => {
+    const refusal = studentIdRefusal(value);
+    if (refusal) context.addIssue({ code: "custom", message: refusal });
+  })
+  .transform(normalizeStudentId);
+
+const nationalId = z.preprocess(
+  (value) => normalizeNationalIdInput(typeof value === "string" ? value : undefined),
+  z.string(),
+).superRefine((value, context) => {
+  if (!value) {
+    context.addIssue({ code: "custom", message: "کد ملی را وارد کنید." });
+    return;
+  }
+  // Re-assert the checksum after normalization so an Arabic-digit value that
+  // becomes valid ASCII is accepted in the same pass.
+  if (!isValidNationalIdChecksum(value)) {
+    context.addIssue({ code: "custom", message: nationalIdRefusal(value) ?? "کد ملی واردشده معتبر نیست." });
+  }
+});
+
+/**
+ * The birth date is mandatory, and the age rule is re-checked here so a request
+ * that skipped the picker cannot register an adult. An empty or absent value is
+ * refused with a sentence rather than the generic "expected string" message the
+ * raw date schema would produce.
+ */
+const birthDate = z.preprocess((value) => (typeof value === "string" && value.trim().length > 0 ? value : ""), z.string()).superRefine((value, context) => {
+  if (!value) {
+    context.addIssue({ code: "custom", message: "تاریخ تولد را وارد کنید." });
+    return;
+  }
+  const dateRefusal = isoDateSchema.safeParse(value);
+  if (!dateRefusal.success) {
+    context.addIssue({ code: "custom", message: dateRefusal.error.issues[0]?.message ?? "این تاریخ وجود ندارد." });
+    return;
+  }
+  const refusal = birthDateRefusal(value);
+  if (refusal) context.addIssue({ code: "custom", message: refusal });
+});
+
+/** The edit variant: an absent value means "leave it alone", not "clear it". */
+const optionalBirthDate = z.preprocess((value) => (typeof value === "string" && value.trim().length > 0 ? value : undefined), birthDate.optional());
 const normalizedMobile = z.preprocess((value) => normalizeMobile(typeof value === "string" ? value : null), z.string().regex(/^09\d{9}$/, "شماره همراه باید یک شماره‌ی همراه معتبر ایران باشد.").nullable());
 const optionalEmail = z.preprocess(
   (value) => (typeof value === "string" && value.trim().length > 0 ? value.trim().toLowerCase() : null),
@@ -18,13 +73,28 @@ const optionalEmail = z.preprocess(
 
 export const studentStatusSchema = z.enum(["ACTIVE", "WITHDRAWN", "GRADUATED", "ARCHIVED"]);
 export const createStudentSchema = z.object({
-  admissionNumber: normalizedAdmissionNumber,
+  admissionNumber: studentId,
   firstName: z.string().trim().min(1).max(100),
   lastName: z.string().trim().min(1).max(100),
-  nationalId: normalizedNationalId.optional().default(null),
-  birthDate: dateSchema.nullable().optional().default(null),
+  nationalId,
+  birthDate,
 });
-export const updateStudentSchema = createStudentSchema.partial().extend({ studentId: uuid });
+/**
+ * Edit accepts any subset. The fields are re-declared rather than `.partial()`-ed
+ * from the create schema, because the create schema's mandatory-ness lives inside
+ * each field (the transform and the `superRefine`), which `.partial()` on the
+ * object does not undo: an absent `admissionNumber` would reach the transform as
+ * `undefined`. Here each field is optional *and* still normalized and checked when
+ * present — a present value is held to exactly the same rules as a new one.
+ */
+export const updateStudentSchema = z.object({
+  studentId: uuid,
+  admissionNumber: studentId.optional(),
+  firstName: z.string().trim().min(1).max(100).optional(),
+  lastName: z.string().trim().min(1).max(100).optional(),
+  nationalId: nationalId.optional(),
+  birthDate: optionalBirthDate,
+});
 export const transitionStudentSchema = z.object({ studentId: uuid, status: studentStatusSchema });
 
 export const createGuardianSchema = z.object({
@@ -106,7 +176,7 @@ export const studentListFilterSchema = z.object({
 });
 export const rosterSchema = z.object({ classroomId: uuid, businessDate: dateSchema });
 
-export const normalizedStudentInput = createStudentSchema.transform((value) => ({ ...value, admissionNumber: normalizeAdmissionNumber(value.admissionNumber) }));
+export { createStudentSchema as normalizedStudentInput };
 
 /**
  * One-shot registration: profile, optional guardians, and an optional enrollment
@@ -166,5 +236,5 @@ export type RegisterStudentInput = z.infer<typeof registerStudentSchema>;
 
 export function assertNormalizedContactInput(input: { normalizedMobile?: string | null; nationalId?: string | null }) {
   if (!isValidIranianMobile(input.normalizedMobile)) throw new Error("Guardian mobile must be a valid Iranian mobile number.");
-  if (!isValidNationalId(input.nationalId)) throw new Error("National ID must contain 10 digits.");
+  if (nationalIdRefusal(input.nationalId)) throw new Error("National ID must contain 10 digits.");
 }

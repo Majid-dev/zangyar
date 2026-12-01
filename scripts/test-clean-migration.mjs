@@ -102,6 +102,16 @@ try {
   for (const row of columnRows.rows) {
     columnsByTable.set(row.table_name, [...(columnsByTable.get(row.table_name) ?? []), row.column_name]);
   }
+  // The student identity columns are mandatory and platform-unique, which is the
+  // shape this migration established: a nullable national ID or birth date and a
+  // school-scoped national-ID index are all superseded.
+  const studentColumns = await migrated.query(`
+    select column_name, is_nullable from information_schema.columns
+    where table_schema = 'public' and table_name = 'students'
+  `);
+  const studentNullability = new Map(studentColumns.rows.map((row) => [row.column_name, row.is_nullable]));
+  const studentIndexes = await migrated.query(`select indexname from pg_indexes where schemaname = 'public' and tablename = 'students'`);
+  const studentIndexNames = new Set(studentIndexes.rows.map((row) => row.indexname));
   await migrated.end();
 
   const missing = Object.entries(rows[0]).filter(([, value]) => value === null).map(([name]) => name);
@@ -182,6 +192,22 @@ try {
   const purposeValues = new Set(otpValues.rows.map((row) => row.value));
   if (!purposeValues.has("TEACHER_REGISTRATION")) {
     throw new Error("Clean migration omitted otp_purpose value: TEACHER_REGISTRATION");
+  }
+  // A student's number and national ID identify them platform-wide, so both
+  // columns are mandatory and carry a global unique index. The school-scoped
+  // national-ID index is gone, subsumed by the global one.
+  for (const required of ["national_id", "birth_date"]) {
+    if (studentNullability.get(required) !== "NO") {
+      throw new Error(`Clean migration left students.${required} nullable.`);
+    }
+  }
+  for (const required of ["students_admission_number_unique", "students_national_id_unique"]) {
+    if (!studentIndexNames.has(required)) {
+      throw new Error(`Clean migration omitted student index: ${required}`);
+    }
+  }
+  if (studentIndexNames.has("students_school_national_id_unique")) {
+    throw new Error("Clean migration left the school-scoped national-ID index behind.");
   }
 
   console.log(`Clean migration passed in database ${temporaryDatabase}.`);

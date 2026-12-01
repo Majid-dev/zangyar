@@ -8,6 +8,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { academicYears, classrooms, enrollments, grades, guardians, schoolMemberships, schools, studentGuardians, students } from "@/lib/db/schema";
 import { createAndLinkGuardian, createEnrollment, registerStudent } from "./services";
+import { nationalIdWithChecksum } from "./student-rules";
 import { listStudentsForContext } from "./queries";
 
 config({ path: ".env.local" });
@@ -68,7 +69,7 @@ describe.skipIf(!canRun)("persisted student registration workflow", () => {
     const result = await registerStudent({
       headers: admin.headers,
       input: {
-        student: { admissionNumber: "۱۰۰۱", firstName: "آرین", lastName: "احمدی", nationalId: null, birthDate: "2018-04-11" },
+        student: { admissionNumber: "۱۰۰۱۲۰۰۱", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("100120001"), birthDate: "2018-04-11" },
         guardians: [
           { firstName: "مریم", lastName: "احمدی", normalizedMobile: "09120000001", email: null, relationshipType: "مادر", isPrimary: true, receivesSms: true, isEmergency: false },
           { firstName: "حسن", lastName: "احمدی", normalizedMobile: "09120000002", email: "hasan@example.com", relationshipType: "پدر", isPrimary: false, receivesSms: false, isEmergency: true },
@@ -77,7 +78,7 @@ describe.skipIf(!canRun)("persisted student registration workflow", () => {
       },
     });
 
-    expect(result.student.admissionNumber).toBe("1001");
+    expect(result.student.admissionNumber).toBe("10012001");
     expect(result.guardians).toHaveLength(2);
     expect(result.enrollment?.classroomId).toBe(classroomA);
 
@@ -95,7 +96,7 @@ describe.skipIf(!canRun)("persisted student registration workflow", () => {
     const sibling = await registerStudent({
       headers: admin.headers,
       input: {
-        student: { admissionNumber: "۱۰۰۲", firstName: "سارا", lastName: "احمدی", nationalId: null, birthDate: null },
+        student: { admissionNumber: "۱۰۰۲۰۰۰۲", firstName: "سارا", lastName: "احمدی", nationalId: nationalIdWithChecksum("100200002"), birthDate: "2019-05-05" },
         guardians: [{ firstName: "نام", lastName: "متفاوت", normalizedMobile: "09120000001", email: null, relationshipType: "مادر", isPrimary: true, receivesSms: true, isEmergency: false }],
         enrollment: null,
       },
@@ -113,17 +114,17 @@ describe.skipIf(!canRun)("persisted student registration workflow", () => {
   });
 
   it("prevents a duplicate active enrollment in the same academic year", async () => {
-    const [existing] = await getDb().select().from(students).where(and(eq(students.schoolId, schoolId), eq(students.admissionNumber, "1001")));
+    const [existing] = await getDb().select().from(students).where(and(eq(students.schoolId, schoolId), eq(students.admissionNumber, "10012001")));
     await expect(createEnrollment({ headers: admin.headers, input: { studentId: existing.id, academicYearId: yearA, classroomId: classroomA, startDate: "2026-10-01", endDate: null } })).rejects.toThrow(/overlap/i);
   });
 
   it("rejects an enrollment into another tenant's classroom", async () => {
-    const [existing] = await getDb().select().from(students).where(and(eq(students.schoolId, schoolId), eq(students.admissionNumber, "1001")));
+    const [existing] = await getDb().select().from(students).where(and(eq(students.schoolId, schoolId), eq(students.admissionNumber, "10012001")));
     await expect(createEnrollment({ headers: admin.headers, input: { studentId: existing.id, academicYearId: yearA, classroomId: classroomOtherSchool, startDate: "2026-09-23", endDate: null } })).rejects.toThrow();
   });
 
   it("links a newly created guardian from the profile panel, reusing a known mobile", async () => {
-    const [student] = await getDb().insert(students).values({ schoolId, admissionNumber: "1003", firstName: "نیما", lastName: "کریمی" }).returning();
+    const [student] = await getDb().insert(students).values({ schoolId, admissionNumber: "100300003", firstName: "نیما", lastName: "کریمی", nationalId: nationalIdWithChecksum("100300003"), birthDate: "2017-03-03" }).returning();
     const linked = await createAndLinkGuardian({
       headers: admin.headers,
       input: { studentId: student.id, firstName: "زهرا", lastName: "کریمی", normalizedMobile: "09120000009", email: null, relationshipType: "مادر", isPrimary: true, receivesSms: true, isEmergency: false },
@@ -138,7 +139,7 @@ describe.skipIf(!canRun)("persisted student registration workflow", () => {
   });
 
   it("enrolls an existing student into a later academic year without duplicating the profile", async () => {
-    const [existing] = await getDb().select().from(students).where(and(eq(students.schoolId, schoolId), eq(students.admissionNumber, "1001")));
+    const [existing] = await getDb().select().from(students).where(and(eq(students.schoolId, schoolId), eq(students.admissionNumber, "10012001")));
     const profilesBefore = await getDb().select().from(students).where(eq(students.schoolId, schoolId));
 
     // A school may hold only one ACTIVE year, so the new year is opened the way
@@ -157,12 +158,12 @@ describe.skipIf(!canRun)("persisted student registration workflow", () => {
   });
 
   it("filters student list by independent columns without leaking another tenant", async () => {
-    const [foreign] = await getDb().insert(students).values({ schoolId: otherSchoolId, admissionNumber: "9001", firstName: "بیگانه", lastName: "خارجی" }).returning();
+    const [foreign] = await getDb().insert(students).values({ schoolId: otherSchoolId, admissionNumber: "900100001", firstName: "بیگانه", lastName: "خارجی", nationalId: nationalIdWithChecksum("900100001"), birthDate: "2016-06-06" }).returning();
     const [school] = await getDb().select().from(schools).where(eq(schools.id, schoolId));
     const membership = (await getDb().select().from(schoolMemberships).where(and(eq(schoolMemberships.schoolId, schoolId), eq(schoolMemberships.userId, admin.id))))[0];
     const context = { membershipId: membership.id, schoolId, userId: admin.id, role: "SCHOOL_ADMIN" as const, school };
     const filtered = await listStudentsForContext(context, { name: "آرین", admission: "1001", guardian: "مریم", sort: "name", dir: "asc", unenrolled: false, page: 1, pageSize: 25 });
-    expect(filtered.rows.some((row) => row.firstName === "آرین" && row.admissionNumber === "1001")).toBe(true);
+    expect(filtered.rows.some((row) => row.firstName === "آرین" && row.admissionNumber === "10012001")).toBe(true);
     expect(filtered.rows.some((row) => row.id === foreign.id)).toBe(false);
   });
 
@@ -170,7 +171,7 @@ describe.skipIf(!canRun)("persisted student registration workflow", () => {
     const outsider = await createAuthUser("outsider");
     await expect(registerStudent({
       headers: outsider.headers,
-      input: { student: { admissionNumber: "2001", firstName: "بدون", lastName: "دسترسی", nationalId: null, birthDate: null }, guardians: [], enrollment: null },
+      input: { student: { admissionNumber: "200100001", firstName: "بدون", lastName: "دسترسی", nationalId: nationalIdWithChecksum("200100001"), birthDate: "2015-01-01" }, guardians: [], enrollment: null },
     })).rejects.toThrow();
   });
 });

@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 
+import { todayIso } from "@/lib/jalali";
+
 import { createAndLinkGuardianSchema, createGuardianSchema, registerStudentSchema, studentListFilterSchema } from "./schema";
+import { nationalIdWithChecksum, shiftIsoYears } from "./student-rules";
 
 const uuidA = "11111111-1111-4111-8111-111111111111";
 const uuidB = "22222222-2222-4222-8222-222222222222";
+const student = () => ({ admissionNumber: "12345678", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("123456789"), birthDate: shiftIsoYears(todayIso(), 8) });
 
 function registration(overrides: Partial<Parameters<typeof registerStudentSchema.parse>[0]> = {}) {
   return {
-    student: { admissionNumber: " ۱۲۳ ", firstName: "آرین", lastName: "احمدی", nationalId: null, birthDate: null },
+    student: student(),
     guardians: [],
     enrollment: null,
     ...overrides,
@@ -86,7 +90,13 @@ describe("registerStudentSchema", () => {
   });
 
   it("rejects an impossible birth date", () => {
-    expect(registerStudentSchema.safeParse(registration({ student: { admissionNumber: "1", firstName: "آ", lastName: "ا", nationalId: null, birthDate: "2026-02-31" } })).success).toBe(false);
+    expect(registerStudentSchema.safeParse(registration({ student: { ...student(), birthDate: "2026-02-31" } })).success).toBe(false);
+  });
+
+  it("rejects a registration missing an identifier or the birth date", () => {
+    expect(registerStudentSchema.safeParse(registration({ student: { ...student(), admissionNumber: "123" } })).success).toBe(false);
+    expect(registerStudentSchema.safeParse(registration({ student: { ...student(), nationalId: "1234567890" } })).success).toBe(false);
+    expect(registerStudentSchema.safeParse(registration({ student: { ...student(), birthDate: "" } })).success).toBe(false);
   });
 
   it("rejects an implausibly long guardian list", () => {

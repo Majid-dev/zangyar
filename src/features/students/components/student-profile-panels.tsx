@@ -10,6 +10,7 @@ import { Field, Input } from "@/components/ui/field";
 import { SearchPicker } from "@/components/ui/search-picker";
 import { JalaliDatePicker } from "@/components/ui/jalali-date-picker";
 import { GuardianRelationshipField } from "./guardian-relationship-field";
+import { birthDateWindow } from "../student-rules";
 import type { ActionState } from "@/lib/actions/result";
 import { formatPersianDate } from "@/lib/date";
 import {
@@ -24,10 +25,11 @@ import {
 
 const studentStatusLabels = { ACTIVE: "فعال", WITHDRAWN: "ترک‌تحصیل", GRADUATED: "فارغ‌التحصیل", ARCHIVED: "بایگانی‌شده" } as const;
 
-export function StudentProfileCard({ student }: { student: { id: string; admissionNumber: string; firstName: string; lastName: string; nationalId: string | null; birthDate: string | null; status: keyof typeof studentStatusLabels } }) {
+export function StudentProfileCard({ student }: { student: { id: string; admissionNumber: string; firstName: string; lastName: string; nationalId: string; birthDate: string; status: keyof typeof studentStatusLabels } }) {
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [confirmingClose, setConfirmingClose] = useState(false);
+  const { earliest: birthMin, latest: birthMax } = birthDateWindow();
 
   function closeEditor() {
     setEditing(false);
@@ -38,8 +40,8 @@ export function StudentProfileCard({ student }: { student: { id: string; admissi
   if (!editing) {
     return (
       <div className="grid gap-4 sm:grid-cols-2">
-        <div><p className="text-xs text-muted">کد ملی</p><p className="mt-1 text-sm font-bold text-primary">{student.nationalId ?? "ثبت نشده"}</p></div>
-        <div><p className="text-xs text-muted">تاریخ تولد</p><p className="mt-1 text-sm font-bold text-primary">{student.birthDate ? formatPersianDate(student.birthDate) : "ثبت نشده"}</p></div>
+        <div><p className="text-xs text-muted">کد ملی</p><p className="mt-1 text-sm font-bold text-primary tabular-nums" dir="ltr">{student.nationalId}</p></div>
+        <div><p className="text-xs text-muted">تاریخ تولد</p><p className="mt-1 text-sm font-bold text-primary">{formatPersianDate(student.birthDate)}</p></div>
         <div><p className="text-xs text-muted">وضعیت</p><p className="mt-1"><Badge tone={student.status === "ACTIVE" ? "success" : "warning"}>{studentStatusLabels[student.status]}</Badge></p></div>
         <div className="flex items-end justify-end"><Button type="button" size="sm" variant="secondary" onClick={() => setEditing(true)}>ویرایش اطلاعات</Button></div>
       </div>
@@ -55,11 +57,11 @@ export function StudentProfileCard({ student }: { student: { id: string; admissi
         className="grid gap-4 sm:grid-cols-2"
       >
         <input type="hidden" name="studentId" value={student.id} />
-        <Field label="شماره دانش‌آموزی"><DigitsInput name="admissionNumber" defaultValue={student.admissionNumber} required maxLength={32} /></Field>
-        <Field label="کد ملی" hint="اختیاری"><DigitsInput name="nationalId" defaultValue={student.nationalId ?? ""} maxLength={10} /></Field>
-        <Field label="نام"><Input name="firstName" defaultValue={student.firstName} required /></Field>
-        <Field label="نام خانوادگی"><Input name="lastName" defaultValue={student.lastName} required /></Field>
-        <Field label="تاریخ تولد" hint="اختیاری"><JalaliDatePicker name="birthDate" defaultValue={student.birthDate} /></Field>
+        <Field label="شماره دانش‌آموزی" name="admissionNumber"><DigitsInput name="admissionNumber" defaultValue={student.admissionNumber} required maxLength={11} /></Field>
+        <Field label="کد ملی" name="nationalId"><DigitsInput name="nationalId" defaultValue={student.nationalId} required maxLength={10} /></Field>
+        <Field label="نام" name="firstName"><Input name="firstName" defaultValue={student.firstName} required /></Field>
+        <Field label="نام خانوادگی" name="lastName"><Input name="lastName" defaultValue={student.lastName} required /></Field>
+        <Field label="تاریخ تولد" name="birthDate"><JalaliDatePicker name="birthDate" defaultValue={student.birthDate} required min={birthMin} max={birthMax} /></Field>
 
         {/* Sits on the Birth Date row and matches the control height, so the pair
             lines up with the input instead of floating below it. */}

@@ -573,14 +573,20 @@ export const students = pgTable("students", {
   admissionNumber: varchar("admission_number", { length: 64 }).notNull(),
   firstName: varchar("first_name", { length: 100 }).notNull(),
   lastName: varchar("last_name", { length: 100 }).notNull(),
-  nationalId: varchar("national_id", { length: 32 }),
-  birthDate: date("birth_date", { mode: "string" }),
+  nationalId: varchar("national_id", { length: 32 }).notNull(),
+  birthDate: date("birth_date", { mode: "string" }).notNull(),
   status: studentStatus("status").default("ACTIVE").notNull(),
   ...timestamps,
 }, (table) => [
   unique("students_school_admission_unique").on(table.schoolId, table.admissionNumber),
   unique("students_school_id_id_unique").on(table.schoolId, table.id),
-  uniqueIndex("students_school_national_id_unique").on(table.schoolId, table.nationalId).where(sql`national_id is not null`),
+  uniqueIndex("students_school_national_id_unique").on(table.schoolId, table.nationalId),
+  // Platform-wide uniqueness. A student number and a national ID identify a person
+  // across every school, so a second row carrying either one is refused even in
+  // another tenant — including an archived row, since withdrawing a student does
+  // not release their identifiers. Status is deliberately absent from both indexes.
+  uniqueIndex("students_admission_number_unique").on(table.admissionNumber),
+  uniqueIndex("students_national_id_unique").on(table.nationalId),
   index("students_school_status_name_idx").on(table.schoolId, table.status, table.lastName, table.firstName),
 ]);
 

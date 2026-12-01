@@ -1,6 +1,8 @@
 # ZangYar Architecture Decisions
 
-This file records product and architecture decisions for the initial MVP. Decisions marked **Proposed** require confirmation before schema implementation.
+This file records product and architecture decisions for the initial MVP. Decisions marked **Proposed** require confirmation before schema implementation; those marked **Superseded** are kept for history and point at what replaced them.
+
+Each ADR states **Decision / Rationale / Consequences**. Rationale is the durable part — it explains *why* a shape was chosen and what failed without it, so later changes do not reopen a question already settled. Where an ADR supersedes another, the earlier record is shortened to its decision and replacement reason rather than deleted, because the history is what explains the current shape.
 
 ## ADR-001: Use a shared database with explicit tenant ownership
 
@@ -212,11 +214,9 @@ Leaving it optional matters because not every school issues personnel codes, and
 
 **Status:** Superseded by ADR-025
 
-**Decision:** A teacher is provisioned by a School Admin, never by self-registration. Provisioning creates or reuses the global user identity by normalized mobile number, creates a `TEACHER` membership in the acting admin's school, and issues a one-time activation invitation. Invitation state (`PENDING`, `REVOKED`, `CONSUMED`, plus a derived `EXPIRED`) is stored on `teacher_invitations` and is deliberately **not** folded into `school_memberships.status`, which keeps meaning school access (`ACTIVE`/`SUSPENDED`/`REVOKED`). The account is created with a verified mobile number and **no credential account**, and activation is the only path that links one.
+**Decision (historical):** A teacher was provisioned by a School Admin, never by self-registration; provisioning created a `TEACHER` membership and issued a one-time activation invitation whose state lived on `teacher_invitations` (`PENDING`/`REVOKED`/`CONSUMED`, derived `EXPIRED`), deliberately apart from `school_memberships.status`. The account was created verified but with no credential, so activation was the only path that linked one.
 
-**Rationale:** Membership state answers "may this person use the school?" and invitation state answers "has this person finished setting up?". Conflating them would make a person who never opened their invitation indistinguishable from one whose access was deliberately withdrawn, and it would force every existing authorization check to learn a new membership value. Keeping the credential absent until activation makes "cannot authenticate before activating" a property of the data rather than a condition someone has to remember to check.
-
-**Consequences:** Both enabled sign-in endpoints refuse an account with no credential, so a provisioned teacher provably cannot sign in until activation; this is asserted by test rather than assumed. The token is stored only as a SHA-256 hash, is single-use through a conditional consume-and-link transaction, and is never written to the audit trail. Resending revokes every previous pending invitation, and a partial unique index enforces at most one usable invitation per membership. Because no SMS or email provider exists yet, the activation link is shown to the admin to pass along; a delivery integration can later consume the same link without changing this model.
+**Why it was replaced:** ADR-025 inverted the flow — the admin authorizes a mobile number and the person self-registers — which removed the invitation token, the plaintext-link handling, and the admin's claim to a person's name. The separation principle survived: authorization state (may this number register?) stays distinct from access state (may this person use the school?).
 
 ## ADR-022: Model the teacher's school-local record separately from the membership
 
@@ -703,3 +703,20 @@ The two genuine presentational changes — the scrollbar and the headings — we
 
 **Consequences:** `search-picker.tsx` now owns one `PickerState` instead of a `useState` and a `useRef` that could disagree, and the rule that connects them is unit-tested without a DOM — six cases covering both event orderings of a click, a real second click, the third click that reopens, keyboard focus, blur, and the timer's close. The drawer's vertical fill moved to the panel so the nested scroll region still gets a resolved height with the lockup gone. The timetable page's empty state now distinguishes "the school has no years" from "this year has no classes", since the picker alone cannot tell them apart and the two have different fixes. No schema, service, or query changed; `academicYearId=all` names a state the page can render because the class read was already year-scoped.
 
+
+## ADR-055: A student's number and national ID identify a person, not a school record
+
+**Status:** Accepted
+
+**Decision:** The student number (8–11 digits) and the national ID (10 digits, Iranian checksum) are mandatory and unique **platform-wide**, and the birth date is mandatory and must place the student under nineteen at registration. The previous rule — a school-scoped national-ID uniqueness with a nullable column, explicitly documented as *not* platform-wide — is reversed.
+
+- `src/features/students/student-rules.ts` holds the pure rules once: the student-number and national-ID patterns, the national-ID checksum, calendar-accurate age, and the twenty-year birth-date window. The browser forms and the Zod schema both read it, so the same sentence is shown before and after submission.
+- Migration `0017_student_identity_unique` backfills any pre-existing null national ID (a `9` prefix plus a row number, so the values are unique), sets `national_id` and `birth_date` `NOT NULL`, drops the school-scoped national-ID index, and adds `students_admission_number_unique` and `students_national_id_unique`.
+- `services.ts` maps both global unique violations to the field that caused them (`admissionNumber`, `nationalId`) through `FieldConflictError`, so a duplicate is a sentence under the input rather than a banner.
+- The date picker grew `min`/`max` bounds; the registration and edit forms pass the birth-date window, and out-of-range days are shown but refused with a reason (and refused again on typed input).
+
+**Rationale:** A school's admission number is the school's own record, but the national ID is the natural key of a real person, and the same person attending two schools — or re-registering after withdrawal — is exactly the case a school-scoped index lets through as two rows. The request was explicit that duplicates must be refused platform-wide, including archived rows and rows in other schools. Making the columns mandatory is what lets a unique index mean what it says: a partial index over `where national_id is not null` allows any number of rows without one, which would leave the rule unenforceable for precisely the rows most likely to be wrong.
+
+The age rule is checked by calendar comparison rather than year subtraction because subtraction reports a nineteen-year-old as eighteen on their birthday, and the request requires exactly nineteen to be refused. The picker's floor (twenty years) is deliberately wider than the rule (under nineteen) so the boundary is a stated refusal rather than days that silently cannot be clicked.
+
+**Consequences:** Existing data must be clean before the migration applies; the backfill gives a null national ID a placeholder value an operator is expected to correct, and a null birth date is set to today (which the registration rule would then refuse, so those rows surface as a task rather than passing silently). Composite and direct-insert test fixtures now carry checksum-valid national IDs and dates, generated by `nationalIdWithChecksum` rather than hand-picked constants. Coverage: `student-rules.test.ts` for the pure rules, the `student schemas` and `edit schema` suites for required-ness and normalization, and the clean-migration script asserts both columns are `NOT NULL` and both global indexes exist while the school-scoped one is gone.

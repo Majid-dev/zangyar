@@ -7,6 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { academicYears, auditLogs, classrooms, enrollments, grades, schoolMemberships, schools, students, studentGuardians } from "@/lib/db/schema";
 import { createEnrollment, createGuardian, createStudent, linkGuardian, transitionStudent, transferEnrollment } from "./services";
+import { nationalIdWithChecksum } from "./student-rules";
 
 config({ path: ".env.local" });
 const canRun = Boolean(process.env.DATABASE_URL && process.env.BETTER_AUTH_SECRET && process.env.BETTER_AUTH_URL && process.env.RUN_DB_INTEGRATION_TESTS === "1");
@@ -47,7 +48,7 @@ describe.skipIf(!canRun)("persisted Phase 5 student management", () => {
   });
 
   it("creates school-local student and guardian records", async () => {
-    studentA = (await createStudent({ headers: admin.headers, input: { admissionNumber: " ۱۲۳ ", firstName: "آرین", lastName: "احمدی", nationalId: "۱۲۳۴۵۶۷۸۹۰", birthDate: null } })).id;
+    studentA = (await createStudent({ headers: admin.headers, input: { admissionNumber: " ۱۲۳۴۵۶۷۸ ", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("123456789"), birthDate: "2015-04-11" } })).id;
     guardianA = (await createGuardian({ headers: admin.headers, input: { firstName: "مریم", lastName: "احمدی", normalizedMobile: "۰۹۱۲۱۲۳۴۵۶۷" } })).id;
     expect((await getDb().select().from(students).where(eq(students.id, studentA)))[0].schoolId).toBe(schoolA);
   });
@@ -83,7 +84,7 @@ describe.skipIf(!canRun)("persisted Phase 5 student management", () => {
   });
 
   it("rejects a cross-tenant guardian link", async () => {
-    const [otherStudent] = await getDb().insert(students).values({ schoolId: schoolB, admissionNumber: "123", firstName: "Other", lastName: "Student" }).returning();
+    const [otherStudent] = await getDb().insert(students).values({ schoolId: schoolB, admissionNumber: "123456799", firstName: "Other", lastName: "Student", nationalId: nationalIdWithChecksum("987654321"), birthDate: "2014-02-02" }).returning();
     await expect(linkGuardian({ headers: admin.headers, input: { studentId: otherStudent.id, guardianId: guardianA, relationshipType: "مادر", isPrimary: true, receivesSms: false, isEmergency: false } })).rejects.toThrow("not found");
   });
 });

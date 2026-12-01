@@ -11,6 +11,7 @@ import { academicYears, attendanceSessions, auditLogs, classrooms, enrollments, 
 import { archiveClassroom, createAcademicYear, createClassroom, createGrade, createSubject, deleteAcademicYear, deleteClassroom, deleteGrade, deleteSubject, transitionAcademicYear, updateAcademicYear, updateClassroom, updateGrade, updateSchoolConfiguration, updateSubject } from "./services";
 import { listCatalogUsageForContext, listClassroomsForContext, listClassroomsWithTeachersForContext } from "./queries";
 import { createEnrollment } from "@/features/students/services";
+import { nationalIdWithChecksum } from "@/features/students/student-rules";
 
 config({ path: ".env.local" });
 
@@ -133,9 +134,9 @@ describe.skipIf(!canRun)("persisted Phase 4 school and academic management", () 
     const classroomC = (await createClassroom({ headers: admin.headers, input: { academicYearId: yearC.id, gradeId: gradeC, code: "C", name: "Class C" } })).id;
 
     // Enrollments are per student per year, so each assertion uses its own student.
-    const activeStudent = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "7001", firstName: "فعال", lastName: "بسته‌شده" }).returning())[0];
-    const archivedStudent = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "7002", firstName: "بایگانی", lastName: "مانده" }).returning())[0];
-    const otherYearStudent = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "7003", firstName: "سال", lastName: "دیگر" }).returning())[0];
+    const activeStudent = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "700100001", firstName: "فعال", lastName: "بسته‌شده", nationalId: nationalIdWithChecksum("700100001"), birthDate: "2016-01-01" }).returning())[0];
+    const archivedStudent = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "700200002", firstName: "بایگانی", lastName: "مانده", nationalId: nationalIdWithChecksum("700200002"), birthDate: "2016-01-02" }).returning())[0];
+    const otherYearStudent = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "700300003", firstName: "سال", lastName: "دیگر", nationalId: nationalIdWithChecksum("700300003"), birthDate: "2016-01-03" }).returning())[0];
 
     const activeInClosed = (await db.insert(enrollments).values({ schoolId: schoolA, studentId: activeStudent.id, academicYearId: yearC.id, classroomId: classroomC, startDate: "2027-09-23", endDate: null }).returning())[0];
     const alreadyClosed = (await db.insert(enrollments).values({ schoolId: schoolA, studentId: archivedStudent.id, academicYearId: yearC.id, classroomId: classroomC, startDate: "2027-10-01", endDate: "2027-11-01", status: "ARCHIVED" }).returning())[0];
@@ -170,7 +171,7 @@ describe.skipIf(!canRun)("persisted Phase 4 school and academic management", () 
     await activateYear(yearClosed.id);
     const gradeD = (await createGrade({ headers: admin.headers, input: { code: "G3", name: "Grade 3", sortOrder: 3 } })).id;
     const classroomD = (await createClassroom({ headers: admin.headers, input: { academicYearId: yearClosed.id, gradeId: gradeD, code: "D", name: "Class D" } })).id;
-    const student = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "7004", firstName: "بسته", lastName: "سال" }).returning())[0];
+    const student = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "700400004", firstName: "بسته", lastName: "سال", nationalId: nationalIdWithChecksum("700400004"), birthDate: "2016-01-04" }).returning())[0];
 
     await transitionAcademicYear({ headers: admin.headers, input: { academicYearId: yearClosed.id, status: "CLOSED" } });
 
@@ -184,7 +185,7 @@ describe.skipIf(!canRun)("persisted Phase 4 school and academic management", () 
     await activateYear(yearRepeat.id);
     const grade = (await createGrade({ headers: admin.headers, input: { code: "G5", name: "Grade 5", sortOrder: 5 } })).id;
     const room = (await createClassroom({ headers: admin.headers, input: { academicYearId: yearRepeat.id, gradeId: grade, code: "G", name: "Repeat room" } })).id;
-    const student = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "7005", firstName: "تکراری", lastName: "بستن" }).returning())[0];
+    const student = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: "700500005", firstName: "تکراری", lastName: "بستن", nationalId: nationalIdWithChecksum("700500005"), birthDate: "2016-01-05" }).returning())[0];
     const enrollment = (await db.insert(enrollments).values({ schoolId: schoolA, studentId: student.id, academicYearId: yearRepeat.id, classroomId: room, startDate: "2030-09-23", endDate: null }).returning())[0];
 
     await transitionAcademicYear({ headers: admin.headers, input: { academicYearId: yearRepeat.id, status: "CLOSED" } });
@@ -313,7 +314,7 @@ describe.skipIf(!canRun)("persisted Phase 4 school and academic management", () 
     const enrolledRoom = (await createClassroom({ headers: admin.headers, input: {
       academicYearId: yearOpen.id, gradeId: grade.id, code: `EE-${uniq}`, name: "کلاس دارای دانش‌آموز",
     } })).id;
-    const student = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: `E-${crypto.randomUUID().slice(0, 8)}`, firstName: "زهرا", lastName: "ویرایش" }).returning())[0];
+    const student = (await db.insert(students).values({ schoolId: schoolA, admissionNumber: `70060001`, firstName: "زهرا", lastName: "ویرایش", nationalId: nationalIdWithChecksum("700600001"), birthDate: "2016-01-06" }).returning())[0];
     await createEnrollment({ headers: admin.headers, input: { studentId: student.id, academicYearId: yearOpen.id, classroomId: enrolledRoom, startDate: "2032-09-22", endDate: null } });
 
     // Recorded: the second refusal. A register exists, so the class cannot be deleted

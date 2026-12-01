@@ -55,6 +55,8 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Guardian not found.": "ولی پیدا نشد.",
   "Guardian relationship not found.": "ارتباط ولی و دانش‌آموز پیدا نشد.",
   "National ID must contain 10 digits.": "کد ملی باید ۱۰ رقم باشد.",
+  "This student number is already used.": "این کد دانش‌آموزی از قبل برای دانش‌آموزی دیگر ثبت شده است؛ حتی در مدرسه‌ای دیگر.",
+  "This national ID is already registered.": "این کد ملی از قبل برای دانش‌آموزی دیگر ثبت شده است؛ حتی در مدرسه‌ای دیگر.",
   "Only an active academic year is available for enrollment.": "برای ثبت‌نام، فقط سال تحصیلی فعال در دسترس است.",
   "School is not operational.": "مدرسه در وضعیت عملیاتی نیست.",
   "School membership not found.": "عضویت مدرسه پیدا نشد.",
