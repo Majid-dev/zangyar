@@ -6,7 +6,7 @@ The repository includes migration validation scripts for the current Drizzle sch
 
 Run `corepack pnpm db:test-clean`.
 
-The script creates an ephemeral PostgreSQL database, applies the committed Drizzle migrations, verifies the Better Auth, school, membership, academic-year, classroom, shift, period, operating-day, timetable, and teacher-hour tables, asserts that the superseded `class_teachers` table, the `attendance_session_kind` enum, and the per-assignment `period_assignment_scope` and `timetable_rotation` enums are gone, that the hour-slot timetable columns exist while `scope`, `hour_count`, the partner teacher, the rotation, and the classroom's homeroom teacher are gone, that the attendance session is keyed on the period rather than the timetable hour, and that a period carries both shifts' times (`afternoon_start_time`, `afternoon_end_time`) alongside the opening pair. It then drops the temporary database. The configured `DATABASE_URL` is used only to connect to PostgreSQL and is not modified.
+The script creates an ephemeral PostgreSQL database, applies the committed Drizzle migrations, verifies the Better Auth, school, membership, academic-year, classroom, shift, period, operating-day, timetable, and teacher-hour tables, asserts that the superseded `class_teachers` table, the `attendance_session_kind` enum, and the per-assignment `period_assignment_scope` and `timetable_rotation` enums are gone, that the hour-slot timetable columns exist while `scope`, `hour_count`, the partner teacher, the rotation, and the classroom's homeroom teacher are gone, that the attendance session is keyed on the period rather than the timetable hour, and that a period carries both shifts' times (`afternoon_start_time`, `afternoon_end_time`) alongside the opening pair. Migration `0018_platform_school_identity` adds `schools.code` and the partial unique index `schools_code_unique` without rewriting, deleting, or backfilling any row; existing schools keep their ids, memberships, and school-owned data, and their `code` stays null until an operator supplies one. It then drops the temporary database. The configured `DATABASE_URL` is used only to connect to PostgreSQL and is not modified.
 
 ## Authentication, demo seed, and tenant isolation
 
@@ -40,6 +40,56 @@ This command creates an isolated ephemeral database, applies migrations, runs pe
 Run `corepack pnpm test:integration:scheduling`.
 
 This command creates an isolated ephemeral database, applies migrations, runs the persisted assignment suite, then drops the temporary database. It verifies that a period's two hours with the same teacher and subject read as one joined full lesson, that a period's two hours with different teachers and subjects read as two separate lessons, and that each counts one hour for the teacher it names. Refusals are covered as one operation: a teacher already teaching a selected hour in another classroom, a teacher with no recorded mandatory hours, a teacher from another school who holds hours there, an assignment that would exceed the teacher's mandatory hours, and an hour on a day the school does not operate. It also verifies that re-saving a teacher's own hour is not counted twice against their limit, that clearing hours frees the cells and stops counting them, and that raising a teacher's mandatory figure is what lets more be assigned.
+
+## Student identity and enrollment
+
+Run `corepack pnpm test:integration:identity`.
+
+This command creates an isolated ephemeral database, applies migrations, runs the persisted identity/enrollment suite, then drops the temporary database. It verifies that a student identity is created with no school and normalized identifiers, that optional father name and gender stay null when absent, that a second year is a second enrollment rather than a second identity, that two schools can enroll one identity and each keeps its own roster, that an admission number is unique per school year but may repeat across schools, that a duplicate student number and national ID are refused, and that a school cannot edit a person it has not enrolled.
+
+Migration `0021_student_identity_enrollment` is the second non-additive migration and should be reviewed before applying. It keeps every student's id, so their enrollment, guardian, attendance, and activity references do not move; it copies each person's admission number onto their enrollments, creates an archived enrollment for a person with none, retypes the enrollment status, and drops the superseded `students.school_id`, `students.status`, `students.admission_number`, and the `student_status` enum. The clean-migration script asserts the new indexes exist, the superseded ones are gone, `students.student_number` is mandatory, and `father_name`/`gender` are nullable.
+
+## Enrollment lifecycle and closure reasons
+
+Run `corepack pnpm test:integration:identity` (the closure cases live in the identity suite) and `corepack pnpm test:integration:phase4` (the academic-year close that writes `COMPLETED`).
+
+Together they verify that an operator closure records the chosen reason and closes the row one-way — a second close is refused rather than rewriting the record; that the person and their other enrollments are untouched; that a returning student is registered as a new enrollment on the same identity, not a reopened row; and that an in-school classroom transfer closes the superseded row as `CANCELLED` while carrying the admission number forward. The academic-year suite verifies that closing a year writes `COMPLETED` on its still-active enrollments, leaves an already-closed row's own reason and end date alone, and remains idempotent on a repeat close.
+
+Migration `0022_enrollment_closure_reason` is non-additive and should be reviewed before applying. It narrows `enrollment_status` to `ACTIVE`/`CLOSED`, creates `enrollment_closure_reason`, backfills the reason from the old status (`WITHDRAWN→DROPPED_OUT`, `GRADUATED→GRADUATED`, `ARCHIVED→COMPLETED`) before dropping the old type, adds the paired check constraint, and rebuilds the admission-number partial index on `status <> 'CLOSED'`. The old admission index is dropped before the column is retyped, because PostgreSQL re-evaluates the index predicate during the retype and cannot compare the old and new enum values. No row is deleted. The mapping was exercised on a scratch database seeded with a legacy `WITHDRAWN`, `GRADUATED`, and `ARCHIVED` row plus an `ACTIVE` one: each mapped by meaning, and the check refused both an active row carrying a reason and a closed row with none. The clean-migration script asserts the two-value enum, the absence of the superseded values, the five closure reasons, the check constraint, the nullable reason column, and the index predicate.
+
+## Student registration and existing-identity lookup
+
+Run `corepack pnpm test:integration:registration`.
+
+This command creates an isolated ephemeral database, applies migrations, runs the persisted registration suite, then drops the temporary database. It verifies the lookup-first workflow end to end: a new identity is created with exactly one enrollment; the same person registered in a second school year reuses the identity instead of creating another; a national ID and student number that name two different people are refused with no row created and neither identity renamed; a person another school owns answers a lookup as found-but-not-visible and cannot be attached to an enrollment here; the school that has enrolled a person receives their identity and enrollment history; a duplicate running enrollment in the same school year is refused; and registration from an account with no membership is denied. The unit suite `lookup-schema.test.ts` covers identifier normalization (Persian/Arabic numerals), the 10-digit national-ID and 8–11-digit student-number rules, refusal of non-numeric input, and the optional identity payload.
+
+## Cross-school transfer and active-enrollment integrity
+
+Run `corepack pnpm test:integration:transfer`.
+
+This command builds an isolated ephemeral database, applies migrations, runs the transfer suite, and drops it. It verifies the approved three-step workflow (source closes with `TRANSFERRED`, destination resolves the same identity, destination enrolls), that a destination is refused while the source enrollment is still running, that a same-school duplicate is refused, that a close-then-open inside one transaction is legal, that the destination cannot overwrite identity fields or move source history, and that the destination's summary exposes no source-school data beyond the approved fields. It also runs two **raw** concurrent inserts through two independent connections, bypassing the service layer, and asserts exactly one commits — the test fails if the unique index is dropped, which is how the suite is known to exercise the database rather than an application check.
+
+Migration `0025_enrollment_global_year_guard` added a deferred constraint trigger, which a two-connection probe proved unsafe under concurrent commit; `0026_enrollment_active_global_year_unique` removes it and adds a trigger-maintained `enrollments.active_global_year_id` column plus the partial unique index that enforces the platform-wide rule. The clean-migration script asserts the index and the sync trigger exist and that the column is nullable (closed rows store NULL).
+
+## School academic years
+
+Run `corepack pnpm test:integration:school-years`.
+
+This command creates an isolated ephemeral database, applies migrations, runs the persisted school-year suite, then drops the temporary database. It verifies that two schools can participate in one global year independently and begin unactivated, that a school cannot hold two participations in the same global year, that moving one school's lifecycle (including `REGISTRATION_CLOSED`) leaves another school's row untouched, that correcting the global calendar directly does not change a school's frozen term snapshot, that an unpublished or unknown global code is refused, that a school cannot edit or transition another school's year, and that a classroom still joins the correct school year.
+
+## Global academic years
+
+Run `corepack pnpm test:integration:academic-years`.
+
+This command creates an isolated ephemeral database, applies migrations, runs the persisted global-year suite, then drops the temporary database. It verifies that a year can be created independently of any school (with no `schoolId` and a platform-level audit row), that a duplicate code is refused as a field conflict, that an overlapping range is refused, that a non-platform user is refused, that a published year's dates are frozen while its title remains correctable, that a published year cannot be reopened, that publishing activates the year for no school, and that the read-only conflict audit classifies a matching group and an ambiguous cross-school group without changing any row. Migration `0019_global_academic_years` is additive: it creates one enum and one table and reads, rewrites, moves, or deletes no existing row, so a database holding school-owned academic years keeps every one of them.
+
+Migration `0020_school_academic_years` is not additive, and is the one to review before applying: it renames `academic_years` to `school_academic_years`, adds the global link and the immutable term snapshot, backfills the snapshot from each row's own `start_date`/`end_date`, creates one global year per distinct code from the ranges the schools use, retypes the lifecycle enum (`DRAFT→NOT_ACTIVATED`, `ARCHIVED→CLOSED`), and then drops the superseded columns and enum. It deletes no row and moves no dependent id: every foreign key that pointed at `academic_years(id)` keeps pointing at the same id under the new name, which the clean-migration script asserts by checking the legacy table name is gone and the new one is present.
+
+## Platform school entity and lifecycle
+
+Run `corepack pnpm test:integration:schools`.
+
+This command creates an isolated ephemeral database, applies migrations, runs the persisted school-entity suite, then drops the temporary database. It verifies that a school can be created through the platform with its own id and code and no owner column, that a duplicate platform code is refused as a field conflict rather than a driver error, that a non-platform user is refused, that one school may have several managers and replacing one leaves the school's id, code, and status unchanged, that one user may belong to two schools with each request scoped to the school it names, that a membership is refused for a mobile number with no account, and that suspending a school makes it read-only — an academic-year write is refused — while its members still resolve their school for reading, with reactivation allowed and archival terminal.
 
 ## Teacher registration persisted integration tests
 

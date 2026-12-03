@@ -82,13 +82,22 @@ async function createTwoSchoolTeacher() {
     await db.insert(schoolSettings).values({ schoolId: school.id }).onConflictDoNothing();
   }
 
-  const memberships = await db
+  // Inserted one at a time so their `created_at` differs. The resolver opens the user's
+  // earliest membership when nothing is selected, and a single multi-row insert stamps
+  // both rows with the same `now()` — leaving the tie to be broken by random uuid, which
+  // made "which school opens first" differ between runs.
+  const [membershipA] = await db
     .insert(schoolMemberships)
-    .values([
-      { schoolId: schoolA.id, userId: teacher.userId, role: "TEACHER", status: "ACTIVE" },
-      { schoolId: schoolB.id, userId: teacher.userId, role: "TEACHER", status: "ACTIVE" },
-    ])
+    .values({ schoolId: schoolA.id, userId: teacher.userId, role: "TEACHER", status: "ACTIVE" })
     .returning({ id: schoolMemberships.id, schoolId: schoolMemberships.schoolId });
+  // A distinct timestamp, so the order under test is creation order rather than a race
+  // within the same millisecond.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const [membershipB] = await db
+    .insert(schoolMemberships)
+    .values({ schoolId: schoolB.id, userId: teacher.userId, role: "TEACHER", status: "ACTIVE" })
+    .returning({ id: schoolMemberships.id, schoolId: schoolMemberships.schoolId });
+  const memberships = [membershipA, membershipB];
 
   for (const membership of memberships) {
     await db.insert(teacherProfiles).values({

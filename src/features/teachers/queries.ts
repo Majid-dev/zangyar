@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm"
 
 import type { ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
-import { academicYears, schoolMemberships, teacherProfiles, teacherRegistrations, teacherWeeklyHourRequirements, users } from "@/lib/db/schema";
+import { schoolAcademicYears, schoolMemberships, teacherProfiles, teacherRegistrations, teacherWeeklyHourRequirements, users } from "@/lib/db/schema";
 import { toAsciiDigits } from "@/lib/digits";
 
 import { hourGateFor, hourGateVerdict, isSchedulable, type HourGateVerdict } from "./hours";
@@ -240,9 +240,9 @@ function orderFor(sort: TeacherListFilter["sort"], dir: TeacherListFilter["dir"]
  */
 export async function getActiveAcademicYear(context: ActiveSchoolMembership) {
   const [year] = await getDb()
-    .select({ id: academicYears.id, name: academicYears.name })
-    .from(academicYears)
-    .where(and(eq(academicYears.schoolId, context.schoolId), eq(academicYears.status, "ACTIVE")))
+    .select({ id: schoolAcademicYears.id, name: schoolAcademicYears.name })
+    .from(schoolAcademicYears)
+    .where(and(eq(schoolAcademicYears.schoolId, context.schoolId), eq(schoolAcademicYears.status, "ACTIVE")))
     .limit(1);
   return year ?? null;
 }

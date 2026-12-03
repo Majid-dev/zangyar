@@ -57,6 +57,10 @@ export async function seedDemoTenant(options: {
     .insert(schools)
     .values({
       slug: seedConfig.schoolSlug,
+      // The demo school is a platform entity like any other, so it carries the
+      // platform code its own slug names. Assigned once; a school created later
+      // through the platform surface gets a code from its operator.
+      code: seedConfig.schoolSlug,
       name: seedConfig.schoolName,
       phone: seedConfig.schoolPhone,
       address: seedConfig.schoolAddress,

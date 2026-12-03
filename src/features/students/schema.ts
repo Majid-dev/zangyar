@@ -71,11 +71,32 @@ const optionalEmail = z.preprocess(
   z.string().max(320).email("نشانی ایمیل معتبر نیست.").nullable(),
 );
 
-export const studentStatusSchema = z.enum(["ACTIVE", "WITHDRAWN", "GRADUATED", "ARCHIVED"]);
+/** An enrollment is either running or ended; the reason is a separate fact. */
+export const enrollmentStatusSchema = z.enum(["ACTIVE", "CLOSED"]);
+export const enrollmentClosureReasonSchema = z.enum(["TRANSFERRED", "DROPPED_OUT", "GRADUATED", "CANCELLED", "COMPLETED"]);
+/** Optional identity details. Absent and empty both mean "not recorded". */
+const optionalName = z.preprocess(
+  (value) => (typeof value === "string" && value.trim().length > 0 ? value.trim() : null),
+  z.string().max(100).nullable(),
+);
+const optionalGender = z.preprocess(
+  (value) => (value === "" || value == null ? null : value),
+  z.enum(["MALE", "FEMALE"]).nullable(),
+);
+
+/**
+ * A student's identity, as the platform stores it.
+ *
+ * `studentNumber` is the platform-wide person identifier (8–11 digits); `admissionNumber`
+ * is no longer here — it is the school's own record for a school year and belongs on the
+ * enrollment. `fatherName` and `gender` are optional.
+ */
 export const createStudentSchema = z.object({
-  admissionNumber: studentId,
+  studentNumber: studentId,
   firstName: z.string().trim().min(1).max(100),
   lastName: z.string().trim().min(1).max(100),
+  fatherName: optionalName.optional(),
+  gender: optionalGender.optional(),
   nationalId,
   birthDate,
 });
@@ -89,13 +110,28 @@ export const createStudentSchema = z.object({
  */
 export const updateStudentSchema = z.object({
   studentId: uuid,
-  admissionNumber: studentId.optional(),
+  studentNumber: studentId.optional(),
   firstName: z.string().trim().min(1).max(100).optional(),
   lastName: z.string().trim().min(1).max(100).optional(),
+  fatherName: optionalName.optional(),
+  gender: optionalGender.optional(),
   nationalId: nationalId.optional(),
   birthDate: optionalBirthDate,
 });
-export const transitionStudentSchema = z.object({ studentId: uuid, status: studentStatusSchema });
+// The lifecycle now belongs to the enrollment, so the close names one rather than a
+// student identity, and pairs the terminal status with the reason it ended. Reopening is
+// not an operation: a returning student receives a new enrollment.
+export const closeEnrollmentSchema = z.object({
+  enrollmentId: uuid,
+  endDate: dateSchema,
+  closureReason: enrollmentClosureReasonSchema,
+}).superRefine((value, context) => {
+  // The year-end sweep writes `COMPLETED` itself; an operator choosing reasons is choosing
+  // what happened to *this* student, and "completed the year" is not a departure.
+  if (value.closureReason === "COMPLETED") {
+    context.addIssue({ code: "custom", path: ["closureReason"], message: "دلیل پایان سال را سیستم ثبت می‌کند." });
+  }
+});
 
 export const createGuardianSchema = z.object({
   firstName: z.string().trim().min(1).max(100),
@@ -131,8 +167,16 @@ export const createAndLinkGuardianSchema = createGuardianSchema.extend({
 
 export const updateStudentGuardianSchema = linkGuardianSchema;
 
+/** The school's admission number for a student in a school year. */
+const admissionNumber = z
+  .string()
+  .trim()
+  .min(1, "شماره پذیرش الزامی است.")
+  .max(64, "شماره پذیرش نمی‌تواند بیشتر از ۶۴ نویسه باشد.");
+
 export const createEnrollmentSchema = z.object({
   studentId: uuid,
+  admissionNumber,
   academicYearId: uuid,
   classroomId: uuid,
   startDate: dateSchema,
@@ -152,7 +196,6 @@ export const transferEnrollmentSchema = z.object({
     context.addIssue({ code: "custom", path: ["endDate"], message: "تاریخ پایان باید بعد از تاریخ شروع باشد." });
   }
 });
-export const closeEnrollmentSchema = z.object({ enrollmentId: uuid, endDate: dateSchema });
 
 export const studentSortFieldSchema = z.enum(["name", "admission", "classroom", "guardian", "status"]);
 export const sortDirectionSchema = z.enum(["asc", "desc"]);
@@ -164,7 +207,9 @@ export const studentListFilterSchema = z.object({
   guardian: z.string().trim().max(100).optional(),
   /** Legacy combined term kept so existing links keep working. */
   search: z.string().trim().max(100).optional(),
-  status: studentStatusSchema.optional(),
+  status: enrollmentStatusSchema.optional(),
+  /** Narrows to enrollments closed for this reason; independent of the status filter. */
+  closureReason: enrollmentClosureReasonSchema.optional(),
   classroomId: uuid.optional(),
   academicYearId: uuid.optional(),
   // Explicit literal mapping: z.coerce.boolean() would read the string "false" as true.
@@ -194,6 +239,7 @@ export const registerStudentSchema = z.object({
   student: createStudentSchema,
   guardians: z.array(guardianEntrySchema).max(6).default([]),
   enrollment: z.object({
+    admissionNumber,
     academicYearId: uuid,
     classroomId: uuid,
     startDate: dateSchema,
@@ -217,9 +263,89 @@ export const registerStudentSchema = z.object({
   }
 });
 
+/**
+ * The lookup that starts registration: one of the two platform identifiers, both
+ * normalized before the query. Search is deliberately by *one* identifier per attempt so
+ * that a pair naming two different people is detectable — two searches whose answers
+ * disagree is exactly the conflict the workflow must refuse to merge.
+ */
+export const studentLookupSchema = z.object({
+  kind: z.enum(["nationalId", "studentNumber"]),
+  value: z.string().trim().min(1, "شناسه را وارد کنید."),
+}).superRefine((input, context) => {
+  const refusal = input.kind === "nationalId"
+    ? nationalIdRefusal(input.value)
+    : studentIdRefusal(input.value);
+  if (refusal) context.addIssue({ code: "custom", path: ["value"], message: refusal });
+}).transform((input) => ({
+  kind: input.kind,
+  // Store the canonical spelling, so the lookup compares ASCII digits the way the
+  // identity row does and a Persian-numeral query is not reported as "not found".
+  value: input.kind === "nationalId" ? normalizeNationalIdInput(input.value) : normalizeStudentId(input.value),
+}));
+
+/**
+ * A destination school reading a transferring student's approved summary.
+ *
+ * Lookup is by one identifier, like registration, but the response is narrower: the
+ * transfer summary drops guardians, attendance, and note fields because the phase's
+ * visibility rule says those stay with the source school.
+ */
+export const transferLookupSchema = z.object({
+  kind: z.enum(["nationalId", "studentNumber"]),
+  value: z.string().trim().min(1, "شناسه را وارد کنید."),
+}).superRefine((input, context) => {
+  const refusal = input.kind === "nationalId" ? nationalIdRefusal(input.value) : studentIdRefusal(input.value);
+  if (refusal) context.addIssue({ code: "custom", path: ["value"], message: refusal });
+}).transform((input) => ({
+  kind: input.kind,
+  value: input.kind === "nationalId" ? normalizeNationalIdInput(input.value) : normalizeStudentId(input.value),
+}));
+
+/** The identifiers a registration supplies before the workflow decides create-or-reuse. */
+export const registrationIdentifiersSchema = z.object({
+  nationalId,
+  studentNumber: studentId,
+});
+
+/**
+ * One registration: the identities the operator typed, an optional identity payload for
+ * a *new* person, guardians, and exactly one enrollment.
+ *
+ * The identity payload is optional because an existing person needs none — the workflow
+ * resolves the identifiers against the platform first and only a miss asks for the rest.
+ * When nothing matches and no payload is supplied, the schema itself refuses, so a
+ * crafted request cannot create a half-identity.
+ */
+export const registerStudentWorkflowSchema = z.object({
+  nationalId,
+  studentNumber: studentId,
+  student: createStudentSchema.omit({ nationalId: true, studentNumber: true }).nullable().default(null),
+  guardians: z.array(guardianEntrySchema).max(6).default([]),
+  enrollment: z.object({
+    admissionNumber,
+    academicYearId: uuid,
+    classroomId: uuid,
+    startDate: dateSchema,
+    endDate: dateSchema.nullable().optional().default(null),
+  }),
+}).superRefine((value, context) => {
+  const primaries = value.guardians.filter((guardian) => guardian.isPrimary).length;
+  if (primaries > 1) {
+    context.addIssue({ code: "custom", path: ["guardians"], message: "فقط یک ولی می‌تواند ولی اصلی باشد." });
+  }
+  value.guardians.forEach((guardian, index) => {
+    if (guardian.receivesSms && !guardian.normalizedMobile) {
+      context.addIssue({ code: "custom", path: ["guardians", String(index), "normalizedMobile"], message: "برای دریافت پیامک، شماره همراه لازم است." });
+    }
+  });
+  if (value.enrollment.endDate && value.enrollment.startDate >= value.enrollment.endDate) {
+    context.addIssue({ code: "custom", path: ["enrollment", "endDate"], message: "تاریخ پایان باید بعد از تاریخ شروع باشد." });
+  }
+});
+
 export type CreateStudentInput = z.infer<typeof createStudentSchema>;
 export type UpdateStudentInput = z.infer<typeof updateStudentSchema>;
-export type TransitionStudentInput = z.infer<typeof transitionStudentSchema>;
 export type CreateGuardianInput = z.infer<typeof createGuardianSchema>;
 export type UpdateGuardianInput = z.infer<typeof updateGuardianSchema>;
 export type TransitionGuardianInput = z.infer<typeof transitionGuardianSchema>;
@@ -233,6 +359,9 @@ export type StudentListFilter = z.infer<typeof studentListFilterSchema>;
 export type RosterInput = z.infer<typeof rosterSchema>;
 export type GuardianEntryInput = z.infer<typeof guardianEntrySchema>;
 export type RegisterStudentInput = z.infer<typeof registerStudentSchema>;
+export type StudentLookupInput = z.infer<typeof studentLookupSchema>;
+export type TransferLookupInput = z.infer<typeof transferLookupSchema>;
+export type RegisterStudentWorkflowInput = z.infer<typeof registerStudentWorkflowSchema>;
 
 export function assertNormalizedContactInput(input: { normalizedMobile?: string | null; nationalId?: string | null }) {
   if (!isValidIranianMobile(input.normalizedMobile)) throw new Error("Guardian mobile must be a valid Iranian mobile number.");

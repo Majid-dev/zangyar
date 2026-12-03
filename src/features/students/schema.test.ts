@@ -10,30 +10,30 @@ const uuid = "11111111-1111-4111-8111-111111111111";
 
 describe("student schemas", () => {
   it("normalizes student identifiers", () => {
-    const student = createStudentSchema.parse({ admissionNumber: "  ۱۲۳۴۵۶۷۸  ", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("123456789"), birthDate: tenYearsAgo });
-    expect(student.admissionNumber).toBe("12345678");
+    const student = createStudentSchema.parse({ studentNumber: "  ۱۲۳۴۵۶۷۸  ", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("123456789"), birthDate: tenYearsAgo });
+    expect(student.studentNumber).toBe("12345678");
   });
 
   it("accepts a checksum-valid national ID and normalizes Persian digits", () => {
     const nationalId = nationalIdWithChecksum("123456789");
     const persian = nationalId.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
-    const student = createStudentSchema.parse({ admissionNumber: "12345678", firstName: "آرین", lastName: "احمدی", nationalId: persian, birthDate: tenYearsAgo });
+    const student = createStudentSchema.parse({ studentNumber: "12345678", firstName: "آرین", lastName: "احمدی", nationalId: persian, birthDate: tenYearsAgo });
     expect(student.nationalId).toBe(nationalId);
   });
 
   it("refuses a student number out of range", () => {
-    expect(createStudentSchema.safeParse({ admissionNumber: "123", firstName: "آ", lastName: "ا", nationalId: nationalIdWithChecksum("123456789"), birthDate: tenYearsAgo }).success).toBe(false);
-    expect(createStudentSchema.safeParse({ admissionNumber: "123456789012", firstName: "آ", lastName: "ا", nationalId: nationalIdWithChecksum("123456789"), birthDate: tenYearsAgo }).success).toBe(false);
+    expect(createStudentSchema.safeParse({ studentNumber: "123", firstName: "آ", lastName: "ا", nationalId: nationalIdWithChecksum("123456789"), birthDate: tenYearsAgo }).success).toBe(false);
+    expect(createStudentSchema.safeParse({ studentNumber: "123456789012", firstName: "آ", lastName: "ا", nationalId: nationalIdWithChecksum("123456789"), birthDate: tenYearsAgo }).success).toBe(false);
   });
 
   it("refuses a missing or invalid national ID", () => {
-    expect(createStudentSchema.safeParse({ admissionNumber: "12345678", firstName: "آ", lastName: "ا", nationalId: null, birthDate: tenYearsAgo }).success).toBe(false);
-    expect(createStudentSchema.safeParse({ admissionNumber: "12345678", firstName: "آ", lastName: "ا", nationalId: "1234567890", birthDate: tenYearsAgo }).success).toBe(false);
+    expect(createStudentSchema.safeParse({ studentNumber: "12345678", firstName: "آ", lastName: "ا", nationalId: null, birthDate: tenYearsAgo }).success).toBe(false);
+    expect(createStudentSchema.safeParse({ studentNumber: "12345678", firstName: "آ", lastName: "ا", nationalId: "1234567890", birthDate: tenYearsAgo }).success).toBe(false);
   });
 
   it("refuses a missing birth date and a student who is nineteen or older", () => {
-    expect(createStudentSchema.safeParse({ admissionNumber: "12345678", firstName: "آ", lastName: "ا", nationalId: nationalIdWithChecksum("123456789"), birthDate: null }).success).toBe(false);
-    expect(createStudentSchema.safeParse({ admissionNumber: "12345678", firstName: "آ", lastName: "ا", nationalId: nationalIdWithChecksum("123456789"), birthDate: shiftIsoYears(todayIso(), 19) }).success).toBe(false);
+    expect(createStudentSchema.safeParse({ studentNumber: "12345678", firstName: "آ", lastName: "ا", nationalId: nationalIdWithChecksum("123456789"), birthDate: null }).success).toBe(false);
+    expect(createStudentSchema.safeParse({ studentNumber: "12345678", firstName: "آ", lastName: "ا", nationalId: nationalIdWithChecksum("123456789"), birthDate: shiftIsoYears(todayIso(), 19) }).success).toBe(false);
   });
 
   it("rejects invalid guardian mobile", () => expect(() => createGuardianSchema.parse({ firstName: "مریم", lastName: "احمدی", normalizedMobile: "0912" })).toThrow());
@@ -45,15 +45,15 @@ describe("edit schema", () => {
   it("accepts a partial payload without re-requiring the identity fields", () => {
     const parsed = updateStudentSchema.parse({ studentId: uuid, firstName: "تازه" });
     expect(parsed).toMatchObject({ studentId: uuid, firstName: "تازه" });
-    expect(parsed.admissionNumber).toBeUndefined();
+    expect(parsed.studentNumber).toBeUndefined();
     expect(parsed.nationalId).toBeUndefined();
     expect(parsed.birthDate).toBeUndefined();
   });
 
   it("still normalizes and checks a value that is present", () => {
-    const parsed = updateStudentSchema.parse({ studentId: uuid, admissionNumber: " ۱۲۳۴۵۶۷۸ " });
-    expect(parsed.admissionNumber).toBe("12345678");
-    expect(updateStudentSchema.safeParse({ studentId: uuid, admissionNumber: "12" }).success).toBe(false);
+    const parsed = updateStudentSchema.parse({ studentId: uuid, studentNumber: " ۱۲۳۴۵۶۷۸ " });
+    expect(parsed.studentNumber).toBe("12345678");
+    expect(updateStudentSchema.safeParse({ studentId: uuid, studentNumber: "12" }).success).toBe(false);
   });
 
   it("requires an edit's present national ID and birth date to be valid", () => {

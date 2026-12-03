@@ -8,8 +8,9 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import type { ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { insertSchoolYear } from "@/features/academic-years/fixtures";
 import {
-  academicYears,
+  schoolAcademicYears,
   accounts,
   auditLogs,
   platformAdmins,
@@ -93,14 +94,14 @@ async function createSchoolAdmin(suffix: string): Promise<Actor> {
     .returning({ id: schoolMemberships.id });
   // Approval records the teacher's mandatory hours, and hours belong to a year, so
   // every admin's school needs an active one to approve anybody at all.
-  await db.insert(academicYears).values({
+  await insertSchoolYear({
     schoolId: school.id,
     code: "1405",
     name: "سال تحصیلی ۱۴۰۵",
     startDate: "2026-09-23",
     endDate: "2027-06-21",
     status: "ACTIVE",
-  });
+  }, db);
 
   return {
     userId: body.user.id,
@@ -144,7 +145,7 @@ async function deleteSchool(schoolId: string) {
   await db.delete(auditLogs).where(eq(auditLogs.schoolId, schoolId));
   await db.delete(schoolMemberships).where(eq(schoolMemberships.schoolId, schoolId));
   await db.delete(schoolSettings).where(eq(schoolSettings.schoolId, schoolId));
-  await db.delete(academicYears).where(eq(academicYears.schoolId, schoolId));
+  await db.delete(schoolAcademicYears).where(eq(schoolAcademicYears.schoolId, schoolId));
   await db.delete(schools).where(eq(schools.id, schoolId));
 }
 

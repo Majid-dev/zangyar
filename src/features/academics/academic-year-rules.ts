@@ -1,33 +1,18 @@
 import { toPersianDigits } from "@/lib/jalali";
 
-import { assertAcademicYearTransition, type AcademicYearStatus } from "./policy";
+import { assertAcademicYearTransition, isEditableAcademicYear, type AcademicYearStatus } from "./policy";
 
-export { assertAcademicYearTransition };
+export { assertAcademicYearTransition, isEditableAcademicYear };
 export type { AcademicYearStatus };
 
-/** The school's own word for each management status. */
+/** The school's own word for each lifecycle status. */
 export const ACADEMIC_YEAR_STATUS_LABELS: Record<AcademicYearStatus, string> = {
-  DRAFT: "پیش‌نویس",
+  NOT_ACTIVATED: "آغاز نشده",
   ACTIVE: "فعال",
+  REGISTRATION_CLOSED: "ثبت‌نام بسته",
   CLOSED: "بسته‌شده",
-  ARCHIVED: "بایگانی",
 };
 
-/**
- * Whether an academic year is one the school is still arranging.
- *
- * This is the *management* status, and it is deliberately unrelated to dates: a year
- * whose range happens to include today is not thereby activated, and a draft year is
- * not a year in progress. Keeping the two apart is what lets a school build next
- * year's structure while this year is still running.
- *
- * Only these two statuses may be renamed, re-dated, or deleted: a closed or archived
- * year is history, its dates have been used to bound enrollments, and rewriting them
- * would silently reinterpret records that already exist.
- */
-export function isEditableAcademicYear(status: AcademicYearStatus) {
-  return status === "DRAFT" || status === "ACTIVE";
-}
 
 /**
  * Whether today's date falls inside an academic year's range.

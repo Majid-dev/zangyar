@@ -21,7 +21,13 @@
     "test:integration:scheduling": "node scripts/test-scheduling-integration.mjs",
     "test:integration:teachers": "node scripts/test-teachers-integration.mjs",
     "test:integration:otp": "node scripts/test-otp-integration.mjs",
-    "test:integration:account": "node scripts/test-account-integration.mjs"
+    "test:integration:account": "node scripts/test-account-integration.mjs",
+    "test:integration:schools": "node scripts/test-schools-integration.mjs",
+    "test:integration:academic-years": "node scripts/test-academic-years-integration.mjs",
+    "test:integration:school-years": "node scripts/test-school-years-integration.mjs",
+    "test:integration:identity": "node scripts/test-identity-integration.mjs",
+    "test:integration:registration": "node scripts/test-registration-integration.mjs",
+    "test:integration:transfer": "node scripts/test-transfer-integration.mjs"
   },
   "dependencies": {
     "better-auth": "^1.7.25",

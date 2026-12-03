@@ -14,9 +14,11 @@ import {
   createGuardian,
   createStudent,
   linkGuardian,
+  lookupStudentForRegistration,
   registerStudent,
+  registerStudentWithLookup,
+  resolveRegistrationIdentity,
   transitionGuardian,
-  transitionStudent,
   transferEnrollment,
   updateGuardian,
   updateStudent,
@@ -28,10 +30,12 @@ import {
   createAndLinkGuardianSchema,
   createGuardianSchema,
   createStudentSchema,
-  registerStudentSchema,
   linkGuardianSchema,
+  registerStudentWorkflowSchema,
+  registerStudentSchema,
+  registrationIdentifiersSchema,
+  studentLookupSchema,
   transitionGuardianSchema,
-  transitionStudentSchema,
   transferEnrollmentSchema,
   updateGuardianSchema,
   updateStudentGuardianSchema,
@@ -63,13 +67,47 @@ export async function updateStudentAction(_previous: unknown, formData: FormData
   }, "اطلاعات دانش‌آموز به‌روزرسانی شد.");
 }
 
-export async function transitionStudentAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+export async function closeEnrollmentAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
   return executeAction(async () => {
-    const input = transitionStudentSchema.parse(formDataToObject(formData));
-    const result = await transitionStudent({ headers: await headers(), input });
-    revalidateStudents(input.studentId);
+    const input = closeEnrollmentSchema.parse(formDataToObject(formData));
+    const result = await closeEnrollment({ headers: await headers(), input });
+    revalidateStudents(String(formData.get("studentId") || ""));
     return result;
-  }, formData.get("status") === "ACTIVE" ? "پرونده دانش‌آموز دوباره فعال شد." : "وضعیت دانش‌آموز تغییر کرد.");
+  }, "ثبت‌نام دانش‌آموز بسته شد.");
+}
+
+/**
+ * Lookup-first registration, in three Server Actions.
+ *
+ * The wizard asks three questions and each is answered on the server against the
+ * platform, never from a value the browser supplied: is this identifier a person
+ * (`lookupRegistrationIdentityAction`), do these two identifiers agree
+ * (`resolveRegistrationIdentityAction`), and only then write
+ * (`registerStudentWithLookupAction`). Splitting them this way keeps the lookup
+ * read-only — an operator typing into the search box never creates a row — and lets
+ * the form refuse a conflicting pair before it fills in a single identity field.
+ */
+export async function lookupRegistrationIdentityAction(input: unknown): Promise<ActionResult<Awaited<ReturnType<typeof lookupStudentForRegistration>>>> {
+  return executeAction(async () => {
+    const parsed = studentLookupSchema.parse(input);
+    return lookupStudentForRegistration({ headers: await headers(), input: parsed });
+  });
+}
+
+export async function resolveRegistrationIdentityAction(input: unknown): Promise<ActionResult<Awaited<ReturnType<typeof resolveRegistrationIdentity>>>> {
+  return executeAction(async () => {
+    const parsed = registrationIdentifiersSchema.parse(input);
+    return resolveRegistrationIdentity({ headers: await headers(), input: parsed });
+  });
+}
+
+export async function registerStudentWithLookupAction(input: unknown): Promise<ActionResult<{ studentId: string; reusedIdentity: boolean }>> {
+  return executeAction(async () => {
+    const parsed = registerStudentWorkflowSchema.parse(input);
+    const result = await registerStudentWithLookup({ headers: await headers(), input: parsed });
+    revalidateStudents(result.student.id);
+    return { studentId: result.student.id, reusedIdentity: result.reusedIdentity };
+  }, "ثبت‌نام با موفقیت انجام شد.");
 }
 
 /** One-shot registration used by the guided wizard; all steps land in one transaction. */
@@ -182,13 +220,4 @@ export async function transferEnrollmentAction(_previous: unknown, formData: For
     revalidateStudents(String(formData.get("studentId") || ""));
     return result;
   }, "انتقال دانش‌آموز انجام شد.");
-}
-
-export async function closeEnrollmentAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
-  return executeAction(async () => {
-    const input = closeEnrollmentSchema.parse(formDataToObject(formData));
-    const result = await closeEnrollment({ headers: await headers(), input });
-    revalidateStudents(String(formData.get("studentId") || ""));
-    return result;
-  }, "ثبت‌نام دانش‌آموز بسته شد.");
 }

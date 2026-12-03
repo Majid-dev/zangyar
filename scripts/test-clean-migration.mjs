@@ -23,6 +23,8 @@ function quoteIdentifier(value) {
 
 const admin = new Client({ connectionString: adminUrl.toString() });
 let created = false;
+/** The inspection client, closed in `finally` so a failed assertion still frees the DB. */
+let inspected = null;
 
 try {
   await admin.connect();
@@ -44,6 +46,7 @@ try {
   }
 
   const migrated = new Client({ connectionString: migrationUrl.toString() });
+  inspected = migrated;
   await migrated.connect();
   const { rows } = await migrated.query(`
     select
@@ -52,7 +55,9 @@ try {
       to_regclass('public.schools') as schools,
       to_regclass('public.school_memberships') as memberships,
       to_regclass('public.school_settings') as school_settings,
-      to_regclass('public.academic_years') as academic_years,
+      to_regclass('public.academic_years') as legacy_academic_years,
+      to_regclass('public.school_academic_years') as school_academic_years,
+      to_regclass('public.global_academic_years') as global_academic_years,
       to_regclass('public.classrooms') as classrooms,
       to_regclass('public.students') as students,
       to_regclass('public.school_periods') as school_periods,
@@ -68,8 +73,100 @@ try {
       to_regclass('public.audit_logs') as audit_logs,
       to_regclass('public.teacher_profiles') as teacher_profiles,
       to_regclass('public.teacher_registrations') as teacher_registrations,
-      to_regclass('public.otp_challenges') as otp_challenges
+      to_regclass('public.otp_challenges') as otp_challenges,
+      to_regclass('public.platform_admins') as platform_admins
     `);
+  // Enrollment lifecycle is two states plus a reason, and the pair is constrained:
+  // an active row carries no reason and a closed row must. The old four-value enum is
+  // gone, so a stale row can no longer use a value the application does not write.
+  const enrollmentValues = new Set(
+    (await migrated.query(`select unnest(enum_range(null::public.enrollment_status))::text as value`)).rows.map((row) => row.value),
+  );
+  for (const required of ["ACTIVE", "CLOSED"]) {
+    if (!enrollmentValues.has(required)) throw new Error(`Clean migration omitted enrollment_status value: ${required}`);
+  }
+  for (const removed of ["WITHDRAWN", "GRADUATED", "ARCHIVED"]) {
+    if (enrollmentValues.has(removed)) throw new Error(`Clean migration left the superseded enrollment_status value: ${removed}`);
+  }
+  const closureValues = new Set(
+    (await migrated.query(`select unnest(enum_range(null::public.enrollment_closure_reason))::text as value`)).rows.map((row) => row.value),
+  );
+  for (const required of ["TRANSFERRED", "DROPPED_OUT", "GRADUATED", "CANCELLED", "COMPLETED"]) {
+    if (!closureValues.has(required)) throw new Error(`Clean migration omitted enrollment_closure_reason value: ${required}`);
+  }
+  const closureCheck = await migrated.query(`
+    select pg_get_constraintdef(oid) as def from pg_constraint
+    where conrelid = 'public.enrollments'::regclass and conname = 'enrollments_closure_reason_check'
+  `);
+  if (!closureCheck.rows.length) throw new Error("Clean migration omitted the enrollment closure-reason check.");
+  const closureColumns = await migrated.query(`
+    select column_name, is_nullable from information_schema.columns
+    where table_schema = 'public' and table_name = 'enrollments' and column_name = 'closure_reason'
+  `);
+  // Nullable because an active enrollment has no reason; the check enforces the pairing.
+  if (closureColumns.rows[0]?.is_nullable !== "YES") throw new Error("Clean migration made enrollments.closure_reason mandatory.");
+  const admissionIndex = await migrated.query(`
+    select indexdef from pg_indexes where schemaname = 'public' and tablename = 'enrollments' and indexname = 'enrollments_school_year_admission_unique'
+  `);
+  if (!admissionIndex.rows[0]?.indexdef.includes("status <> 'CLOSED'")) {
+    throw new Error("Clean migration left the admission index on the superseded status predicate.");
+  }
+
+  // The withdrawn Phase 8 transfer work must leave nothing behind: no transfer table, no
+  // transfer enum, and no denormalized platform year on the enrollment. These are
+  // asserted *absent* rather than present, because the rollback migrations drop them and
+  // a fresh database never creates them.
+  const transferTable = await migrated.query(`select to_regclass('public.student_transfers') as transfers`);
+  if (transferTable.rows[0]?.transfers) throw new Error("Clean migration kept the withdrawn student_transfers table.");
+  const transferType = await migrated.query(`select 1 from pg_type where typname = 'transfer_status'`);
+  if (transferType.rows.length) throw new Error("Clean migration kept the withdrawn transfer_status enum.");
+  const globalYearColumn = await migrated.query(`
+    select column_name from information_schema.columns
+    where table_schema = 'public' and table_name = 'enrollments' and column_name = 'global_academic_year_id'
+  `);
+  if (globalYearColumn.rows.length) throw new Error("Clean migration kept the withdrawn enrollments.global_academic_year_id column.");
+  // The rollback's index is gone, but Phase 8 reintroduces an index of the same name over
+  // a different, trigger-maintained column; that one is asserted present below.
+  // The Phase 8 platform-wide invariant is a unique index over a trigger-maintained copy
+  // of the global year. It must exist here or two schools can hold the same student active
+  // in one global year.
+  const activeYearIndex = await migrated.query(`
+    select indexdef from pg_indexes
+    where schemaname = 'public' and tablename = 'enrollments' and indexname = 'enrollments_one_active_per_global_year_unique'
+  `);
+  if (!activeYearIndex.rows[0]?.indexdef?.includes("active_global_year_id")) {
+    throw new Error("Clean migration omitted the platform-wide one-active-enrollment index.");
+  }
+  const activeYearTrigger = await migrated.query(`
+    select tgname from pg_trigger
+    where tgrelid = 'public.enrollments'::regclass and tgname = 'enrollments_sync_active_global_year'
+  `);
+  if (!activeYearTrigger.rows.length) throw new Error("Clean migration omitted the active-global-year trigger.");
+  const activeYearColumn = await migrated.query(`
+    select is_nullable from information_schema.columns
+    where table_schema = 'public' and table_name = 'enrollments' and column_name = 'active_global_year_id'
+  `);
+  // Nullable because a closed row stores NULL, which is what lets history and transfers
+  // coexist with the unique key.
+  if (activeYearColumn.rows[0]?.is_nullable !== "YES") {
+    throw new Error("Clean migration made enrollments.active_global_year_id mandatory.");
+  }
+
+  // The Phase 4 year link on the school year itself must survive: the rollback removes
+  // the enrollment's copy, not the relationship.
+  const schoolYearGlobal = await migrated.query(`
+    select is_nullable from information_schema.columns
+    where table_schema = 'public' and table_name = 'school_academic_years' and column_name = 'global_academic_year_id'
+  `);
+  if (schoolYearGlobal.rows[0]?.is_nullable !== "NO") throw new Error("Clean migration lost school_academic_years.global_academic_year_id.");
+  const compositeYearFk = await migrated.query(`
+    select pg_get_constraintdef(oid) as def from pg_constraint
+    where conrelid = 'public.enrollments'::regclass and conname = 'enrollments_school_academic_year_fk'
+  `);
+  if (!compositeYearFk.rows[0]?.def?.includes("FOREIGN KEY (school_id, academic_year_id)")) {
+    throw new Error("Clean migration lost the Phase 4 enrollment year composite foreign key.");
+  }
+
   const constraints = await migrated.query(`
     select conname from pg_constraint
     where conrelid = 'public.enrollments'::regclass
@@ -112,9 +209,16 @@ try {
   const studentNullability = new Map(studentColumns.rows.map((row) => [row.column_name, row.is_nullable]));
   const studentIndexes = await migrated.query(`select indexname from pg_indexes where schemaname = 'public' and tablename = 'students'`);
   const studentIndexNames = new Set(studentIndexes.rows.map((row) => row.indexname));
-  await migrated.end();
 
-  const missing = Object.entries(rows[0]).filter(([, value]) => value === null).map(([name]) => name);
+  // `academic_years` is now `school_academic_years`; the legacy name must be absent,
+  // which is the other half of asserting the rename happened.
+  if (rows[0].legacy_academic_years !== null) {
+    throw new Error("Clean migration left the legacy academic_years table behind.");
+  }
+  const missing = Object.entries(rows[0])
+    .filter(([name]) => name !== "legacy_academic_years")
+    .filter(([, value]) => value === null)
+    .map(([name]) => name);
   if (missing.length > 0) {
     throw new Error(`Clean migration omitted tables: ${missing.join(", ")}`);
   }
@@ -201,17 +305,61 @@ try {
       throw new Error(`Clean migration left students.${required} nullable.`);
     }
   }
-  for (const required of ["students_admission_number_unique", "students_national_id_unique"]) {
+  // The student identity is global now: the person's identifiers are platform-unique,
+  // the school-scoped admission index is gone (admission numbers live on enrollment), and
+  // the school/status columns are gone with the school ownership they described.
+  for (const required of ["students_student_number_unique", "students_national_id_unique"]) {
     if (!studentIndexNames.has(required)) {
       throw new Error(`Clean migration omitted student index: ${required}`);
     }
   }
-  if (studentIndexNames.has("students_school_national_id_unique")) {
-    throw new Error("Clean migration left the school-scoped national-ID index behind.");
+  for (const removed of ["students_admission_number_unique", "students_school_admission_unique", "students_school_national_id_unique", "students_school_id_id_unique", "students_school_status_name_idx"]) {
+    if (studentIndexNames.has(removed)) {
+      throw new Error(`Clean migration left the superseded student index: ${removed}`);
+    }
   }
+  for (const removed of ["school_id", "status", "admission_number"]) {
+    if (studentNullability.has(removed)) {
+      throw new Error(`Clean migration left students.${removed} behind.`);
+    }
+  }
+  for (const required of ["student_number", "father_name", "gender"]) {
+    if (!studentNullability.has(required)) {
+      throw new Error(`Clean migration omitted students.${required}.`);
+    }
+  }
+  if (studentNullability.get("student_number") !== "NO") {
+    throw new Error("Clean migration left students.student_number nullable.");
+  }
+  // Optional identity details must be nullable, so a person without them stays valid.
+  for (const optional of ["father_name", "gender"]) {
+    if (studentNullability.get(optional) !== "YES") {
+      throw new Error(`Clean migration made students.${optional} mandatory.`);
+    }
+  }
+
+  // A school carries a platform code, unique when present, on top of the slug the
+  // seed keys on. The column is nullable by design so a migration never invents an
+  // identifier for an existing school.
+  const schoolColumns = await migrated.query(`
+    select column_name, is_nullable from information_schema.columns
+    where table_schema = 'public' and table_name = 'schools'
+  `);
+  const schoolNullability = new Map(schoolColumns.rows.map((row) => [row.column_name, row.is_nullable]));
+  if (schoolNullability.get("code") !== "YES") {
+    throw new Error("Clean migration did not add a nullable schools.code.");
+  }
+  if (!(await migrated.query(`select indexname from pg_indexes where schemaname = 'public' and tablename = 'schools' and indexname = 'schools_code_unique'`)).rows.length) {
+    throw new Error("Clean migration omitted the schools_code_unique index.");
+  }
+  await migrated.end();
 
   console.log(`Clean migration passed in database ${temporaryDatabase}.`);
 } finally {
+  // The inspection connection is closed before the drop, in every path: an open client
+  // would make `DROP DATABASE` fail with "being accessed by other users" and mask the
+  // assertion that actually failed.
+  if (inspected) await inspected.end().catch(() => {});
   if (created) {
     await admin.query(`DROP DATABASE ${quoteIdentifier(temporaryDatabase)}`);
   }

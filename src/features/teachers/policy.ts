@@ -1,6 +1,7 @@
 import "server-only";
 
 import { requireSchoolRole } from "@/lib/auth/authorization";
+import { isOperationalSchool } from "@/features/schools/policy";
 
 /**
  * Teacher management is an operational School Admin capability, so it is gated
@@ -9,6 +10,6 @@ import { requireSchoolRole } from "@/lib/auth/authorization";
  */
 export async function requireTeacherManagementAccess(headers: Headers) {
   const context = await requireSchoolRole({ headers, roles: ["SCHOOL_ADMIN"] });
-  if (context.school.status !== "ACTIVE") throw new Error("School is not operational.");
+  if (!isOperationalSchool(context.school.status)) throw new Error("School is not operational.");
   return context;
 }

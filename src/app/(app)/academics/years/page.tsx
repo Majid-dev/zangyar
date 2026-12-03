@@ -3,7 +3,7 @@ import { BackLink, PageHeader } from "@/components/layout/page-header";
 import { requirePageAccess } from "@/features/shell/route-access";
 import { createAcademicYearAction } from "@/features/academics/actions";
 import { AcademicYearCloseAction } from "@/features/academics/components/academic-year-close-action";
-import { AcademicYearActivateAction, AcademicYearCreateForm, AcademicYearRowActions } from "@/features/academics/components/academic-year-forms";
+import { AcademicYearActivateAction, AcademicYearCreateForm, AcademicYearRegistrationAction, AcademicYearRowActions } from "@/features/academics/components/academic-year-forms";
 import { academicYearUsageForContext, listAcademicYearsForContext } from "@/features/academics/queries";
 import { Badge } from "@/components/ui/badge";
 import { Panel, SectionHeading } from "@/components/ui/panel";
@@ -17,7 +17,7 @@ import {
 import { formatPersianDate, getSchoolBusinessDate } from "@/lib/date";
 import { formatJalaliDate, isoToJalali, todayIso, toPersianDigits } from "@/lib/jalali";
 
-const statusTones = { DRAFT: "neutral", ACTIVE: "success", CLOSED: "info", ARCHIVED: "warning" } as const;
+const statusTones = { NOT_ACTIVATED: "neutral", ACTIVE: "success", REGISTRATION_CLOSED: "info", CLOSED: "warning" } as const;
 
 const numberFormat = new Intl.NumberFormat("fa-IR");
 
@@ -54,7 +54,7 @@ export default async function AcademicYearsPage() {
   const suggested = defaultAcademicYearRange(todayJalali?.jy ?? Number(today.slice(0, 4)));
   const suggestedStartDate = formatJalaliDate(suggested.start, "numeric");
   const suggestedEndDate = formatJalaliDate(suggested.end, "numeric");
-  const peers = years.map((year) => ({ id: year.id, name: year.name, code: year.code, startDate: year.startDate, endDate: year.endDate }));
+  const peers = years.map((year) => ({ id: year.id, name: year.name, code: year.code, startDate: year.originalStartDate, endDate: year.originalEndDate }));
 
   return (
     <AppPage>
@@ -75,7 +75,7 @@ export default async function AcademicYearsPage() {
             {years.length === 0 ? (
               <p className="py-6 text-sm text-muted">هنوز سال تحصیلی ثبت نشده است.</p>
             ) : years.map((year) => {
-              const dateActive = isDateActive(year.startDate, year.endDate, today);
+              const dateActive = isDateActive(year.originalStartDate, year.originalEndDate, today);
               const editable = isEditableAcademicYear(year.status);
               const yearUsage = {
                 classrooms: usage.classrooms.get(year.id) ?? 0,
@@ -103,7 +103,7 @@ export default async function AcademicYearsPage() {
                       ) : null}
                     </div>
                     <p className="mt-1.5 text-xs text-muted">
-                      کد {year.code} · {formatPersianDate(year.startDate)} تا {formatPersianDate(year.endDate)}
+                      کد {year.code} · {formatPersianDate(year.originalStartDate)} تا {formatPersianDate(year.originalEndDate)}
                     </p>
                     {yearUsage.classrooms > 0 || yearUsage.enrollments > 0 ? (
                       <p className="mt-1 text-xs text-muted">
@@ -115,11 +115,16 @@ export default async function AcademicYearsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-start gap-1.5">
-                    {year.status === "DRAFT" ? (
+                    {year.status === "NOT_ACTIVATED" ? (
                       <AcademicYearActivateAction academicYearId={year.id} academicYearName={year.name} />
                     ) : null}
-                    {year.status === "ACTIVE" ? <AcademicYearCloseAction academicYearId={year.id} academicYearName={year.name} /> : null}
-                    <AcademicYearRowActions year={year} peers={peers} usage={yearUsage} deletable={editable} />
+                    {year.status === "ACTIVE" || year.status === "REGISTRATION_CLOSED" ? (
+                      <AcademicYearRegistrationAction academicYearId={year.id} status={year.status} />
+                    ) : null}
+                    {year.status === "ACTIVE" || year.status === "REGISTRATION_CLOSED" ? (
+                      <AcademicYearCloseAction academicYearId={year.id} academicYearName={year.name} />
+                    ) : null}
+                    <AcademicYearRowActions year={{ ...year, startDate: year.originalStartDate, endDate: year.originalEndDate }} peers={peers} usage={yearUsage} deletable={editable} />
                   </div>
                 </article>
               );

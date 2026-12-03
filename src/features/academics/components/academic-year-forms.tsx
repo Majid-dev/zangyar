@@ -301,3 +301,38 @@ export function AcademicYearCreateForm({
     </ActionForm>
   );
 }
+
+/**
+ * Stop or resume admitting students without ending the year.
+ *
+ * This is the state the four-value lifecycle adds: a school finishes a term with the
+ * students it has, without declaring the year over. No dialog and no numbered
+ * consequences list — unlike closing, it is reversible in both directions and closes no
+ * enrollment, so the control states what changes and asks for a press.
+ */
+export function AcademicYearRegistrationAction({
+  academicYearId,
+  status,
+}: {
+  academicYearId: string;
+  status: "ACTIVE" | "REGISTRATION_CLOSED";
+}) {
+  const [state, formAction] = useActionState(transitionAcademicYearAction, null);
+  const failure = state && !state.ok ? state.message : null;
+  const closing = status === "ACTIVE";
+
+  return (
+    <form action={formAction} className="relative">
+      <input type="hidden" name="academicYearId" value={academicYearId} />
+      <input type="hidden" name="status" value={closing ? "REGISTRATION_CLOSED" : "ACTIVE"} />
+      <SubmitButton size="sm" variant="ghost" pendingLabel="در حال انجام…">
+        {closing ? "بستن ثبت‌نام" : "بازکردن ثبت‌نام"}
+      </SubmitButton>
+      {failure ? (
+        <p role="status" aria-live="polite" className="absolute end-0 top-full z-10 mt-1 w-max max-w-[16rem] rounded-lg bg-danger/10 px-2 py-1 text-[11px] font-bold text-danger">
+          {failure}
+        </p>
+      ) : null}
+    </form>
+  );
+}

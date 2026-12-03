@@ -11,11 +11,13 @@ import { Panel } from "@/components/ui/panel";
 import type { StudentListFilter } from "../schema";
 import type { StudentListRow } from "../queries";
 
-const statusLabels = {
-  ACTIVE: "فعال",
-  WITHDRAWN: "ترک‌تحصیل",
+const statusLabels = { ACTIVE: "فعال", CLOSED: "بسته" } as const;
+const closureReasonLabels = {
+  TRANSFERRED: "منتقل‌شده",
+  DROPPED_OUT: "ترک تحصیل",
   GRADUATED: "فارغ‌التحصیل",
-  ARCHIVED: "بایگانی‌شده",
+  CANCELLED: "لغو‌شده",
+  COMPLETED: "پایان سال",
 } as const;
 
 type SortField = NonNullable<StudentListFilter["sort"]>;
@@ -31,6 +33,7 @@ type StudentTableProps = {
   admission?: string;
   guardian?: string;
   status?: StudentListFilter["status"];
+  closureReason?: StudentListFilter["closureReason"];
   classroomId?: string;
   unenrolled?: boolean;
   activeYearId?: string | null;
@@ -56,6 +59,7 @@ export function StudentTable({
   admission = "",
   guardian = "",
   status,
+  closureReason,
   classroomId,
   unenrolled = false,
   activeYearId,
@@ -142,11 +146,19 @@ export function StudentTable({
                   className="min-w-[9rem]"
                   options={[
                     { value: "ACTIVE", label: "فعال" },
-                    { value: "WITHDRAWN", label: "ترک‌تحصیل" },
-                    { value: "GRADUATED", label: "فارغ‌التحصیل" },
-                    { value: "ARCHIVED", label: "بایگانی‌شده" },
+                    { value: "CLOSED", label: "بسته" },
                   ]}
                 />
+                {status === "CLOSED" ? (
+                  <SearchPicker
+                    label="دلیل پایان"
+                    value={closureReason ?? ""}
+                    onChange={(next) => updateParams({ closureReason: next || null })}
+                    allLabel="همه دلایل"
+                    className="mt-1.5 min-w-[9rem]"
+                    options={(Object.keys(closureReasonLabels) as Array<keyof typeof closureReasonLabels>).map((reason) => ({ value: reason, label: closureReasonLabels[reason] }))}
+                  />
+                ) : null}
               </HeaderCell>
               <th scope="col" className="px-5 py-3 text-end align-top font-bold">عملیات</th>
             </tr>
@@ -155,10 +167,17 @@ export function StudentTable({
             {rows.map((student) => (
               <tr key={student.id} className="hover:bg-sage/25">
                 <td className="px-5 py-4 text-start"><p className="font-bold text-primary">{student.firstName} {student.lastName}</p></td>
-                <td className="px-4 py-4 text-start text-muted">{student.admissionNumber}</td>
+                <td className="px-4 py-4 text-start text-muted">{student.admissionNumber ?? student.studentNumber}</td>
                 <td className="px-4 py-4 text-start text-muted">{student.classroomName ?? "بدون کلاس"}</td>
                 <td className="px-4 py-4 text-start text-xs text-muted">{student.guardianName ? `${student.guardianName}${student.guardianMobile ? ` · ${student.guardianMobile}` : ""}` : "ثبت نشده"}</td>
-                <td className="px-4 py-4 text-start"><Badge tone={student.status === "ACTIVE" ? "success" : "warning"}>{statusLabels[student.status]}</Badge></td>
+                <td className="px-4 py-4 text-start">
+                  {student.status ? (
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <Badge tone={student.status === "ACTIVE" ? "success" : "warning"}>{statusLabels[student.status]}</Badge>
+                      {student.closureReason ? <span className="text-[11px] text-muted">{closureReasonLabels[student.closureReason]}</span> : null}
+                    </span>
+                  ) : <span className="text-xs text-muted">—</span>}
+                </td>
                 <td className="px-5 py-4 text-end"><Link href={`/students/${student.id}`} className="text-xs font-bold text-secondary hover:text-primary">نمایش پرونده</Link></td>
               </tr>
             ))}

@@ -4,7 +4,7 @@ import { and, asc, count, eq, ilike, inArray, or } from "drizzle-orm";
 
 import { requireSchoolAccess, requireSchoolRole, type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
-import { academicYears, attendanceSessions, classActivities, classrooms, enrollments, grades, schoolSettings, subjects, teacherWeeklyHourRequirements, timetableEntries, users, schoolMemberships } from "@/lib/db/schema";
+import { schoolAcademicYears, attendanceSessions, classActivities, classrooms, enrollments, grades, schoolSettings, subjects, teacherWeeklyHourRequirements, timetableEntries, users, schoolMemberships } from "@/lib/db/schema";
 
 export async function getSchoolConfiguration(options: { headers: Headers; schoolId?: string }) {
   const context = await requireSchoolAccess({ headers: options.headers, schoolId: options.schoolId });
@@ -18,7 +18,7 @@ export async function listAcademicYears(options: { headers: Headers; schoolId?: 
 }
 
 export async function listAcademicYearsForContext(context: ActiveSchoolMembership) {
-  return getDb().select().from(academicYears).where(eq(academicYears.schoolId, context.schoolId)).orderBy(asc(academicYears.startDate));
+  return getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.schoolId, context.schoolId)).orderBy(asc(schoolAcademicYears.originalStartDate));
 }
 
 /**
@@ -131,14 +131,14 @@ export async function listClassroomsForContext(context: ActiveSchoolMembership, 
     createdAt: classrooms.createdAt,
     updatedAt: classrooms.updatedAt,
   }).from(classrooms)
-    .innerJoin(academicYears, and(
-      eq(academicYears.id, classrooms.academicYearId),
-      eq(academicYears.schoolId, context.schoolId),
+    .innerJoin(schoolAcademicYears, and(
+      eq(schoolAcademicYears.id, classrooms.academicYearId),
+      eq(schoolAcademicYears.schoolId, context.schoolId),
     ))
     .where(and(
       eq(classrooms.schoolId, context.schoolId),
       eq(classrooms.status, "ACTIVE"),
-      inArray(academicYears.status, ["DRAFT", "ACTIVE"]),
+      inArray(schoolAcademicYears.status, ["NOT_ACTIVATED", "ACTIVE"]),
       academicYearId ? eq(classrooms.academicYearId, academicYearId) : undefined,
     )).orderBy(asc(classrooms.name));
 }
@@ -189,9 +189,9 @@ export async function listClassroomsWithTeachersForContext(
     gradeName: grades.name,
     gradeCode: grades.code,
   }).from(classrooms)
-    .innerJoin(academicYears, and(
-      eq(academicYears.id, classrooms.academicYearId),
-      eq(academicYears.schoolId, context.schoolId),
+    .innerJoin(schoolAcademicYears, and(
+      eq(schoolAcademicYears.id, classrooms.academicYearId),
+      eq(schoolAcademicYears.schoolId, context.schoolId),
     ))
     .innerJoin(grades, and(
       eq(grades.id, classrooms.gradeId),
@@ -203,7 +203,7 @@ export async function listClassroomsWithTeachersForContext(
       // "No year filter" keeps the operational exclusions, so the list a school opens
       // by default is its current work. Naming one year lifts them: that is a request
       // to read a specific year, and its own status is not a reason to withhold it.
-      options.academicYearId ? undefined : inArray(academicYears.status, ["DRAFT", "ACTIVE"]),
+      options.academicYearId ? undefined : inArray(schoolAcademicYears.status, ["NOT_ACTIVATED", "ACTIVE"]),
       options.academicYearId ? eq(classrooms.academicYearId, options.academicYearId) : undefined,
       namePattern ? ilike(classrooms.name, namePattern) : undefined,
       codePattern ? ilike(classrooms.code, codePattern) : undefined,

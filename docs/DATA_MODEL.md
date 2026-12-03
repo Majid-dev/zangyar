@@ -67,9 +67,9 @@ erDiagram
 | Entity | Ownership | Cardinality and lifecycle |
 |---|---|---|
 | `users` | Global | One account can have many school memberships. Managed with the authentication system. Login identity is the unique `phoneNumber` (canonical `09XXXXXXXXX`); `phoneNumberVerified` must be true for sign-in. `email` remains a required unique column because Better Auth identity rows still carry one. |
-| `platform_admins` | Platform | Explicit platform authorization for a user; may be revoked without changing school memberships. |
-| `schools` | Tenant root | Created, activated, suspended, and archived. Historical records remain linked. |
-| `school_memberships` | School | Exactly one membership per user/school; each membership has exactly one role, either School Admin or Teacher. Status is `ACTIVE`, `SUSPENDED`, `REVOKED`, `PENDING_ADMIN_APPROVAL`, or `REJECTED`. Only `ACTIVE` grants school access, so teacher approval is the transition into it. |
+| `platform_admins` | Platform | Explicit platform authorization for a user; may be revoked without changing school memberships. Platform Admin is the only authority that creates schools and changes their lifecycle. |
+| `schools` | Tenant root | The school is its own entity: it exists before its first manager and survives its last. `id` is stable and nothing on the row names a user. `slug` is the seed's natural key; `code` is the platform-level school identifier (nullable until an operator supplies one, partial-unique when present), deliberately not an official education-authority code. Created, activated, suspended, and archived by Platform Admin; historical records remain linked. |
+| `school_memberships` | School | Exactly one membership per user/school; each membership has exactly one role, either School Admin or Teacher. A school may have many managers and a user may belong to many schools; replacing every manager changes no row on `schools`. Status is `ACTIVE`, `SUSPENDED`, `REVOKED`, `PENDING_ADMIN_APPROVAL`, or `REJECTED`. Only `ACTIVE` grants school access, so teacher approval is the transition into it. |
 | `school_settings` | School | One-to-one configuration record; created with or shortly after a school. |
 | `teacher_profiles` | School | One-to-one with a School Membership. Holds teacher-only attributes that are meaningful within a single school: the personnel code (supplied by the teacher at registration, optional, unique per school when present) and the name. Retained when a teacher is deactivated. |
 | `teacher_registrations` | School | An authorized mobile number. Exists before any account does, which is why it is not a membership: `school_memberships.userId` is required. Holds only the number: name and personnel code are the teacher's own details, recorded on the profile at registration. Status is `PENDING` (authorized, unclaimed) or `CLAIMED` (a membership was created); `REVOKED` remains in the enum for rows withdrawn under the earlier model. An unclaimed row is deleted outright when withdrawn, since nothing references it; a claimed row is durable — kept after registration as the record of who authorized what. |
@@ -79,7 +79,8 @@ erDiagram
 
 | Entity | Ownership | Cardinality and lifecycle |
 |---|---|---|
-| `academic_years` | School | A school has many over time; normally one active year. Closing atomically archives active enrollments in that year, does not alter student global status, and does not delete history. |
+| `global_academic_years` | Platform | The canonical calendar, one row per year for every school. No `schoolId`: the year is not tenant-owned. `code` is unique platform-wide; dates are canonical for future operations and frozen once `PUBLISHED`. Lifecycle is `DRAFT` → `PUBLISHED` → `ARCHIVED`, with `publishedAt` set exactly when it leaves draft. Publishing makes the year available to schools but activates it for none of them. |
+| `school_academic_years` | School + global year | One school's participation in a global year. Unique on `(schoolId, globalAcademicYearId)`. Carries the school's own `code`/`name`, an immutable term snapshot (`originalStartDate`, `originalEndDate`, `snapshotAt`), and a school lifecycle `NOT_ACTIVATED`/`ACTIVE`/`REGISTRATION_CLOSED`/`CLOSED`. Every academic-year foreign key in the product points here. Closing atomically archives active enrollments in that year, does not alter student global status, and does not delete history. |
 | `grades` | School | A school has many grade definitions; archive rather than delete when referenced. |
 | `classrooms` | School and academic year | A classroom belongs to one academic year and grade; historical classrooms remain available for reporting. |
 | `subjects` | School | School-local catalog; archive when no longer offered. |
@@ -93,10 +94,10 @@ erDiagram
 
 | Entity | Ownership | Cardinality and lifecycle |
 |---|---|---|
-| `students` | School | School-local identity; active, withdrawn, graduated, or archived. Student lifecycle uses a dedicated status enum; historical rows are retained. |
+| `students` | Platform | A person's identity, independent of any school: `studentNumber` and `nationalId` (both platform-unique), name, optional `fatherName`/`gender`, birth date. No `schoolId` and no lifecycle status; which school(s) they attend, and in what state, is the enrollment's fact. |
 | `guardians` | School | Contact record; may link to many students in the same school. |
 | `student_guardians` | School | Many-to-many association with relationship and notification flags. |
-| `enrollments` | School, academic year, classroom | Associates a student with a class for an effective date range. Multiple sequential enrollments per student/year support classroom transfers; date ranges must not overlap. |
+| `enrollments` | School, school academic year, classroom | A student's registration at one school in one year. Carries the school's `admissionNumber` (unique per school year), grade/classroom via the classroom, the placement dates, a two-state lifecycle `status` (`ACTIVE`/`CLOSED`), and a separate `closureReason` (`TRANSFERRED`/`DROPPED_OUT`/`GRADUATED`/`CANCELLED`, plus `COMPLETED` written by the year's close) present exactly when the row is closed. Multiple sequential enrollments per student/year support classroom transfers; ranges must not overlap. Closing never deletes the row or its history. |
 
 ### Attendance and activities
 
@@ -123,7 +124,7 @@ Global identity, managed with the authentication system. `phoneNumber` is the lo
 
 ### `schools`
 
-Identity, name, slug/code, status, timezone (default `Asia/Tehran`), contact fields, and created/updated timestamps. `slug` should be globally unique.
+Identity, name, `code`, slug, status, timezone (default `Asia/Tehran`), contact fields, and created/updated timestamps. `slug` is globally unique and is the demo seed's stable natural key. `code` is the platform-level school identifier: `varchar(32)`, nullable (existing schools were migrated without an invented value), constrained to `[A-Za-z0-9_-]`, and unique platform-wide through a partial unique index (`schools_code_unique WHERE code IS NOT NULL`). It is not an official education-authority code. Nothing on this table names a manager: the school is independent of any user.
 
 ### `school_memberships`
 
@@ -149,9 +150,19 @@ This table is deliberately not Better Auth's `verification`: that table has no p
 
 Store the school-level attendance notification policy in the one-to-one school settings record. The initial policy should expose one admin-configurable boolean per attendance status: `notifyOnPresent`, `notifyOnAbsent`, `notifyOnLate`, and `notifyOnExcused`. Attendance submission reads this policy and snapshots the selected decision into each outbox item. Activity notifications are not included in the initial policy.
 
-### `academic_years`
+### `school_academic_years`
 
-`schoolId`, code/name, Gregorian start date, Gregorian end date, status, created/closed timestamps. The application may accept Persian-calendar input and converts it before persistence. Unique `(schoolId, code)`. Validate start date before end date. A partial unique index enforces one active year per school. Closing is a coordinated transaction: the year becomes `CLOSED` and only its `ACTIVE` enrollments become archived with an end date at the year end; already terminal enrollments, students, classrooms, and other academic years remain unchanged. Repeating closure is an idempotent no-op.
+`schoolId`, `globalAcademicYearId`, the school's own `code` and `name`, the immutable term `originalStartDate`/`originalEndDate` with `snapshotAt`, the lifecycle `status`, and `activatedAt`/`registrationClosedAt`/`closedAt`/`createdAt`/`updatedAt`. Unique `(schoolId, globalAcademicYearId)` — one participation per school per global year — and unique `(schoolId, code)`. A partial unique index enforces one `ACTIVE` year per school. `originalStartDate < originalEndDate` is checked.
+
+The snapshot columns are what every date rule in the school reads: enrollment-date bounds, the range an attendance date must fall in, the rotation anchor, the timetable header. They are written once and never rewritten by a change to the global calendar; the global year is reachable through `globalAcademicYearId` for canonical future dates. Migration `0020` renames the previous `academic_years` table, backfills the snapshot from each school's own dates, links each row to a global year per code, and retypes the lifecycle enum. Dependent tables keep their `academic_year_id` values unchanged.
+
+Closing is a coordinated transaction: the year becomes `CLOSED`, only its `ACTIVE` enrollments become archived at the year end, terminal enrollments and student status are unchanged, and repeating closure is a no-op. `REGISTRATION_CLOSED` stops new enrollments without ending the year.
+
+### `global_academic_years`
+
+The platform's calendar, one row per year, defined by Platform Admin. Columns: `code` (`varchar(32)`, unique platform-wide, `[A-Za-z0-9_-]`), `title`, Gregorian `startDate`/`endDate` (`start_date < end_date`), `status` (`DRAFT`/`PUBLISHED`/`ARCHIVED`), `published_at`, `archived_at`, and timestamps. A check keeps `published_at` null exactly while the year is `DRAFT`. There is no `schoolId`. A published year's code and dates are immutable — only its title may be corrected — so a calendar schools already run against cannot be silently re-dated. Overlapping ranges are refused by the service against the whole platform calendar; the table's check only enforces ordering, because overlap is a rule about two rows that needs a sentence naming the year in the way.
+
+A school's *original* term survives date edits through the immutable start/end snapshot on `school_academic_years`, introduced in a later phase; until then `academic_years` keeps its own dates untouched.
 
 ### `grades`, `subjects`, and `classrooms`
 
@@ -193,7 +204,9 @@ The figure is written by two services and each writes what the other cannot: `se
 
 ### `students`
 
-School-local admission/student number, name, national identifier, date of birth, status, and timestamps. All three identity fields are mandatory. Both the student number and the national ID are unique **platform-wide** (`students_admission_number_unique`, `students_national_id_unique`), because each identifies a person rather than a school-local record: a school-local unique `(schoolId, admissionNumber)` remains as well but is subsumed by the global one. Uniqueness applies to archived and withdrawn rows too — withdrawing a student does not release their identifiers. The national ID is normalized (Persian/Arabic digits to ASCII) and checked against the Iranian checksum before storage; the student number is 8–11 digits. The birth date must place the student under nineteen at registration (exactly nineteen is refused), which the schema re-checks on the server.
+The person. `studentNumber` (8–11 digits, the platform's person identifier) and `nationalId` (10 digits, checksum-validated) are mandatory and platform-unique, including people with no enrollment. Both are the registration lookup keys: the workflow resolves them against the platform before creating anything, so an identity is created only on a true miss. A school may inspect a matched person only when it has enrolled them; otherwise the lookup answers "found" without returning the record, and the write path refuses to attach an enrollment to a person another school owns. `firstName`, `lastName`, and `birthDate` are mandatory; `fatherName` and `gender` are nullable and never invented. There is no `schoolId` and no status — those belong to enrollment.
+
+Both identifiers are platform-unique (`students_student_number_unique`, `students_national_id_unique`) and normalized from Persian/Arabic digits before validation and storage. Uniqueness applies to every person regardless of enrollment state — archiving an enrollment does not release the identifier. The national ID is checked against the Iranian checksum; the student number is 8–11 digits. The birth date must place the student under nineteen at registration (exactly nineteen is refused). Optional identity fields (`fatherName`, `gender`) stay null when not supplied and are never backfilled with invented values.
 
 ### `guardians` and `student_guardians`
 
@@ -201,7 +214,13 @@ Store a normalized mobile number for matching and delivery, plus an optional ema
 
 ### `enrollments`
 
-References school, student, academic year, and classroom and includes `startDate` (inclusive), `endDate` (exclusive, nullable for an open current enrollment), and status. Enrollment is separate from the student profile: a student keeps one profile row across academic years and gains one enrollment row per year, so re-enrollment never duplicates identity. Composite foreign keys ensure all references are same-school and classroom/year-compatible. Multiple sequential enrollments are allowed for classroom transfers, but date ranges for the same student and academic year must not overlap. PostgreSQL enforces this with a range exclusion constraint. A transfer closes the prior enrollment and creates a new enrollment; attendance remains linked to the enrollment that was effective on the attendance business date. Closing an academic year archives only active enrollments in that year; reactivating a student profile never reopens historical enrollments.
+References a global student identity, a school, a school academic year, and a classroom, and carries the school's `admissionNumber`, `startDate`, `endDate`, `status`, and `closureReason`. The admission number is unique per `(schoolId, academicYearId)` across non-closed rows, so a transfer within a year may reuse it while two schools, or two years, may hold the same one. The student reference is a plain FK to the global identity — a person may be enrolled at several schools — while the classroom and year keep their same-school composite foreign keys. Composite foreign keys ensure all references are same-school and classroom/year-compatible. Multiple sequential enrollments are allowed for classroom transfers, but date ranges for the same student and academic year must not overlap. PostgreSQL enforces this with a range exclusion constraint.
+
+### Platform-wide active enrollment
+
+`enrollments.active_global_year_id` is a copy of the enrollment's global academic year, written by the trigger `enrollments_sync_active_global_year` and never by application code. It is non-null while the row is `ACTIVE` and NULL once the row is `CLOSED`, and the partial unique index `enrollments_one_active_per_global_year_unique` over `(student_id, active_global_year_id)` enforces the platform-wide rule that a student has at most one running enrollment in a given global year, regardless of school. Closed rows store NULL and therefore never conflict, which is what makes a transfer legal: the source row closes (its copy becomes NULL) and the destination row may take the key.
+
+Lifecycle is a pair, not a single column: `status` is `ACTIVE` while the registration runs and `CLOSED` once it has ended, and `closureReason` says why — `TRANSFERRED`, `DROPPED_OUT`, `GRADUATED`, or `CANCELLED` when an operator closes one enrollment, and `COMPLETED` when the academic year's close ends every registration still running in it. A check constraint (`enrollments_closure_reason_check`) refuses an active row that carries a reason and a closed row that lacks one. Closing is one-way: a closed enrollment is never reopened, and a returning student receives a new enrollment on the same identity. A transfer closes the prior enrollment (`CANCELLED`, since the student has not left the school) and creates a new enrollment that carries the admission number forward; attendance remains linked to the enrollment that was effective on the attendance business date. Closing an academic year closes only active enrollments in that year as `COMPLETED`; the person's identity is untouched.
 
 ### `attendance_sessions`
 
@@ -237,12 +256,14 @@ Include nullable school, actor user, optional actor membership, action, entity t
 |---|---:|---|
 | `users` | No | Global identity. |
 | `platform_admins` | No | Explicit platform authorization. |
-| `schools` | Root ID | Tenant root. |
+| `schools` | Root ID | Tenant root; platform-level `code` unique when present. |
 | `school_memberships` | Yes | Unique school/user and user-to-school membership. |
 | `school_settings` | Yes | One-to-one school foreign key. |
 | `teacher_profiles` | Yes | Composite reference to the membership's own school; unique membership. |
 | `teacher_registrations` | Yes | Composite reference to the membership's own school once claimed; one live authorization per number per school. |
 | `otp_challenges` | Yes (nullable) | Nullable composite reference for tenant-scoped purposes; null for login and password reset, which are not tenant-bound. |
+| `global_academic_years` | No | Platform calendar; unique platform-wide code, no tenant column. |
+| `school_academic_years` | Yes | Same-school composite references from every dependent table; unique per global year. |
 | `academic_years`, `grades`, `subjects` | Yes | School-scoped unique codes. |
 | `classrooms` | Yes | Composite references to school/year/grade. |
 | `school_periods`, `school_operating_days` | Yes | School-scoped period list keyed on `(schoolId, ordinal)`, and an operating-day set keyed on `(schoolId, dayOfWeek)`. |
@@ -273,20 +294,27 @@ Every school-owned join table carries `schoolId`, even when derivable. This keep
 Tenant-scoped indexes should normally begin with `schoolId`:
 
 ```text
+schools(code) -- partial unique index where code is not null
 school_memberships(school_id, user_id)
 school_memberships(school_id, role, status)
 teacher_profiles(school_id, last_name, first_name) -- partial unique on (school_id, personnel_code) where not null
 teacher_registrations(school_id, status) -- partial unique on (school_id, phone_number) where not revoked
 otp_challenges(purpose, phone_number, created_at) -- partial unique pending per purpose+number
 otp_challenges(expires_at) -- for later cleanup of lapsed challenges
-academic_years(school_id, status)
+global_academic_years(status, start_date)
+school_academic_years(school_id, status)
+school_academic_years(global_academic_year_id) -- unique (school_id, global_academic_year_id)
 classrooms(school_id, academic_year_id, grade_id)
 school_periods(school_id, ordinal)
 timetable_entries(school_id, teacher_membership_id, status)
 timetable_entries(school_id, classroom_id, day_of_week)
 teacher_weekly_hour_requirements(school_id, academic_year_id)
-students(school_id, admission_number)
-students(school_id, status)
+students(student_number) -- unique platform-wide
+students(national_id) -- unique platform-wide
+enrollments(school_id, academic_year_id, admission_number) -- unique where status <> 'CLOSED'
+enrollments(student_id, active_global_year_id) -- unique where active_global_year_id is not null
+  -- platform-wide: one running enrollment per student per global academic year
+enrollments(school_id, student_id, academic_year_id, start_date) -- closed rows retained as history
 guardians(school_id, normalized_mobile) -- partial unique index where normalized_mobile is not null
 student_guardians(school_id, student_id)
 student_guardians(school_id, guardian_id)
@@ -309,6 +337,11 @@ audit_logs(actor_user_id, occurred_at)
 
 ## Confirmed design decisions
 
+- A school is an independent platform entity with its own stable id and lifecycle; managers reach it only through memberships, so replacing them changes nothing on `schools`.
+- A school has one platform-level `code`, unique when present, separate from the internal `slug` and from any official government identifier.
+- Platform Admin is the sole authority for creating schools and for their suspension and archival; School Admin remains a per-school role.
+- Academic years are global: one record per year, defined by Platform Admin, with a platform-unique code and a `DRAFT`/`PUBLISHED`/`ARCHIVED` lifecycle. A published year's dates are frozen, and publishing activates it for no school.
+- A school participates in a global year through `school_academic_years`, which is the row every school-owned academic foreign key references and which carries the school's own lifecycle (`NOT_ACTIVATED`/`ACTIVE`/`REGISTRATION_CLOSED`/`CLOSED`) and an immutable snapshot of its original dates.
 - A school membership has exactly one role: `SCHOOL_ADMIN` or `TEACHER`.
 - Classroom transfers are supported through non-overlapping effective-dated enrollments.
 - School Admins configure attendance SMS triggers in the admin panel; activity notifications are not part of the initial policy.
@@ -324,7 +357,7 @@ audit_logs(actor_user_id, occurred_at)
 - A school's week runs Saturday (1) through Friday (7).
 - Operational records use archive/status transitions instead of destructive deletion in the MVP.
 - Formal guardian-consent workflows are deferred; SMS eligibility remains explicit on the student-guardian relationship.
-- Student lifecycle uses `ACTIVE`, `WITHDRAWN`, `GRADUATED`, and `ARCHIVED`; non-active profiles may be explicitly reactivated, which changes only global profile status and never reopens enrollments or assigns a classroom.
+- Enrollment lifecycle is two states, `ACTIVE` and `CLOSED`, with a separate closure reason (`TRANSFERRED`, `DROPPED_OUT`, `GRADUATED`, `CANCELLED`, and the system-written `COMPLETED`); the pair is database-constrained. A closed enrollment is never reopened — a returning student registers anew on the same identity — and closing preserves the enrollment, its dates, and the attendance and activity history. No global student status exists.
 - Guardian mobile and student national ID are normalized at the application boundary before school-scoped uniqueness checks.
 - Student-guardian relationship rows are retained; new links require a relationship type, and SMS eligibility requires a valid normalized mobile.
 - Teacher registration state is separate from membership state: an authorization answers whether a number may register, a membership answers whether the person may access the school.

@@ -6,7 +6,7 @@ import { writeAuditEvent } from "@/lib/audit";
 import { getAuthForTransaction, mobileAccountEmail } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { UNIQUE_VIOLATION, postgresErrorCode, postgresErrorDetail } from "@/lib/db/errors";
-import { accounts, academicYears, schoolMemberships, schools, teacherProfiles, teacherRegistrations, teacherWeeklyHourRequirements, users } from "@/lib/db/schema";
+import { accounts, schoolAcademicYears, schoolMemberships, schools, teacherProfiles, teacherRegistrations, teacherWeeklyHourRequirements, users } from "@/lib/db/schema";
 import { normalizeIranianMobile } from "@/lib/mobile";
 import { requestOtp, verifyOtp } from "@/features/otp/service";
 
@@ -447,9 +447,9 @@ export async function setTeacherStatus(options: { headers: Headers; input: SetTe
     let existingHours: number | null = null;
     if (input.status === "ACTIVE") {
       const [year] = await tx
-        .select({ id: academicYears.id })
-        .from(academicYears)
-        .where(and(eq(academicYears.schoolId, context.schoolId), eq(academicYears.status, "ACTIVE")))
+        .select({ id: schoolAcademicYears.id })
+        .from(schoolAcademicYears)
+        .where(and(eq(schoolAcademicYears.schoolId, context.schoolId), eq(schoolAcademicYears.status, "ACTIVE")))
         .limit(1);
       if (!year) throw new Error(NO_ACTIVE_YEAR_MESSAGE);
       yearId = year.id;
@@ -541,9 +541,9 @@ export async function setTeacherWeeklyHours(options: { headers: Headers; input: 
     if (resolved.role !== "TEACHER") throw new Error("Teacher registration not found.");
 
     const [year] = await tx
-      .select({ id: academicYears.id, name: academicYears.name })
-      .from(academicYears)
-      .where(and(eq(academicYears.schoolId, context.schoolId), eq(academicYears.status, "ACTIVE")))
+      .select({ id: schoolAcademicYears.id, name: schoolAcademicYears.name })
+      .from(schoolAcademicYears)
+      .where(and(eq(schoolAcademicYears.schoolId, context.schoolId), eq(schoolAcademicYears.status, "ACTIVE")))
       .limit(1);
     if (!year) throw new Error(NO_ACTIVE_YEAR_MESSAGE);
 

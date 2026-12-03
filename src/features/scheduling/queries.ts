@@ -6,7 +6,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { requireSchoolAccess, type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
 import {
-  academicYears,
+  schoolAcademicYears,
   classrooms,
   schoolMemberships,
   schoolOperatingDays,
@@ -45,8 +45,8 @@ export async function getSchoolTimetableSettings(context: ActiveSchoolMembership
     getDb().select({ dayOfWeek: schoolOperatingDays.dayOfWeek }).from(schoolOperatingDays)
       .where(eq(schoolOperatingDays.schoolId, context.schoolId))
       .orderBy(asc(schoolOperatingDays.dayOfWeek)),
-    getDb().select({ startDate: academicYears.startDate }).from(academicYears)
-      .where(and(eq(academicYears.schoolId, context.schoolId), eq(academicYears.status, "ACTIVE")))
+    getDb().select({ startDate: schoolAcademicYears.originalStartDate }).from(schoolAcademicYears)
+      .where(and(eq(schoolAcademicYears.schoolId, context.schoolId), eq(schoolAcademicYears.status, "ACTIVE")))
       .limit(1),
   ]);
   const [activeYear] = activeYears;
@@ -144,9 +144,9 @@ export async function listTimetableForContext(
  * historical queries rather than appearing in every picker.
  */
 export async function listSchedulableAcademicYears(context: ActiveSchoolMembership) {
-  return getDb().select().from(academicYears)
-    .where(and(eq(academicYears.schoolId, context.schoolId), inArray(academicYears.status, ["DRAFT", "ACTIVE"])))
-    .orderBy(asc(academicYears.startDate));
+  return getDb().select().from(schoolAcademicYears)
+    .where(and(eq(schoolAcademicYears.schoolId, context.schoolId), inArray(schoolAcademicYears.status, ["NOT_ACTIVATED", "ACTIVE"])))
+    .orderBy(asc(schoolAcademicYears.originalStartDate));
 }
 
 export async function listTeacherHourRequirementsForContext(context: ActiveSchoolMembership, academicYearId: string) {

@@ -127,6 +127,69 @@
       "when": 1797200000010,
       "tag": "0017_student_identity_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797200000011,
+      "tag": "0018_platform_school_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797200000012,
+      "tag": "0019_global_academic_years",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797200000013,
+      "tag": "0020_school_academic_years",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797200000014,
+      "tag": "0021_student_identity_enrollment",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797200000015,
+      "tag": "0022_enrollment_closure_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797200000017,
+      "tag": "0023_drop_withdrawn_transfer",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797200000018,
+      "tag": "0024_drop_enrollment_global_year",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797200000019,
+      "tag": "0025_enrollment_global_year_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797200000020,
+      "tag": "0026_enrollment_active_global_year_unique",
+      "breakpoints": true
     }
   ]
 }

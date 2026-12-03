@@ -49,7 +49,7 @@ export default async function ClassroomsPage({ searchParams }: { searchParams: P
   // recent editable one, so the table still opens on something it can work in rather
   // than on every year it has ever had.
   const activeYear = years.find((year) => year.status === "ACTIVE")
-    ?? years.filter((year) => year.status === "DRAFT").at(-1)
+    ?? years.filter((year) => year.status === "NOT_ACTIVATED").at(-1)
     ?? null;
 
   const parsed = classroomTableFilterSchema.safeParse({
@@ -80,7 +80,7 @@ export default async function ClassroomsPage({ searchParams }: { searchParams: P
   // service applies — a closed or archived year is refused — so the picker offers exactly
   // the years a class can actually be created in, and the two cannot disagree.
   const createYears = years
-    .filter((year) => year.status !== "CLOSED" && year.status !== "ARCHIVED")
+    .filter((year) => year.status !== "CLOSED")
     .map((year) => ({ id: year.id, name: year.name, code: year.code }));
   const filtered = Boolean(filters.name || filters.code || filters.gradeId || filters.q || filters.academicYearId);
 

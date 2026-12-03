@@ -1,0 +1,251 @@
+import { config } from "dotenv";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+import { and, eq } from "drizzle-orm";
+
+import { getAuth } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import {
+  accounts,
+  auditLogs,
+  classActivities,
+  classrooms,
+  teacherWeeklyHourRequirements,
+  timetableEntries,
+  grades,
+  globalAcademicYears,
+  schoolAcademicYears,
+  schoolMemberships,
+  schoolSettings,
+  schools,
+  sessions,
+  users,
+} from "@/lib/db/schema";
+
+import { createAcademicYear, transitionAcademicYear, updateAcademicYear } from "@/features/academics/services";
+import { ensureGlobalYear } from "@/features/academic-years/fixtures";
+
+config({ path: ".env.local" });
+
+const canRun = Boolean(
+  process.env.DATABASE_URL &&
+    process.env.BETTER_AUTH_SECRET &&
+    process.env.BETTER_AUTH_URL &&
+    process.env.RUN_DB_INTEGRATION_TESTS === "1",
+);
+
+const BASE_URL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
+const PASSWORD = "A-secure-password-123!";
+
+function cookieHeader(response: Response) {
+  const headers = response.headers as Headers & { getSetCookie?: () => string[] };
+  const setCookies = headers.getSetCookie?.() ?? [response.headers.get("set-cookie") ?? ""];
+  return setCookies.map((value) => value.split(";", 1)[0]).filter(Boolean).join("; ");
+}
+
+type Actor = { userId: string; headers: Headers; schoolId: string };
+
+async function createSchoolAdmin(suffix: string): Promise<Actor> {
+  const auth = getAuth();
+  const email = `say-${suffix}-${crypto.randomUUID()}@example.com`;
+  const signUp = await auth.handler(
+    new Request(`${BASE_URL}/api/auth/sign-up/email`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: `SAY ${suffix}`, email, password: PASSWORD }),
+    }),
+  );
+  expect(signUp.ok).toBe(true);
+  const created = (await signUp.json()) as { user: { id: string } };
+
+  const signIn = await auth.handler(
+    new Request(`${BASE_URL}/api/auth/sign-in/email`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password: PASSWORD }),
+    }),
+  );
+  expect(signIn.ok).toBe(true);
+
+  const db = getDb();
+  const [school] = await db.insert(schools).values({ slug: `say-${suffix}-${crypto.randomUUID().slice(0, 8)}`, name: `مدرسه ${suffix}` }).returning({ id: schools.id });
+  await db.insert(schoolSettings).values({ schoolId: school.id }).onConflictDoNothing();
+  await db.insert(schoolMemberships).values({ schoolId: school.id, userId: created.user.id, role: "SCHOOL_ADMIN", status: "ACTIVE" });
+
+  return { userId: created.user.id, headers: new Headers({ cookie: cookieHeader(signIn) }), schoolId: school.id };
+}
+
+async function deleteActor(actor: Actor) {
+  const db = getDb();
+  // The membership is referenced by audits and by the school-year activities the suite
+  // may have created; clear those before the membership itself.
+  await db.delete(auditLogs).where(eq(auditLogs.schoolId, actor.schoolId));
+  await db.delete(classActivities).where(eq(classActivities.schoolId, actor.schoolId));
+  await db.delete(timetableEntries).where(eq(timetableEntries.schoolId, actor.schoolId));
+  await db.delete(teacherWeeklyHourRequirements).where(eq(teacherWeeklyHourRequirements.schoolId, actor.schoolId));
+  await db.delete(classrooms).where(eq(classrooms.schoolId, actor.schoolId));
+  await db.delete(grades).where(eq(grades.schoolId, actor.schoolId));
+  await db.delete(schoolAcademicYears).where(eq(schoolAcademicYears.schoolId, actor.schoolId));
+  await db.delete(schoolMemberships).where(eq(schoolMemberships.schoolId, actor.schoolId));
+  await db.delete(schoolSettings).where(eq(schoolSettings.schoolId, actor.schoolId));
+  await db.delete(schools).where(eq(schools.id, actor.schoolId));
+  await db.delete(accounts).where(eq(accounts.userId, actor.userId));
+  await db.delete(sessions).where(eq(sessions.userId, actor.userId));
+  await db.delete(users).where(eq(users.id, actor.userId));
+}
+
+describe.skipIf(!canRun)("school academic year relationship and lifecycle", () => {
+  let schoolA: Actor;
+  let schoolB: Actor;
+  const codes: string[] = [];
+
+  beforeAll(async () => {
+    schoolA = await createSchoolAdmin("a");
+    schoolB = await createSchoolAdmin("b");
+  });
+
+  afterAll(async () => {
+    for (const actor of [schoolA, schoolB]) if (actor) await deleteActor(actor);
+    // Global years created for this suite, after every referencing school year is gone.
+    for (const code of codes) await getDb().delete(globalAcademicYears).where(eq(globalAcademicYears.code, code));
+  });
+
+  it("lets two schools participate in one global year independently", async () => {
+    const code = `SHARED-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(code);
+    const range = { code, startDate: "2062-09-23", endDate: "2063-06-20" };
+    await ensureGlobalYear(range);
+
+    const a = await createAcademicYear({ headers: schoolA.headers, input: { ...range, name: "سال مشترک A" } });
+    const b = await createAcademicYear({ headers: schoolB.headers, input: { ...range, name: "سال مشترک B" } });
+
+    expect(a.globalAcademicYearId).toBe(b.globalAcademicYearId);
+    expect(a.id).not.toBe(b.id);
+    // Both begin unactivated: adopting the calendar is not activating the year.
+    expect(a.status).toBe("NOT_ACTIVATED");
+    expect(b.status).toBe("NOT_ACTIVATED");
+  });
+
+  it("refuses a second participation in the same global year for one school", async () => {
+    const code = `ONCE-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(code);
+    const range = { code, startDate: "2064-09-23", endDate: "2065-06-20" };
+    await ensureGlobalYear(range);
+    await createAcademicYear({ headers: schoolA.headers, input: { ...range, name: "یک" } });
+
+    await expect(
+      createAcademicYear({ headers: schoolA.headers, input: { ...range, name: "دو", startDate: "2064-09-23", endDate: "2065-06-20" } }),
+    ).rejects.toThrow(/already used in this school|overlaps/);
+  });
+
+  it("moves one school's lifecycle without touching the other school's row", async () => {
+    const code = `LIFE-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(code);
+    const range = { code, startDate: "2066-09-23", endDate: "2067-06-20" };
+    await ensureGlobalYear(range);
+
+    const a = await createAcademicYear({ headers: schoolA.headers, input: { ...range, name: "سال A" } });
+    const b = await createAcademicYear({ headers: schoolB.headers, input: { ...range, name: "سال B" } });
+
+    await transitionAcademicYear({ headers: schoolA.headers, input: { academicYearId: a.id, status: "ACTIVE" } });
+    await transitionAcademicYear({ headers: schoolA.headers, input: { academicYearId: a.id, status: "REGISTRATION_CLOSED" } });
+
+    const [rowA] = await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, a.id));
+    const [rowB] = await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, b.id));
+
+    expect(rowA.status).toBe("REGISTRATION_CLOSED");
+    expect(rowA.registrationClosedAt).not.toBeNull();
+    // The other school is untouched by A's decisions.
+    expect(rowB.status).toBe("NOT_ACTIVATED");
+    expect(rowB.registrationClosedAt).toBeNull();
+  });
+
+  it("keeps a school's recorded term when the global calendar is corrected", async () => {
+    const code = `DRIFT-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(code);
+    const original = { code, startDate: "2068-09-23", endDate: "2069-06-20" };
+    const global = await ensureGlobalYear(original);
+
+    const year = await createAcademicYear({ headers: schoolA.headers, input: { ...original, name: "سال ثابت" } });
+    const [before] = await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, year.id));
+    expect(before.originalStartDate).toBe("2068-09-23");
+    expect(before.originalEndDate).toBe("2069-06-20");
+
+    // Correct the platform calendar directly, as a platform-side correction would.
+    await getDb().update(globalAcademicYears).set({ startDate: "2068-09-25" }).where(eq(globalAcademicYears.id, global.id));
+
+    const [after] = await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, year.id));
+    expect(after.originalStartDate).toBe("2068-09-23");
+    expect(after.originalEndDate).toBe("2069-06-20");
+    // The school's live snapshot is what every date rule reads, so nothing moved.
+    expect(after.globalAcademicYearId).toBe(before.globalAcademicYearId);
+  });
+
+  it("does not let a school adopt an unpublished global year", async () => {
+    const code = `DRAFT-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(code);
+    await getDb().insert(globalAcademicYears).values({
+      code,
+      title: `پیش‌نویس ${code}`,
+      startDate: "2070-09-23",
+      endDate: "2071-06-20",
+      status: "DRAFT",
+    });
+
+    await expect(
+      createAcademicYear({ headers: schoolA.headers, input: { code, name: "سال پیش‌نویس", startDate: "2070-09-23", endDate: "2071-06-20" } }),
+    ).rejects.toThrow("This global academic year is not published yet.");
+  });
+
+  it("refuses to adopt a code with no global year at all", async () => {
+    await expect(
+      createAcademicYear({ headers: schoolA.headers, input: { code: "NO-SUCH-YEAR", name: "بدون سال جهانی", startDate: "2072-09-23", endDate: "2073-06-20" } }),
+    ).rejects.toThrow("No global academic year matches this code.");
+  });
+
+  it("keeps tenant isolation on the year's own writes", async () => {
+    const code = `ISO-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(code);
+    const range = { code, startDate: "2074-09-23", endDate: "2075-06-20" };
+    await ensureGlobalYear(range);
+    const mine = await createAcademicYear({ headers: schoolA.headers, input: { ...range, name: "سال من" } });
+
+    // School B cannot edit or transition A's year, because the service scopes by the
+    // caller's verified school and finds no row under B for that id.
+    await expect(
+      updateAcademicYear({ headers: schoolB.headers, input: { academicYearId: mine.id, code, name: "دستبرد", startDate: "2074-09-23", endDate: "2075-06-20" } }),
+    ).rejects.toThrow("Academic year not found.");
+    await expect(
+      transitionAcademicYear({ headers: schoolB.headers, input: { academicYearId: mine.id, status: "ACTIVE" } }),
+    ).rejects.toThrow("Academic year not found.");
+
+    const [row] = await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, mine.id));
+    expect(row.name).toBe("سال من");
+    expect(row.status).toBe("NOT_ACTIVATED");
+  });
+
+  it("keeps dependent classrooms attached to the same school year", async () => {
+    const code = `DEP-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(code);
+    const range = { code, startDate: "2076-09-23", endDate: "2077-06-20" };
+    await ensureGlobalYear(range);
+    const year = await createAcademicYear({ headers: schoolA.headers, input: { ...range, name: "سال وابستگی" } });
+
+    const db = getDb();
+    const [grade] = await db.insert(grades).values({ schoolId: schoolA.schoolId, code: `G-${crypto.randomUUID().slice(0, 4)}`, name: "پایه" }).returning();
+    const [room] = await db.insert(classrooms).values({ schoolId: schoolA.schoolId, academicYearId: year.id, gradeId: grade.id, code: "A", name: "کلاس" }).returning();
+
+    const [joined] = await db
+      .select({ classroomId: classrooms.id, yearId: schoolAcademicYears.id, globalId: schoolAcademicYears.globalAcademicYearId })
+      .from(classrooms)
+      .innerJoin(schoolAcademicYears, and(
+        eq(schoolAcademicYears.id, classrooms.academicYearId),
+        eq(schoolAcademicYears.schoolId, classrooms.schoolId),
+      ))
+      .where(eq(classrooms.id, room.id));
+    expect(joined.yearId).toBe(year.id);
+    expect(joined.globalId).toBe(year.globalAcademicYearId);
+  });
+});

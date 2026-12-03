@@ -23,7 +23,6 @@ import {
   updateGradeSchema,
   updateSchoolConfigurationSchema,
   updateSubjectSchema,
-  updateSchoolStatusSchema,
 } from "./schema";
 import {
   archiveClassroom,
@@ -43,7 +42,6 @@ import {
   updateGrade,
   updateSchoolConfiguration,
   updateSubject,
-  updateSchoolStatus,
 } from "./services";
 
 const ACADEMICS_PATHS = ["/academics", "/academics/years", "/academics/catalog", "/academics/classrooms", "/dashboard"] as const;
@@ -66,14 +64,6 @@ export async function updateSchoolConfigurationAction(_previous: unknown, formDa
     },
     "تنظیمات مدرسه ذخیره شد.",
   );
-}
-
-export async function updateSchoolStatusAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
-  return executeAction(async () => {
-    const result = await updateSchoolStatus({ headers: await headers(), input: updateSchoolStatusSchema.parse(formDataToObject(formData)) });
-    revalidateAcademics();
-    return result;
-  }, "وضعیت مدرسه به‌روزرسانی شد.");
 }
 
 export async function createAcademicYearAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {

@@ -5,13 +5,13 @@ vi.mock("server-only", () => ({}));
 
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
+import { insertSchoolYear } from "@/features/academic-years/fixtures";
+import { insertEnrollment, insertStudentIdentity } from "@/features/students/test-fixtures";
 import {
-  academicYears,
   attendanceRecords,
   attendanceSessions,
   auditLogs,
   classrooms,
-  enrollments,
   grades,
   guardians,
   notificationOutbox,
@@ -21,7 +21,6 @@ import {
   schoolSettings,
   schools,
   studentGuardians,
-  students,
   subjects,
   teacherWeeklyHourRequirements,
   timetableEntries,
@@ -72,12 +71,12 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     const userId = `phase6-user-${crypto.randomUUID()}`;
     await db.insert(users).values({ id: userId, name: "Phase 6 Admin", email: `${userId}@example.com`, emailVerified: true });
     const [membership] = await db.insert(schoolMemberships).values({ schoolId: school.id, userId, role: "SCHOOL_ADMIN", status: "ACTIVE" }).returning();
-    const [year] = await db.insert(academicYears).values({ schoolId: school.id, code: "1405", name: "سال فعال", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }).returning();
+    const year = await insertSchoolYear({ schoolId: school.id, code: "1405", name: "سال فعال", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }, db);
     academicYearId.value = year.id;
     const [grade] = await db.insert(grades).values({ schoolId: school.id, code: "G1", name: "پایه اول" }).returning();
     const [classroom] = await db.insert(classrooms).values({ schoolId: school.id, academicYearId: year.id, gradeId: grade.id, code: "A", name: "کلاس اول" }).returning();
-    const [student] = await db.insert(students).values({ schoolId: school.id, admissionNumber: "10000001", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("10000001"), birthDate: "2016-01-01" }).returning();
-    const enrollment = await db.insert(enrollments).values({ schoolId: school.id, studentId: student.id, academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23" }).returning();
+    const [student] = await insertStudentIdentity({ studentNumber: "10000001", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("10000001"), birthDate: "2016-01-01" });
+    const enrollment = await insertEnrollment({ schoolId: school.id, studentId: student.id, admissionNumber: "A-1", academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23" });
     const [guardian] = await db.insert(guardians).values({ schoolId: school.id, firstName: "مریم", lastName: "احمدی", normalizedMobile: "09120000000" }).returning();
     await db.insert(studentGuardians).values({ schoolId: school.id, studentId: student.id, guardianId: guardian.id, relationshipType: "مادر", receivesSms: true });
     // A 30-minute window after each period, so the deadline is exercised rather
@@ -599,11 +598,11 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     const rotatingUserId = `phase6-rotating-admin-${crypto.randomUUID()}`;
     await db.insert(users).values({ id: rotatingUserId, name: "مدیر چرخشی", email: `${rotatingUserId}@example.com`, emailVerified: true });
     const [rotatingMembership] = await db.insert(schoolMemberships).values({ schoolId: rotatingSchool.id, userId: rotatingUserId, role: "SCHOOL_ADMIN", status: "ACTIVE" }).returning();
-    const [rotatingYear] = await db.insert(academicYears).values({ schoolId: rotatingSchool.id, code: "1405", name: "سال چرخشی", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }).returning();
+    const rotatingYear = await insertSchoolYear({ schoolId: rotatingSchool.id, code: "1405", name: "سال چرخشی", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }, db);
     const [rotatingGrade] = await db.insert(grades).values({ schoolId: rotatingSchool.id, code: "G1", name: "پایه" }).returning();
     const [rotatingClassroom] = await db.insert(classrooms).values({ schoolId: rotatingSchool.id, academicYearId: rotatingYear.id, gradeId: rotatingGrade.id, code: "A", name: "کلاس" }).returning();
-    const [rotatingStudent] = await db.insert(students).values({ schoolId: rotatingSchool.id, admissionNumber: "10000002", firstName: "رها", lastName: "چرخشی", nationalId: nationalIdWithChecksum("10000002"), birthDate: "2016-01-02" }).returning();
-    const [rotatingEnrollment] = await db.insert(enrollments).values({ schoolId: rotatingSchool.id, studentId: rotatingStudent.id, academicYearId: rotatingYear.id, classroomId: rotatingClassroom.id, startDate: "2026-09-23" }).returning();
+    const [rotatingStudent] = await insertStudentIdentity({ studentNumber: "10000002", firstName: "رها", lastName: "چرخشی", nationalId: nationalIdWithChecksum("10000002"), birthDate: "2016-01-02" });
+    const [rotatingEnrollment] = await insertEnrollment({ schoolId: rotatingSchool.id, studentId: rotatingStudent.id, admissionNumber: "A-2", academicYearId: rotatingYear.id, classroomId: rotatingClassroom.id, startDate: "2026-09-23" });
     await db.insert(schoolOperatingDays).values([1, 2, 3, 4, 5].map((dayOfWeek) => ({ schoolId: rotatingSchool.id, dayOfWeek })));
     // Noon opening, late-afternoon closing: the pair the deadline must follow.
     await db.insert(schoolSettings).values({ schoolId: rotatingSchool.id, attendanceSubmissionMinutes: 30, shiftType: "ROTATING", rotationBaseDate: SATURDAY });
@@ -676,9 +675,9 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     const userId = `phase6-daily-${suffix}-${crypto.randomUUID()}`;
     await db.insert(users).values({ id: userId, name: "دبیر روزانه", email: `${userId}@example.com`, emailVerified: true });
     const [membership] = await db.insert(schoolMemberships).values({ schoolId: school.id, userId, role: "TEACHER", status: "ACTIVE" }).returning();
-    const [year] = await db.insert(academicYears).values({
+    const year = await insertSchoolYear({
       schoolId: school.id, code: "1405", name: "سال", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE",
-    }).returning();
+    }, db);
     const [grade] = await db.insert(grades).values({ schoolId: school.id, code: "G1", name: "پایه" }).returning();
     const [classroom] = await db.insert(classrooms).values({
       schoolId: school.id, academicYearId: year.id, gradeId: grade.id, code: "A", name: "کلاس روزانه",
@@ -687,10 +686,10 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     // mints a new school on each call, so the identity is derived from a fresh UUID
     // rather than repeating one constant that a second call would collide on.
     const identitySeed = String(parseInt(crypto.randomUUID().replace(/\D/g, "").slice(0, 8), 10) % 100000000).padStart(8, "0");
-    const [student] = await db.insert(students).values({ schoolId: school.id, admissionNumber: `1000${identitySeed.slice(-4)}`, firstName: "رها", lastName: "روزانه", nationalId: nationalIdWithChecksum(identitySeed), birthDate: "2016-01-03" }).returning();
-    const [enrollment] = await db.insert(enrollments).values({
-      schoolId: school.id, studentId: student.id, academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23",
-    }).returning();
+    const [student] = await insertStudentIdentity({ studentNumber: `1000${identitySeed.slice(-4)}`, firstName: "رها", lastName: "روزانه", nationalId: nationalIdWithChecksum(identitySeed), birthDate: "2016-01-03" });
+    const [enrollment] = await insertEnrollment({
+      schoolId: school.id, studentId: student.id, admissionNumber: "A-3", academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23",
+    });
     // Every weekday, a morning shift, and a 30-minute grace after the bell.
     await db.insert(schoolOperatingDays).values([1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({ schoolId: school.id, dayOfWeek })));
     // A full day of grace, so every period today is still open whenever the suite runs.
