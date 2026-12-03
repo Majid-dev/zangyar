@@ -72,6 +72,15 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "No account exists for this mobile number.": "حسابی با این شماره همراه وجود ندارد؛ ابتدا حساب ساخته شود.",
   "This person already belongs to this school.": "این شخص از قبل عضو این مدرسه است.",
   "Selected classroom is not available for this account.": "کلاس انتخاب‌شده برای این حساب در دسترس نیست.",
+  // Platform administration (ADR-003, ADR-064)
+  "This account belongs to a school and cannot hold platform access. Remove the school membership first.":
+    "این حساب عضو یک مدرسه است و نمی‌تواند دسترسی مدیریت سکو داشته باشد. ابتدا عضویت مدرسه را لغو کنید.",
+  "This account is a Platform Admin and cannot belong to a school.":
+    "این حساب مدیر سکو است و نمی‌تواند عضو مدرسه باشد.",
+  "This account is already a Platform Admin.": "این حساب از قبل مدیر سکو است.",
+  "Platform Admin not found.": "مدیر سکوی موردنظر پیدا نشد.",
+  "A Platform Admin cannot revoke their own platform access.":
+    "مدیر سکو نمی‌تواند دسترسی مدیریت سکوی خودش را لغو کند.",
   "SMS recipients require a guardian mobile.": "برای دریافت پیامک، ثبت شماره همراه ولی لازم است.",
   "Student is not available for enrollment.": "دانش‌آموز انتخاب‌شده برای ثبت‌نام در دسترس نیست.",
   "Student not found.": "دانش‌آموز پیدا نشد.",

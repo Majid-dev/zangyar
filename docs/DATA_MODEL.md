@@ -67,7 +67,7 @@ erDiagram
 | Entity | Ownership | Cardinality and lifecycle |
 |---|---|---|
 | `users` | Global | One account can have many school memberships. Managed with the authentication system. Login identity is the unique `phoneNumber` (canonical `09XXXXXXXXX`); `phoneNumberVerified` must be true for sign-in. `email` remains a required unique column because Better Auth identity rows still carry one. |
-| `platform_admins` | Platform | Explicit platform authorization for a user; may be revoked without changing school memberships. Platform Admin is the only authority that creates schools and changes their lifecycle. |
+| `platform_admins` | Platform | Explicit platform authorization for a user; revoked by timestamp rather than deleted, so the account, its password, and its sessions survive and the grant can be restored. Exclusive with an **active** `school_memberships` row in both directions, enforced by two constraint triggers (ADR-064); a revoked or suspended membership does not conflict. Platform Admin is the only authority that creates schools and changes their lifecycle, and the only authority that grants or revokes platform access. |
 | `schools` | Tenant root | The school is its own entity: it exists before its first manager and survives its last. `id` is stable and nothing on the row names a user. `slug` is the seed's natural key; `code` is the platform-level school identifier (nullable until an operator supplies one, partial-unique when present), deliberately not an official education-authority code. Created, activated, suspended, and archived by Platform Admin; historical records remain linked. |
 | `school_memberships` | School | Exactly one membership per user/school; each membership has exactly one role, either School Admin or Teacher. A school may have many managers and a user may belong to many schools; replacing every manager changes no row on `schools`. Status is `ACTIVE`, `SUSPENDED`, `REVOKED`, `PENDING_ADMIN_APPROVAL`, or `REJECTED`. Only `ACTIVE` grants school access, so teacher approval is the transition into it. |
 | `school_settings` | School | One-to-one configuration record; created with or shortly after a school. |
@@ -255,7 +255,7 @@ Include nullable school, actor user, optional actor membership, action, entity t
 | Entity | Explicit `schoolId` | Database protection |
 |---|---:|---|
 | `users` | No | Global identity. |
-| `platform_admins` | No | Explicit platform authorization. |
+| `platform_admins` | No | Explicit platform authorization. Unique per user; no active row for a user who holds an active school membership (ADR-064). |
 | `schools` | Root ID | Tenant root; platform-level `code` unique when present. |
 | `school_memberships` | Yes | Unique school/user and user-to-school membership. |
 | `school_settings` | Yes | One-to-one school foreign key. |

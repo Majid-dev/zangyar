@@ -208,6 +208,21 @@ function BatchReport({ outcome }: { outcome: BulkRegistrationOutcome }) {
         ) : null}
       </div>
 
+      {/* Which of the added numbers were already known to the platform. It is read as a
+          note rather than a warning: nothing went wrong, but an administrator who pasted a
+          column benefits from seeing that some of those people already had accounts. */}
+      {outcome.added.some((entry) => entry.existingAccount) ? (
+        <ul className="rounded-xl bg-sage/60 px-3 py-2 text-xs leading-6 text-muted">
+          {outcome.added.filter((entry) => entry.existingAccount).map((entry) => (
+            <li key={entry.mobile}>
+              <span dir="ltr" className="font-bold tabular-nums text-primary">{entry.mobile}</span>
+              {" — "}
+              حسابی با این نام از قبل وجود داشت: <span className="font-bold text-primary">{entry.existingAccount}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
       {outcome.rejected.length > 0 ? (
         <ul className="max-h-52 overflow-y-auto rounded-xl border border-border">
           {outcome.rejected.map((entry, index) => (

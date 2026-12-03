@@ -20,7 +20,7 @@ export const metadata: Metadata = {
  */
 export default async function ResetPasswordPage() {
   const session = await getAuth().api.getSession({ headers: await headers() });
-  if (session?.user) redirect("/dashboard");
+  if (session?.user) redirect("/");
 
   return (
     <main className="min-h-screen bg-background lg:grid lg:grid-cols-[1.05fr_0.95fr]">

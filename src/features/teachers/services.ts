@@ -161,6 +161,12 @@ async function upsertWeeklyHours(
  * No account, membership, or invitation is created: the admin is only asserting
  * "this number may join us". The person creates their own identity — and supplies
  * their own name and personnel code — when they register.
+ *
+ * A number that already belongs to an account is reported back, not provisioned. The
+ * admin is told the person exists and what they are already called, so the list shows
+ * a name instead of a bare number and a second account is never created for the same
+ * person; the membership, and with it any access, still arrives only through that
+ * person's own registration and the admin's approval.
  */
 export async function registerTeacherMobile(options: { headers: Headers; input: RegisterTeacherMobileInput }) {
   const context = await requireTeacherManagementAccess(options.headers);
@@ -169,6 +175,14 @@ export async function registerTeacherMobile(options: { headers: Headers; input: 
 
   return getDb().transaction(async (tx) => {
     try {
+      // The identity, when one already exists. Read only, so nothing about the person's
+      // other schools or memberships is touched by this school authorizing their number.
+      const [account] = await tx
+        .select({ id: users.id, name: users.name })
+        .from(users)
+        .where(eq(users.phoneNumber, mobile))
+        .limit(1);
+
       const [registration] = await tx
         .insert(teacherRegistrations)
         .values({
@@ -187,12 +201,15 @@ export async function registerTeacherMobile(options: { headers: Headers; input: 
         entityType: "TEACHER_REGISTRATION",
         entityId: registration.id,
         // The number is the record's own key; repeating it in metadata would put
-        // contact details in the audit trail for no benefit. There is no other
-        // detail on this row to report.
-        metadata: {},
+        // contact details in the audit trail for no benefit. Whether an account already
+        // existed is the one fact worth keeping, because it is what the list will show.
+        metadata: { existingAccount: Boolean(account) },
       });
 
-      return { registrationId: registration.id };
+      return {
+        registrationId: registration.id,
+        existingAccount: account ? { userId: account.id, name: account.name } : null,
+      };
     } catch (error) {
       databaseConflict(error, "The mobile number could not be registered.");
     }
@@ -267,6 +284,16 @@ export async function registerTeacherMobiles(options: { headers: Headers; input:
   if (toWrite.length === 0) return { added: [], rejected } satisfies BulkRegistrationOutcome;
 
   const added = await getDb().transaction(async (tx) => {
+    // The identities the pasted numbers already belong to. Read before the insert so the
+    // confirmation can name them, and never written: a school authorizing a number is not
+    // a statement about the person's account, and an existing account is reused rather
+    // than duplicated by the registration that follows.
+    const knownAccounts = await tx
+      .select({ phoneNumber: users.phoneNumber, name: users.name })
+      .from(users)
+      .where(inArray(users.phoneNumber, toWrite));
+    const namesByMobile = new Map(knownAccounts.map((account) => [account.phoneNumber, account.name]));
+
     const rows = await tx
       .insert(teacherRegistrations)
       .values(toWrite.map((phoneNumber) => ({
@@ -288,10 +315,10 @@ export async function registerTeacherMobiles(options: { headers: Headers; input:
       action: "TEACHER_REGISTRATIONS_BULK_CREATED",
       entityType: "TEACHER_REGISTRATION",
       entityId: context.schoolId,
-      metadata: { added: rows.length, rejected: rejected.length },
+      metadata: { added: rows.length, rejected: rejected.length, existingAccounts: namesByMobile.size },
     });
 
-    return rows.map((row) => ({ mobile: row.phoneNumber }));
+    return rows.map((row) => ({ mobile: row.phoneNumber, existingAccount: namesByMobile.get(row.phoneNumber) ?? null }));
   });
 
   return { added, rejected } satisfies BulkRegistrationOutcome;

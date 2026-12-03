@@ -74,6 +74,15 @@ export type ShellProfile = {
   activeSchoolName: string;
   /** Empty unless switching is both possible and useful. */
   schools: readonly ShellSchool[];
+  /**
+   * The account page this person's settings link opens.
+   *
+   * The school shell's `/settings` is a school-scoped page: it resolves a membership and
+   * names the active school, so a Platform Admin who holds no membership cannot use it.
+   * The platform shell passes its own `/platform/profile` instead, and the menu then
+   * renders one link rather than deciding between two surfaces in the browser.
+   */
+  settingsHref?: string;
 };
 
 /**

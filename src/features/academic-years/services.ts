@@ -1,19 +1,14 @@
 import "server-only";
 
-import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
+import { and, desc, eq, gte, lte } from "drizzle-orm";
 
 import { fieldConflictFromConstraint } from "@/lib/actions/conflict";
 import { writeAuditEvent } from "@/lib/audit";
 import { requirePlatformAdmin } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
-import { schoolAcademicYears, globalAcademicYears, schools } from "@/lib/db/schema";
+import { globalAcademicYears } from "@/lib/db/schema";
 import { UNIQUE_VIOLATION, postgresErrorCode, postgresErrorDetail } from "@/lib/db/errors";
 
-import {
-  buildGlobalYearConflictReport,
-  type ProposedGlobalYear,
-  type SchoolAcademicYearRecord,
-} from "./conflict-audit";
 import { assertGlobalAcademicYearTransition, isGlobalAcademicYearEditable, type GlobalAcademicYearStatus } from "./policy";
 import {
   createGlobalAcademicYearSchema,
@@ -228,48 +223,3 @@ export async function transitionGlobalAcademicYear(options: { headers: Headers; 
   });
 }
 
-/**
- * Build the conflict report from the live database.
- *
- * Read-only. It joins every school's existing academic years to the schools that own
- * them, then classifies them against the global years that already exist (a published
- * global year's own code and dates are the proposal for that code). Nothing is written
- * and nothing is changed; the caller decides whether to act on it.
- *
- * Because a global year created through this phase carries the platform's code, and the
- * school rows carry their own codes, the comparison is by code — which is exactly the
- * question a migration has to answer: does this school's "1405" mean the platform's
- * "1405"?
- */
-export async function getGlobalYearConflictReport(options: { headers: Headers }) {
-  await requirePlatformAdmin(options.headers);
-  const db = getDb();
-
-  const [rows, globals] = await Promise.all([
-    db
-      .select({
-        schoolId: schoolAcademicYears.schoolId,
-        schoolSlug: schools.slug,
-        schoolName: schools.name,
-        academicYearId: schoolAcademicYears.id,
-        code: schoolAcademicYears.code,
-        name: schoolAcademicYears.name,
-        startDate: schoolAcademicYears.originalStartDate,
-        endDate: schoolAcademicYears.originalEndDate,
-        status: schoolAcademicYears.status,
-      })
-      .from(schoolAcademicYears)
-      .innerJoin(schools, eq(schools.id, schoolAcademicYears.schoolId))
-      .orderBy(asc(schools.slug), asc(schoolAcademicYears.originalStartDate)),
-    db.select().from(globalAcademicYears),
-  ]);
-
-  const proposals: ProposedGlobalYear[] = globals.map((year) => ({
-    code: year.code,
-    title: year.title,
-    startDate: year.startDate,
-    endDate: year.endDate,
-  }));
-
-  return buildGlobalYearConflictReport(rows as SchoolAcademicYearRecord[], proposals);
-}

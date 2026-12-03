@@ -11,6 +11,8 @@ import {
   accounts,
   auditLogs,
   platformAdmins,
+  globalAcademicYears,
+  schoolAcademicYears,
   schoolMemberships,
   schoolSettings,
   schools,
@@ -18,10 +20,8 @@ import {
   users,
 } from "@/lib/db/schema";
 import { FieldConflictError } from "@/lib/actions/conflict";
-import { schoolAcademicYears, globalAcademicYears } from "@/lib/db/schema";
 
-import { getGlobalYearConflictReport, createGlobalAcademicYear, transitionGlobalAcademicYear, updateGlobalAcademicYear } from "./services";
-import { insertSchoolYear } from "./fixtures";
+import { createGlobalAcademicYear, transitionGlobalAcademicYear, updateGlobalAcademicYear } from "./services";
 
 config({ path: ".env.local" });
 
@@ -195,48 +195,5 @@ describe.skipIf(!canRun)("global academic years", () => {
     // no school year's status.
     const schoolRows = await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.schoolId, createdSchoolIds[0]));
     expect(schoolRows).toHaveLength(0);
-  });
-
-  it("reports a conflict report that classifies school rows without changing them", async () => {
-    // The ambiguity this audit exists for can only come from *different schools*: one
-    // school cannot hold the same code twice. Two schools record 1405 with different
-    // dates, and no global year can satisfy both.
-    // The global calendar refuses overlapping years, so the audit's fixture projects the
-    // ambiguous pair onto a far-away range nothing else in the suite uses.
-    const code = `C${crypto.randomUUID().slice(0, 5)}`;
-    const matching = `M${crypto.randomUUID().slice(0, 5)}`;
-    const ambiguousStart = "2060-09-22";
-    const ambiguousEnd = "2061-09-22";
-    const schoolOne = createdSchoolIds[0];
-    const [schoolTwo] = await getDb()
-      .insert(schools)
-      .values({ slug: `gy-school-2-${crypto.randomUUID().slice(0, 8)}`, name: "مدرسه دوم سال" })
-      .returning({ id: schools.id });
-    createdSchoolIds.push(schoolTwo.id);
-
-    await insertSchoolYear({ schoolId: schoolOne, code, name: "الف", startDate: `${ambiguousStart}`, endDate: ambiguousEnd, status: "ACTIVE" });
-    await insertSchoolYear({ schoolId: schoolOne, code: matching, name: "ج", startDate: "2054-09-23", endDate: "2055-09-22", status: "NOT_ACTIVATED" });
-    // The second school's 1405 is a day longer — the mismatch a person must resolve.
-    await insertSchoolYear({ schoolId: schoolTwo.id, code, name: "د", startDate: "2060-09-23", endDate: ambiguousEnd, status: "NOT_ACTIVATED" });
-
-    // `insertSchoolYear` already created a global year per code, folding the schools'
-    // ranges. The audit compares each school row to that global year, so:
-    //   - `matching`'s global year equals its single school row -> MATCH.
-    //   - `code`'s school rows disagree with each other -> AMBIGUOUS, which is the
-    //     decision the audit exists to surface.
-
-    const report = await getGlobalYearConflictReport({ headers: platform.headers });
-    const byCode = new Map(report.groups.map((group) => [group.code, group]));
-    expect(byCode.get(matching)?.classification).toBe("MATCH");
-    expect(byCode.get(code)?.classification).toBe("AMBIGUOUS");
-    expect(report.needsManualReview).toBe(true);
-
-    // The read changed nothing: each school row still carries its own dates.
-    const rows = await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.code, code));
-    expect(rows.map((row) => row.originalStartDate).sort()).toEqual(["2060-09-22", "2060-09-23"]);
-  });
-
-  it("refuses the conflict report to a non-platform user", async () => {
-    await expect(getGlobalYearConflictReport({ headers: schoolAdmin.headers })).rejects.toMatchObject({ code: "PLATFORM_ACCESS_DENIED" });
   });
 });

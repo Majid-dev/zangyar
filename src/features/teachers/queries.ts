@@ -1,6 +1,7 @@
 import "server-only";
 
 import { and, asc, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 
 import type { ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
@@ -87,6 +88,17 @@ export type TeacherDetail = TeacherListRow & {
   createdAt: Date;
 };
 
+/**
+ * The account the authorized number already belongs to.
+ *
+ * Joined on the phone number rather than through the membership, because the whole
+ * point is the number authorized *before* anybody registered: there is no membership
+ * yet, and the person may already have an account at this or another school. Reading
+ * it here is what lets an unregistered row show a name instead of a bare number,
+ * without this school asserting anything about that account.
+ */
+const accountUser = alias(users, "account_user");
+
 /** The columns every teacher read selects, so list and detail cannot drift apart. */
 const teacherSelection = {
   registrationId: teacherRegistrations.id,
@@ -101,6 +113,11 @@ const teacherSelection = {
   membershipStatus: schoolMemberships.status,
   firstName: teacherProfiles.firstName,
   lastName: teacherProfiles.lastName,
+  // The account's own pair, used only while the teacher's school-local profile does not
+  // exist yet. A registered teacher's profile is authoritative and wins below.
+  accountFirstName: accountUser.firstName,
+  accountLastName: accountUser.lastName,
+  accountName: accountUser.name,
   mobileVerified: users.phoneNumberVerified,
   registeredAt: teacherRegistrations.claimedAt,
   createdAt: teacherRegistrations.createdAt,
@@ -115,6 +132,9 @@ type TeacherSelectionRow = {
   membershipStatus: MembershipStatus | null;
   firstName: string | null;
   lastName: string | null;
+  accountFirstName: string | null;
+  accountLastName: string | null;
+  accountName: string | null;
   mobileVerified: boolean | null;
   registeredAt: Date | null;
 };
@@ -140,8 +160,12 @@ function toRow(row: TeacherSelectionRow, options: ToRowOptions): TeacherListRow 
     personnelCode: row.personnelCode,
     registrationStatus: row.registrationStatus,
     membershipStatus: row.membershipStatus,
-    firstName: row.firstName,
-    lastName: row.lastName,
+    // A registered teacher's school-local profile is the copy the admin and the teacher
+    // both edit, so it wins. Before registration the row can still name the person when
+    // their number already belongs to an account — reported as identity, never as a
+    // claim this school made about them.
+    firstName: row.firstName ?? row.accountFirstName ?? (row.accountLastName ? null : row.accountName),
+    lastName: row.lastName ?? (row.firstName ? null : row.accountLastName),
     mobileVerified: row.mobileVerified,
     registeredAt: row.registeredAt,
     requiredWeeklyHours,
@@ -303,6 +327,7 @@ export async function listTeachersForContext(
       .leftJoin(schoolMemberships, eq(schoolMemberships.id, teacherRegistrations.membershipId))
       .leftJoin(teacherProfiles, eq(teacherProfiles.membershipId, schoolMemberships.id))
       .leftJoin(users, eq(users.id, schoolMemberships.userId))
+      .leftJoin(accountUser, eq(accountUser.phoneNumber, teacherRegistrations.phoneNumber))
       .where(conditions)
       .orderBy(...orderFor(filters.sort, filters.dir))
       .limit(filters.pageSize)
@@ -347,6 +372,7 @@ export async function getTeacherForContext(
     .leftJoin(schoolMemberships, eq(schoolMemberships.id, teacherRegistrations.membershipId))
     .leftJoin(teacherProfiles, eq(teacherProfiles.membershipId, schoolMemberships.id))
     .leftJoin(users, eq(users.id, schoolMemberships.userId))
+    .leftJoin(accountUser, eq(accountUser.phoneNumber, teacherRegistrations.phoneNumber))
     .where(and(
       eq(teacherRegistrations.id, registrationId),
       eq(teacherRegistrations.schoolId, context.schoolId),

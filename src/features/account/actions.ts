@@ -10,7 +10,7 @@ import { clearActiveSchoolPreference, writeActiveSchoolPreference } from "@/lib/
 import { passwordRejections } from "@/lib/password";
 import { formDataToObject } from "@/features/academics/form-data";
 
-import { changeOwnPassword, switchActiveSchool, updateOwnProfile } from "./services";
+import { changeOwnPassword, switchActiveSchool, updateOwnProfile, updatePlatformAdminOwnProfile } from "./services";
 import { switchActiveSchoolSchema, updateOwnProfileSchema } from "./schema";
 
 type FormAction<T> = (previous: ActionState<T>, formData: FormData) => Promise<ActionResult<T>>;
@@ -28,6 +28,21 @@ export const updateOwnProfileAction: FormAction<unknown> = async (_previous, for
   executeAction(async () => {
     const parsed = updateOwnProfileSchema.parse(formDataToObject(formData));
     const result = await updateOwnProfile({ headers: await headers(), input: parsed });
+    revalidateAccountSurfaces();
+    return result;
+  }, "اطلاعات حساب به‌روزرسانی شد.");
+
+/**
+ * The same edit for a Platform Admin.
+ *
+ * The account page is shared, but the authorization and the audit scope are not: an
+ * operator has no membership to resolve, and their change is a platform-level event
+ * rather than a school one.
+ */
+export const updatePlatformAdminProfileAction: FormAction<unknown> = async (_previous, formData) =>
+  executeAction(async () => {
+    const parsed = updateOwnProfileSchema.parse(formDataToObject(formData));
+    const result = await updatePlatformAdminOwnProfile({ headers: await headers(), input: parsed });
     revalidateAccountSurfaces();
     return result;
   }, "اطلاعات حساب به‌روزرسانی شد.");

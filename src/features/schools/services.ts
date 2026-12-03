@@ -16,6 +16,7 @@ import {
 } from "@/lib/db/schema";
 
 import { assertSchoolStatusTransition, type SchoolStatus } from "./policy";
+import { assertNotPlatformAdmin } from "@/features/platform-admins/policy";
 import {
   addSchoolMembershipSchema,
   createSchoolSchema,
@@ -226,6 +227,10 @@ export async function addPlatformSchoolMembership(options: { headers: Headers; i
 
     const [account] = await tx.select({ id: users.id }).from(users).where(eq(users.phoneNumber, mobile)).limit(1);
     if (!account) throw new Error("No account exists for this mobile number.");
+
+    // Platform authority and school membership are exclusive (ADR-003, ADR-064): an
+    // operator administers schools from outside and cannot be a member of one.
+    await assertNotPlatformAdmin(tx, account.id);
 
     const [existing] = await tx
       .select({ id: schoolMemberships.id })

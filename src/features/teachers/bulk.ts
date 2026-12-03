@@ -91,6 +91,12 @@ export const MOBILE_REJECTION_LABELS: Record<MobileRejectionReason, string> = {
  * are a to-do list, each with the reason that makes it actionable.
  */
 export type BulkRegistrationOutcome = {
-  added: { mobile: string }[];
+  /**
+   * Each number written, with the identity's name when the number already belonged to an
+   * account. The name is reported back because it is what the list will show for the
+   * person, and an administrator who pasted a column of numbers benefits from seeing
+   * which of them were already known to the platform rather than only that they saved.
+   */
+  added: { mobile: string; existingAccount: string | null }[];
   rejected: { raw: string; mobile: string | null; reason: MobileRejectionReason }[];
 };

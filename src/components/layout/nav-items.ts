@@ -1,6 +1,24 @@
 import type { SchoolRole } from "@/lib/auth/authorization-core";
 
-export type NavIconName = "dashboard" | "students" | "transfers" | "teachers" | "classrooms" | "academics" | "timetable" | "attendance" | "activities" | "notifications";
+export type NavIconName =
+  | "dashboard"
+  | "students"
+  | "transfers"
+  | "teachers"
+  | "classrooms"
+  | "academics"
+  | "timetable"
+  | "attendance"
+  | "activities"
+  | "notifications"
+  // Platform surface. `schools` is a building, `calendar` a year, `admins` a person
+  // with a badge, and `settings` the account page — the same glyph the profile menu
+  // uses for the same destination.
+  | "schools"
+  | "calendar"
+  | "admins"
+  | "users"
+  | "settings";
 
 export type NavItem = {
   href: string;
@@ -52,4 +70,37 @@ export function navigationForRole(role: SchoolRole | null): NavSection[] {
       return role !== null && item.roles.includes(role);
     }),
   })).filter((section) => section.items.length > 0);
+}
+
+/**
+ * The platform surface's own menu.
+ *
+ * A Platform Admin works on the platform, not inside a school, so this is the one
+ * navigation their shell renders — the same sidebar chrome, the same items, the same
+ * active-item rule as the school menu, because two navigation structures for two
+ * surfaces of one product is exactly the inconsistency the shared chrome exists to
+ * prevent. There is no school context item here, and no item that opens a school's
+ * operational pages: platform authority is not school authority (ADR-003).
+ *
+ * Declared as data, not filtered by anything: reachability is decided by
+ * `requirePlatformPageAccess` in every page, and this list is only what the menu shows.
+ */
+const PLATFORM_NAV_SECTIONS: readonly NavSection[] = [
+  {
+    label: "مدیریت سکو",
+    items: [
+      { href: "/platform", label: "مدرسه‌ها", icon: "schools" },
+      { href: "/platform/academic-years", label: "سال‌های تحصیلی", icon: "calendar" },
+      { href: "/platform/users", label: "کاربران مدرسه‌ها", icon: "users" },
+      { href: "/platform/admins", label: "مدیران سکو", icon: "admins" },
+    ],
+  },
+  {
+    label: "حساب",
+    items: [{ href: "/platform/profile", label: "تنظیمات حساب", icon: "settings" }],
+  },
+];
+
+export function platformNavigation(): NavSection[] {
+  return PLATFORM_NAV_SECTIONS.map((section) => ({ label: section.label, items: [...section.items] }));
 }

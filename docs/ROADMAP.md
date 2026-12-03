@@ -83,7 +83,9 @@ This roadmap separates product/design decisions from implementation work. Produc
 
 School-as-entity (complete): schools are independent platform records with a platform code and a Platform Admin lifecycle.
 
-Global academic years (complete): `global_academic_years` is the shared calendar, defined by Platform Admin, with a `DRAFT`/`PUBLISHED`/`ARCHIVED` lifecycle, a frozen published range, and a read-only conflict audit as the prerequisite for migrating existing school years.
+Platform administration (complete): the platform surface renders in the shared application shell — sidebar navigation, profile menu, account page — and manages schools, the global calendar, platform administrators, and school users (managers and their memberships). Platform authority and school membership are mutually exclusive, enforced by database triggers (ADR-064).
+
+Global academic years (complete): `global_academic_years` is the shared calendar, defined by Platform Admin, with a `DRAFT`/`PUBLISHED`/`ARCHIVED` lifecycle and a frozen published range. Every school year is created against a published global year, so the relationship is structural rather than audited (ADR-065).
 
 School academic years (complete): `academic_years` is renamed to `school_academic_years` and becomes the participation row every dependent table already referenced. It gains the global link, an immutable term snapshot, and the `NOT_ACTIVATED`/`ACTIVE`/`REGISTRATION_CLOSED`/`CLOSED` school lifecycle; dependent foreign keys keep their ids, so classrooms, timetable, enrollments, attendance, and teacher hours needed no change.
 

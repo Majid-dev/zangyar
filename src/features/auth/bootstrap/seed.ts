@@ -1,10 +1,10 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import { getAuth, mobileAccountEmail } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { schoolMemberships, schoolSettings, schools, users } from "@/lib/db/schema";
+import { platformAdmins, schoolMemberships, schoolSettings, schools, users } from "@/lib/db/schema";
 import { normalizeIranianMobile } from "@/lib/mobile";
 
 import { getDemoSeedConfig, type DemoSeedConfig } from "./config";
@@ -124,6 +124,23 @@ export async function seedDemoTenant(options: {
   }
 
   // 3. Membership for exactly this (school, user) pair.
+  //
+  // A demo account that already holds platform authority cannot be given a school
+  // membership (ADR-064) — the database refuses it. That state means an operator reused
+  // this number locally, and the demo seed must say so rather than fail with a trigger
+  // error, because the operator's account is the more deliberate of the two.
+  const [platformGrant] = await db
+    .select({ userId: platformAdmins.userId })
+    .from(platformAdmins)
+    .where(and(eq(platformAdmins.userId, account.id), isNull(platformAdmins.revokedAt)))
+    .limit(1);
+
+  if (platformGrant) {
+    throw new Error(
+      "The configured demo mobile number belongs to a Platform Admin. Platform authority and school membership are exclusive; use a different DEMO_ADMIN_MOBILE.",
+    );
+  }
+
   const [existingMembership] = await db
     .select({ id: schoolMemberships.id, status: schoolMemberships.status })
     .from(schoolMemberships)

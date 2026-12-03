@@ -88,7 +88,10 @@ export function LoginForm() {
         return;
       }
 
-      router.push("/dashboard");
+      // Root routes by authority: a Platform Admin goes to /platform, everyone
+      // else to /dashboard. Pushing /dashboard here would drop a platform-only
+      // account on the school NO_SCHOOL state.
+      router.push("/");
       router.refresh();
     } catch {
       // The request never completed. Reported as a form-level failure so the user
@@ -148,7 +151,8 @@ export function LoginForm() {
         return;
       }
 
-      router.push("/dashboard");
+      // Same authority-based routing as the password path.
+      router.push("/");
       router.refresh();
     } catch {
       setFailure({ message: "ارتباط با سامانه برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.", field: "form" });

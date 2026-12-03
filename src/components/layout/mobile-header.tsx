@@ -14,6 +14,8 @@ type MobileNavProps = {
   academicYearLabel: string | null;
   profile: ShellProfile;
   active?: string;
+  brandHref?: string;
+  contextNote?: string | null;
 };
 
 /**
@@ -22,7 +24,7 @@ type MobileNavProps = {
  * user has to open first. Drawer state is component state, not persisted, so a
  * reload always starts closed.
  */
-export function MobileNav({ sections, schoolName, academicYearLabel, profile, active }: MobileNavProps) {
+export function MobileNav({ sections, schoolName, academicYearLabel, profile, active, brandHref = "/dashboard", contextNote }: MobileNavProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -48,7 +50,7 @@ export function MobileNav({ sections, schoolName, academicYearLabel, profile, ac
             control and the menu trigger past the viewport edge — which scrolled the
             whole page sideways on every screen, not just this header. The mark and the
             name are what identify the app at this size; the tagline is in the drawer. */}
-        <BrandLockup href="/dashboard" size={40} showTagline={false} className="min-w-0" />
+        <BrandLockup href={brandHref} size={40} showTagline={false} className="min-w-0" />
         <div className="flex shrink-0 items-center gap-1.5">
           <ProfileMenu profile={profile} variant="sheet" />
           <button
@@ -93,6 +95,7 @@ export function MobileNav({ sections, schoolName, academicYearLabel, profile, ac
                 profile={profile}
                 active={active}
                 onNavigate={() => setOpen(false)}
+                contextNote={contextNote}
                 showProfile={false}
                 showBrand={false}
               />
