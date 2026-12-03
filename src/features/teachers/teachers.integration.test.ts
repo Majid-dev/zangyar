@@ -553,50 +553,100 @@ describe.skipIf(!canRun)("teacher registration", () => {
     expect(rows.rows[0].displayStatus).toBe("PENDING_REGISTRATION");
   });
 
-  it("reports the name when the authorized number already belongs to an account", async () => {
-    // An existing global account — a teacher at another school, or a former manager —
-    // whose number this school is only now authorizing.
+  it("keeps an unknown account at pending registration, with no name shown", async () => {
+    // The account exists but has never completed a teacher registration anywhere, so there
+    // is no name the platform is entitled to show and nothing to admit directly.
     const mobile = "09123330111";
     const [existing] = await getDb()
       .insert(users)
-      .values({ id: crypto.randomUUID(), name: "سارا احمدی", firstName: "سارا", lastName: "احمدی", email: `known-${crypto.randomUUID()}@example.com`, phoneNumber: mobile, phoneNumberVerified: true })
+      .values({ id: crypto.randomUUID(), name: "سارا احمدی", email: `known-${crypto.randomUUID()}@example.com`, phoneNumber: mobile, phoneNumberVerified: true })
       .returning({ id: users.id });
 
     const registered = await registerTeacherMobile({ headers: admin.headers, input: { mobile } });
-    expect(registered.existingAccount).toEqual({ userId: existing.id, name: "سارا احمدی" });
+    expect(registered.knownTeacher).toBe(false);
 
-    // No second identity, no membership, and no claim this school made about the person.
-    const identities = await getDb().select({ id: users.id }).from(users).where(eq(users.phoneNumber, mobile));
-    expect(identities).toHaveLength(1);
-    const memberships = await getDb().select({ id: schoolMemberships.id }).from(schoolMemberships).where(eq(schoolMemberships.userId, existing.id));
-    expect(memberships).toHaveLength(0);
-
-    // The list names the person before they ever register here, and still reports the
-    // row as awaiting registration rather than as a member.
     const rows = await listTeachersForContext(asContext(admin), teacherListFilterSchema.parse({ mobile, pageSize: 100 }));
     expect(rows.rows).toHaveLength(1);
-    expect(rows.rows[0].firstName).toBe("سارا");
-    expect(rows.rows[0].lastName).toBe("احمدی");
+    expect(rows.rows[0].firstName).toBeNull();
     expect(rows.rows[0].displayStatus).toBe("PENDING_REGISTRATION");
 
-    // Authorizing the number did not mutate the account's profile either.
-    const [account] = await getDb().select().from(users).where(eq(users.id, existing.id));
-    expect(account.name).toBe("سارا احمدی");
+    // No membership, no duplicate identity.
+    const memberships = await getDb().select({ id: schoolMemberships.id }).from(schoolMemberships).where(eq(schoolMemberships.userId, existing.id));
+    expect(memberships).toHaveLength(0);
+    const identities = await getDb().select({ id: users.id }).from(users).where(eq(users.phoneNumber, mobile));
+    expect(identities).toHaveLength(1);
   });
 
-  it("names existing accounts in a batch without duplicating them", async () => {
+  it("admits an already-registered teacher directly, pending approval, without asking them to register again", async () => {
     const mobile = "09123330112";
-    await getDb()
+    const [existing] = await getDb()
       .insert(users)
-      .values({ id: crypto.randomUUID(), name: "بهروز کاظمی", email: `known-batch-${crypto.randomUUID()}@example.com`, phoneNumber: mobile, phoneNumberVerified: true });
+      .values({ id: crypto.randomUUID(), name: "بهروز کاظمی", email: `known-batch-${crypto.randomUUID()}@example.com`, phoneNumber: mobile, phoneNumberVerified: true })
+      .returning({ id: users.id });
 
-    const outcome = await registerTeacherMobiles({ headers: admin.headers, input: { mobiles: `${mobile} 09123330113` } });
-    expect(outcome.added).toHaveLength(2);
-    const named = outcome.added.find((entry) => entry.mobile === mobile);
-    expect(named?.existingAccount).toBe("بهروز کاظمی");
-    expect(outcome.added.find((entry) => entry.mobile === "09123330113")?.existingAccount).toBeNull();
+    // A completed registration at the other school: an active membership and a profile.
+    const [otherMembership] = await getDb()
+      .insert(schoolMemberships)
+      .values({ schoolId: otherAdmin.schoolId, userId: existing.id, role: "TEACHER", status: "ACTIVE" })
+      .returning({ id: schoolMemberships.id });
+    await getDb().insert(teacherProfiles).values({
+      schoolId: otherAdmin.schoolId,
+      membershipId: otherMembership.id,
+      firstName: "بهروز",
+      lastName: "کاظمی",
+      personnelCode: "7712",
+    });
 
+    const registered = await registerTeacherMobile({ headers: admin.headers, input: { mobile } });
+    expect(registered.knownTeacher).toBe(true);
+
+    // No second identity, and this school's own membership starts pending approval.
     const identities = await getDb().select({ id: users.id }).from(users).where(eq(users.phoneNumber, mobile));
+    expect(identities).toHaveLength(1);
+    const [membership] = await getDb()
+      .select()
+      .from(schoolMemberships)
+      .where(and(eq(schoolMemberships.userId, existing.id), eq(schoolMemberships.schoolId, admin.schoolId)));
+    expect(membership.role).toBe("TEACHER");
+    expect(membership.status).toBe("PENDING_ADMIN_APPROVAL");
+
+    // Their existing membership at the other school is untouched.
+    const [stillOther] = await getDb().select().from(schoolMemberships).where(eq(schoolMemberships.id, otherMembership.id));
+    expect(stillOther.status).toBe("ACTIVE");
+
+    // The list shows the name they supplied and reports pending approval, not pending
+    // registration — there is nothing left for them to register.
+    const rows = await listTeachersForContext(asContext(admin), teacherListFilterSchema.parse({ mobile, pageSize: 100 }));
+    expect(rows.rows).toHaveLength(1);
+    expect(rows.rows[0].firstName).toBe("بهروز");
+    expect(rows.rows[0].lastName).toBe("کاظمی");
+    expect(rows.rows[0].displayStatus).toBe("PENDING_ADMIN_APPROVAL");
+    expect(rows.rows[0].mobileVerified).toBe(true);
+  });
+
+  it("admits a known teacher in a batch and leaves unknown numbers awaiting registration", async () => {
+    const knownMobile = "09123330115";
+    const [existing] = await getDb()
+      .insert(users)
+      .values({ id: crypto.randomUUID(), name: "نسرین اکبری", email: `known-batch2-${crypto.randomUUID()}@example.com`, phoneNumber: knownMobile, phoneNumberVerified: true })
+      .returning({ id: users.id });
+    const [otherMembership] = await getDb()
+      .insert(schoolMemberships)
+      .values({ schoolId: otherAdmin.schoolId, userId: existing.id, role: "TEACHER", status: "ACTIVE" })
+      .returning({ id: schoolMemberships.id });
+    await getDb().insert(teacherProfiles).values({
+      schoolId: otherAdmin.schoolId,
+      membershipId: otherMembership.id,
+      firstName: "نسرین",
+      lastName: "اکبری",
+    });
+
+    const outcome = await registerTeacherMobiles({ headers: admin.headers, input: { mobiles: `${knownMobile} 09123330116` } });
+    expect(outcome.added).toHaveLength(2);
+    expect(outcome.added.find((entry) => entry.mobile === knownMobile)?.admittedTeacher).toBe(true);
+    expect(outcome.added.find((entry) => entry.mobile === "09123330116")?.admittedTeacher).toBe(false);
+
+    const identities = await getDb().select({ id: users.id }).from(users).where(eq(users.phoneNumber, knownMobile));
     expect(identities).toHaveLength(1);
   });
 

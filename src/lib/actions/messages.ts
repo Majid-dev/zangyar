@@ -24,6 +24,12 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Academic year is not available for classrooms.": "سال تحصیلی انتخاب‌شده برای ساخت کلاس در دسترس نیست.",
   "Academic year not found.": "سال تحصیلی پیدا نشد.",
   "Academic year is not editable.": "این سال تحصیلی قابل ویرایش نیست. فقط سال‌های پیش‌نویس و فعال ویرایش می‌شوند.",
+  "A school academic year is defined by the platform calendar and cannot be edited here.":
+    "سال تحصیلی مدرسه از تقویم سکو تعیین می‌شود و از این‌جا قابل ویرایش نیست.",
+  "A school academic year cannot be deleted. Close it instead, so its records stay readable.":
+    "سال تحصیلی مدرسه حذف‌شدنی نیست. برای پایان دادن به آن، سال را ببندید تا سوابقش خواندنی بماند.",
+  "This global academic year is not published yet.": "این سال تحصیلی هنوز منتشر نشده است؛ تا انتشار، افزودن آن به مدرسه ممکن نیست.",
+  "No global academic year matches this code.": "سال تحصیلی جهانی با این کد پیدا نشد.",
   "Academic year is not deletable.": "این سال تحصیلی قابل حذف نیست. فقط سال‌های پیش‌نویس و فعال حذف می‌شوند.",
   "Academic year has enrollments.": "این سال تحصیلی ثبت‌نام دانش‌آموز دارد و حذف آن سابقه‌ی مدرسه را از بین می‌برد؛ در عوض آن را ببندید.",
   "Academic year has attendance history.": "برای این سال تحصیلی حضور و غیاب ثبت شده است و حذف آن سابقه‌ی مدرسه را از بین می‌برد؛ در عوض آن را ببندید.",

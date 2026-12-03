@@ -6,10 +6,10 @@ import { headers } from "next/headers";
 import { executeAction } from "@/lib/actions/execute";
 import type { ActionResult } from "@/lib/actions/result";
 
+
 import { formDataToObject, nullableString } from "./form-data";
 import {
   archiveCatalogItemSchema,
-  createAcademicYearSchema,
   createClassroomSchema,
   createGradeSchema,
   createSubjectSchema,
@@ -28,7 +28,7 @@ import {
   archiveClassroom,
   archiveGrade,
   archiveSubject,
-  createAcademicYear,
+  adoptPublishedAcademicYears,
   createClassroom,
   createGrade,
   createSubject,
@@ -66,13 +66,15 @@ export async function updateSchoolConfigurationAction(_previous: unknown, formDa
   );
 }
 
-export async function createAcademicYearAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+export async function createAcademicYearAction(): Promise<ActionResult<unknown>> {
   return executeAction(async () => {
-    const result = await createAcademicYear({ headers: await headers(), input: createAcademicYearSchema.parse(formDataToObject(formData)) });
+    const result = await adoptPublishedAcademicYears({ headers: await headers() });
     revalidateAcademics();
     return result;
-  }, "سال تحصیلی ایجاد شد.");
+  }, "سال‌های تحصیلی منتشرشده به مدرسه اضافه شدند.");
 }
+
+export const adoptPublishedAcademicYearsAction = createAcademicYearAction;
 
 export async function updateAcademicYearAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
   return executeAction(async () => {

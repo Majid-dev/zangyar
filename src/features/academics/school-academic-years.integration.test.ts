@@ -24,7 +24,7 @@ import {
   users,
 } from "@/lib/db/schema";
 
-import { createAcademicYear, transitionAcademicYear, updateAcademicYear } from "@/features/academics/services";
+import { adoptPublishedAcademicYears, createAcademicYear, transitionAcademicYear, updateAcademicYear } from "@/features/academics/services";
 import { ensureGlobalYear } from "@/features/academic-years/fixtures";
 
 config({ path: ".env.local" });
@@ -212,11 +212,12 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
     await ensureGlobalYear(range);
     const mine = await createAcademicYear({ headers: schoolA.headers, input: { ...range, name: "سال من" } });
 
-    // School B cannot edit or transition A's year, because the service scopes by the
-    // caller's verified school and finds no row under B for that id.
+    // Editing is refused for every caller now (the term is the calendar's, ADR-067), and
+    // the transition still scopes by the caller's verified school, so B finds no row under
+    // it for A's id. Neither path can reach another tenant's year.
     await expect(
       updateAcademicYear({ headers: schoolB.headers, input: { academicYearId: mine.id, code, name: "دستبرد", startDate: "2074-09-23", endDate: "2075-06-20" } }),
-    ).rejects.toThrow("Academic year not found.");
+    ).rejects.toThrow("A school academic year is defined by the platform calendar and cannot be edited here.");
     await expect(
       transitionAcademicYear({ headers: schoolB.headers, input: { academicYearId: mine.id, status: "ACTIVE" } }),
     ).rejects.toThrow("Academic year not found.");
@@ -224,6 +225,29 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
     const [row] = await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, mine.id));
     expect(row.name).toBe("سال من");
     expect(row.status).toBe("NOT_ACTIVATED");
+  });
+
+  it("adopts every published global year once, and never a draft", async () => {
+    const published = `ADOPT-${crypto.randomUUID().slice(0, 6)}`;
+    const draft = `ADRAFT-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(published, draft);
+    await ensureGlobalYear({ code: published, startDate: "2082-09-23", endDate: "2083-06-20" });
+    await getDb().insert(globalAcademicYears).values({
+      code: draft, title: "پیش‌نویس", startDate: "2084-09-23", endDate: "2085-06-20", status: "DRAFT",
+    });
+
+    // The school has no years yet, so every published one is new to it.
+    const first = await adoptPublishedAcademicYears({ headers: schoolA.headers });
+    expect(first.adopted).toBeGreaterThan(0);
+
+    // Running it again adds nothing — the unique participation index decides, and the
+    // insert is written to defer to it.
+    const second = await adoptPublishedAcademicYears({ headers: schoolA.headers });
+    expect(second.adopted).toBe(0);
+
+    const adoptedCodes = (await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.schoolId, schoolA.schoolId))).map((row) => row.code);
+    expect(adoptedCodes).toContain(published);
+    expect(adoptedCodes).not.toContain(draft);
   });
 
   it("keeps dependent classrooms attached to the same school year", async () => {

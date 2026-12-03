@@ -22,7 +22,9 @@ async function createAcademicYear(options: Parameters<typeof createAcademicYearS
   await ensureGlobalYear({ code: options.input.code, startDate: options.input.startDate, endDate: options.input.endDate });
   return createAcademicYearService(options);
 }
+
 import { listCatalogUsageForContext, listClassroomsForContext, listClassroomsWithTeachersForContext } from "./queries";
+import { globalAcademicYears } from "@/lib/db/schema";
 import { createEnrollment } from "@/features/students/services";
 import { nationalIdWithChecksum } from "@/features/students/student-rules";
 
@@ -34,6 +36,23 @@ const canRun = Boolean(
   process.env.BETTER_AUTH_URL &&
   process.env.RUN_DB_INTEGRATION_TESTS === "1",
 );
+
+/**
+ * A School Admin of a *second* tenant, for the cross-tenant cases.
+ *
+ * The same shape the first actor is built with, so a comparison between them is about the
+ * rule under test rather than about two differently-constructed accounts.
+ */
+async function createSchoolAdmin(suffix: string) {
+  const actor = await createAuthUser(`${suffix}-${crypto.randomUUID().slice(0, 6)}`);
+  const db = getDb();
+  const [school] = await db
+    .insert(schools)
+    .values({ name: `مدرسه ${suffix}`, slug: `other-${suffix}-${crypto.randomUUID().slice(0, 8)}` })
+    .returning();
+  await db.insert(schoolMemberships).values({ schoolId: school.id, userId: actor.id, role: "SCHOOL_ADMIN", status: "ACTIVE" });
+  return { ...actor, schoolId: school.id };
+}
 
 async function createAuthUser(suffix: string) {
   const auth = (await import("@/lib/auth")).getAuth();
@@ -703,154 +722,169 @@ describe.skipIf(!canRun)("academic year rules", () => {
     expect(conflict.message).toBe("This academic year code is already used in this school.");
   });
 
-  it("refuses an overlapping range, including a single shared boundary day", async () => {
-    // Every one of these shares at least one day with `DUP`'s 2030-09-23..2031-06-20.
-    const overlapping = [
-      { startDate: "2031-06-20", endDate: "2032-06-19" }, // starts on its last day
-      { startDate: "2030-09-22", endDate: "2030-09-23" }, // ends on its first day
-      { startDate: "2030-10-01", endDate: "2031-01-01" }, // fully inside
-      { startDate: "2029-01-01", endDate: "2035-01-01" }, // fully containing
-    ];
-    for (const [index, range] of overlapping.entries()) {
-      await expect(createAcademicYear({ headers: admin.headers, input: { code: `OV${index}`, name: `هم‌پوشان ${index}`, ...range } }))
-        .rejects.toThrow("Academic year range overlaps another year.");
-    }
-    // Nothing was written by any of the refusals.
-    const stored = await getDb().select({ id: schoolAcademicYears.id }).from(schoolAcademicYears).where(eq(schoolAcademicYears.schoolId, schoolId));
-    expect(stored).toHaveLength(1);
+  it("refuses a second participation in the same published year", async () => {
+    // The range-overlap rule belonged to the era when a school typed its own dates. A
+    // school now adopts a published global year, so the duplicate that matters is the
+    // same global year twice — which the `(schoolId, globalAcademicYearId)` index refuses.
+    const code = `ONCE-${crypto.randomUUID().slice(0, 6)}`;
+    const range = { code, name: "یک بار", startDate: "2052-09-23", endDate: "2053-06-20" };
+    const first = await createAcademicYear({ headers: admin.headers, input: range });
+    expect(first.code).toBe(code);
+
+    const conflict = await captureConflict(() =>
+      createAcademicYear({ headers: admin.headers, input: { ...range, name: "بار دوم" } }));
+    expect(conflict.field).toBe("code");
+    expect(conflict.message).toBe("This academic year code is already used in this school.");
+
+    // Nothing was written by the refusal: the school still has one row for this year.
+    const rows = await getDb()
+      .select({ id: schoolAcademicYears.id })
+      .from(schoolAcademicYears)
+      .where(and(eq(schoolAcademicYears.schoolId, schoolId), eq(schoolAcademicYears.globalAcademicYearId, first.globalAcademicYearId)));
+    expect(rows).toHaveLength(1);
   });
 
-  it("accepts a range that begins the day after another ends", async () => {
-    // The boundary case the rule allows: disjoint by one day, which is the ordinary shape
-    // of two consecutive school years.
+  it("admits one published year per school, regardless of the dates the caller supplies", async () => {
+    // The dates in the input are ignored: the row carries the global year's term. So two
+    // calls that *look* like different ranges still collide, because they name one code.
     const next = await createAcademicYear({ headers: admin.headers, input: { code: "NEXT", name: "سال بعد", startDate: "2031-06-21", endDate: "2032-06-20" } });
     expect(next.code).toBe("NEXT");
+    expect(next.originalStartDate).toBe((await ensureGlobalYear({ code: "NEXT", startDate: "2031-06-21", endDate: "2032-06-20" })).startDate);
+
+    await expect(
+      createAcademicYear({ headers: admin.headers, input: { code: "NEXT", name: "دوباره", startDate: "2090-01-01", endDate: "2090-12-31" } }),
+    ).rejects.toBeInstanceOf(FieldConflictError);
   });
 
-  it("treats a different school's years as an independent set", async () => {
+  it("keeps one school's adopted years independent of another school's", async () => {
     const db = getDb();
-    // The same code *and* the same range as this school's first year, in another tenant.
-    // Written directly because the service always resolves the school from the caller's
-    // membership — which is the point: an administrator cannot reach another school's set
-    // to begin with. The constraint has to allow this row, or one school's calendar would
-    // be constrained by every other school's.
-    const otherSchoolYear = await insertSchoolYear({
-      schoolId: otherSchoolId, code: "DUP", name: "سال مدرسه دیگر", startDate: "2030-09-23", endDate: "2031-06-20",
-    }, db);
-    expect(otherSchoolYear.schoolId).toBe(otherSchoolId);
+    // Another tenant adopts a year the first school already has. Both rows exist, one per
+    // school, because participation is per tenant — adopting a calendar is not exclusive.
+    const other = await createSchoolAdmin("years-other");
+    const range = { code: `SHARED-${crypto.randomUUID().slice(0, 6)}`, name: "سال مشترک", startDate: "2033-09-22", endDate: "2034-06-20" };
+    const mine = await createAcademicYear({ headers: admin.headers, input: range });
+    const theirs = await createAcademicYear({ headers: other.headers, input: range });
 
-    // And this school's own set is unchanged by it: the same range is still refused here,
-    // for the same reason as before, which shows the rule was read against one tenant.
-    await expect(createAcademicYear({ headers: admin.headers, input: { code: "DUP2", name: "تکراری", startDate: "2030-09-23", endDate: "2031-06-20" } }))
-      .rejects.toThrow("Academic year range overlaps another year.");
-    // A range that collides with the *other* school's year but not this one's is allowed.
-    const free = await createAcademicYear({ headers: admin.headers, input: { code: "FREE2", name: "آزاد", startDate: "2045-09-22", endDate: "2046-06-20" } });
-    expect(free.schoolId).toBe(schoolId);
+    expect(mine.schoolId).toBe(schoolId);
+    expect(theirs.schoolId).toBe(other.schoolId);
+    expect(theirs.globalAcademicYearId).toBe(mine.globalAcademicYearId);
+
+    // And one school's set never contains the other's row.
+    const mineRows = await db.select({ id: schoolAcademicYears.id }).from(schoolAcademicYears).where(eq(schoolAcademicYears.schoolId, schoolId));
+    expect(mineRows.map((row) => row.id)).not.toContain(theirs.id);
   });
 
-  it("edits a year without reporting it as overlapping itself", async () => {
+  it("refuses a participation in an unpublished or unknown global year", async () => {
+    // Called through the service directly, so no fixture publishes the code first.
+    const code = `DRAFT-${crypto.randomUUID().slice(0, 6)}`;
+    await getDb().insert(globalAcademicYears).values({
+      code, title: "پیش‌نویس", startDate: "2054-09-23", endDate: "2055-06-20", status: "DRAFT",
+    });
+
+    await expect(createAcademicYearService({ headers: admin.headers, input: { code, name: "پیش‌نویس", startDate: "2054-09-23", endDate: "2055-06-20" } }))
+      .rejects.toThrow("This global academic year is not published yet.");
+    await expect(createAcademicYearService({ headers: admin.headers, input: { code: "NO-SUCH-YEAR", name: "بی‌کد", startDate: "2056-09-23", endDate: "2057-06-20" } }))
+      .rejects.toThrow("No global academic year matches this code.");
+  });
+
+  it("refuses every school-side edit, and leaves the row exactly as the calendar set it", async () => {
     const db = getDb();
     const [year] = await db.select().from(schoolAcademicYears).where(and(eq(schoolAcademicYears.schoolId, schoolId), eq(schoolAcademicYears.code, "NEXT")));
 
-    // Saving the form untouched: the same range, and the row excluded from its own check.
-    const unchanged = await updateAcademicYear({ headers: admin.headers, input: {
-      academicYearId: year.id, code: "NEXT", name: "سال بعد (ویرایش)", startDate: "2031-06-21", endDate: "2032-06-20",
-    } });
-    expect(unchanged.name).toBe("سال بعد (ویرایش)");
-
-    // And a real date change, still without colliding.
-    const moved = await updateAcademicYear({ headers: admin.headers, input: {
+    // Code and term belong to the published global year (ADR-067). A school-side edit is
+    // refused whatever it says, so the row cannot drift from the calendar it names.
+    await expect(updateAcademicYear({ headers: admin.headers, input: {
       academicYearId: year.id, code: "NEXT", name: "سال بعد (ویرایش)", startDate: "2031-06-22", endDate: "2032-06-20",
-    } });
-    expect(moved.originalStartDate).toBe("2031-06-22");
+    } })).rejects.toThrow("A school academic year is defined by the platform calendar and cannot be edited here.");
 
-    // The previous values survive only in the audit log, which is the point of recording
-    // them: the row carries only the present.
-    const [event] = await db.select().from(auditLogs).where(and(
-      eq(auditLogs.schoolId, schoolId), eq(auditLogs.entityId, year.id), eq(auditLogs.action, "ACADEMIC_YEAR_UPDATED"),
-    ));
-    expect(event.metadata).toMatchObject({ before: { name: "سال بعد" }, after: { name: "سال بعد (ویرایش)" } });
-  });
-
-  it("refuses an edit that would collide with another year", async () => {
-    const db = getDb();
-    const [year] = await db.select().from(schoolAcademicYears).where(and(eq(schoolAcademicYears.schoolId, schoolId), eq(schoolAcademicYears.code, "NEXT")));
-    // `DUP` holds 2030-09-23..2031-06-20; moving NEXT back onto it must be refused.
-    await expect(updateAcademicYear({ headers: admin.headers, input: {
-      academicYearId: year.id, code: "NEXT", name: "سال بعد", startDate: "2030-09-23", endDate: "2031-06-20",
-    } })).rejects.toThrow("Academic year range overlaps another year.");
     const [after] = await db.select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, year.id));
-    expect(after.originalStartDate).toBe("2031-06-22");
+    expect(after.name).toBe(year.name);
+    expect(after.originalStartDate).toBe(year.originalStartDate);
+    expect(after.originalEndDate).toBe(year.originalEndDate);
   });
 
-  it("refuses a reversed range in both create and edit", async () => {
-    const db = getDb();
-    const [year] = await db.select().from(schoolAcademicYears).where(and(eq(schoolAcademicYears.schoolId, schoolId), eq(schoolAcademicYears.code, "NEXT")));
-    await expect(createAcademicYear({ headers: admin.headers, input: { code: "REV", name: "معکوس", startDate: "2032-06-20", endDate: "2031-09-23" } }))
-      .rejects.toThrow();
-    await expect(updateAcademicYear({ headers: admin.headers, input: {
-      academicYearId: year.id, code: "NEXT", name: "سال بعد", startDate: "2032-06-20", endDate: "2031-09-23",
-    } })).rejects.toThrow();
+  it("takes a year's code and term from the published global year, ignoring supplied dates", async () => {
+    // The global year's term and the input's dates deliberately disagree: the stored row
+    // must carry the calendar's, because that is what the school is adopting.
+    const code = `CAL-${crypto.randomUUID().slice(0, 6)}`;
+    const global = await ensureGlobalYear({ code, title: `تقویم ${code}`, startDate: "2050-09-23", endDate: "2051-06-20" });
+    const year = await createAcademicYear({ headers: admin.headers, input: { code, name: "هر نامی", startDate: "2099-01-01", endDate: "2099-12-31" } });
+
+    expect(year.globalAcademicYearId).toBe(global.id);
+    expect(year.code).toBe(code);
+    expect(year.originalStartDate).toBe("2050-09-23");
+    expect(year.originalEndDate).toBe("2051-06-20");
+    expect(year.status).toBe("NOT_ACTIVATED");
   });
 
-  it("deletes a draft year with nothing depending on it", async () => {
-    const db = getDb();
-    const draft = await createAcademicYear({ headers: admin.headers, input: { code: "FREE", name: "سال آزاد", startDate: "2040-09-22", endDate: "2041-06-20" } });
-    const deleted = await deleteAcademicYear({ headers: admin.headers, input: { academicYearId: draft.id } });
-    expect(deleted.id).toBe(draft.id);
-    expect(await db.select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, draft.id))).toHaveLength(0);
+  it("refuses a second participation in the same global year", async () => {
+    const code = `ONCE-${crypto.randomUUID().slice(0, 6)}`;
+    const input = { code, name: "یک بار", startDate: "2052-09-23", endDate: "2053-06-20" };
+    await createAcademicYear({ headers: admin.headers, input });
 
-    // The year is gone, so the log is the only place its identity survives.
-    const [event] = await db.select().from(auditLogs).where(and(
-      eq(auditLogs.schoolId, schoolId), eq(auditLogs.entityId, draft.id), eq(auditLogs.action, "ACADEMIC_YEAR_DELETED"),
-    ));
-    expect(event).toBeDefined();
-    expect(event.metadata).toMatchObject({ code: "FREE" });
+    await expect(createAcademicYear({ headers: admin.headers, input: { ...input, name: "بار دوم" } }))
+      .rejects.toBeInstanceOf(FieldConflictError);
   });
 
-  it("refuses to delete a year that a class depends on, and says so", async () => {
+  it("refuses to create a participation in an unpublished or unknown global year", async () => {
+    const code = `DRAFT-${crypto.randomUUID().slice(0, 6)}`;
+    // A draft global year exists but has not been published.
+    await getDb().insert(globalAcademicYears).values({
+      code, title: "پیش‌نویس", startDate: "2054-09-23", endDate: "2055-06-20", status: "DRAFT",
+    });
+    await expect(createAcademicYear({ headers: admin.headers, input: { code, name: "پیش‌نویس", startDate: "2054-09-23", endDate: "2055-06-20" } }))
+      .rejects.toThrow("This global academic year is not published yet.");
+
+    // Called through the service directly: the test helper would publish a global year for
+    // any code it is handed, which is exactly what this case must not have.
+    await expect(createAcademicYearService({ headers: admin.headers, input: { code: `NONE-${crypto.randomUUID().slice(0, 6)}`, name: "بی‌کد", startDate: "2056-09-23", endDate: "2057-06-20" } }))
+      .rejects.toThrow("No global academic year matches this code.");
+  });
+
+  it("refuses every school-side deletion, keeping the participation and its dependants", async () => {
     const db = getDb();
-    const year = await createAcademicYear({ headers: admin.headers, input: { code: "USED", name: "سال دارای کلاس", startDate: "2041-09-22", endDate: "2042-06-20" } });
+    const year = await createAcademicYear({ headers: admin.headers, input: { code: "KEEP", name: "سال ماندنی", startDate: "2058-09-22", endDate: "2059-06-20" } });
     const room = await classroomInYear(year.id);
 
+    // Deleting is not offered at all: a participation row is what keeps the school's
+    // records attached to the calendar they were recorded under.
     await expect(deleteAcademicYear({ headers: admin.headers, input: { academicYearId: year.id } }))
-      .rejects.toThrow("Academic year is used by classrooms.");
-    // Nothing was removed by the refusal — not the year, and not the class.
+      .rejects.toThrow("A school academic year cannot be deleted. Close it instead, so its records stay readable.");
     expect(await db.select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, year.id))).toHaveLength(1);
     expect(await db.select().from(classrooms).where(eq(classrooms.id, room.id))).toHaveLength(1);
   });
 
-  it("refuses to edit or delete a closed year", async () => {
+  it("keeps a closed year readable but refuses edits and deletion", async () => {
     const db = getDb();
-    const year = await createAcademicYear({ headers: admin.headers, input: { code: "CLOSED", name: "سال بسته", startDate: "2042-09-22", endDate: "2043-06-20" } });
+    const year = await createAcademicYear({ headers: admin.headers, input: { code: "CLOSED", name: "سال بسته", startDate: "2060-09-22", endDate: "2061-06-20" } });
     await transitionAcademicYear({ headers: admin.headers, input: { academicYearId: year.id, status: "ACTIVE" } });
     await transitionAcademicYear({ headers: admin.headers, input: { academicYearId: year.id, status: "CLOSED" } });
 
-    // A closed year's dates already bounded enrollments and registers, so rewriting them
-    // would reinterpret records rather than describe a plan.
     await expect(updateAcademicYear({ headers: admin.headers, input: {
-      academicYearId: year.id, code: "CLOSED", name: "تلاش ویرایش", startDate: "2042-09-23", endDate: "2043-06-20",
-    } })).rejects.toThrow("Academic year is not editable.");
+      academicYearId: year.id, code: "CLOSED", name: "تلاش ویرایش", startDate: "2060-09-23", endDate: "2061-06-20",
+    } })).rejects.toThrow("A school academic year is defined by the platform calendar and cannot be edited here.");
     await expect(deleteAcademicYear({ headers: admin.headers, input: { academicYearId: year.id } }))
-      .rejects.toThrow("Academic year is not deletable.");
+      .rejects.toThrow("A school academic year cannot be deleted. Close it instead, so its records stay readable.");
+
+    // Still readable: the row is history, not something removed.
     const [after] = await db.select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, year.id));
-    expect(after.name).toBe("سال بسته");
+    expect(after.status).toBe("CLOSED");
   });
 
   it("scopes every rule to the authenticated school, not to a supplied id", async () => {
     const db = getDb();
     // A year belonging to a school the admin is not a member of.
     const foreign = await insertSchoolYear({
-      schoolId: otherSchoolId, code: "FOREIGN", name: "سال بیگانه", startDate: "2044-09-22", endDate: "2045-06-20",
+      schoolId: otherSchoolId, code: "FOREIGN", name: "سال بیگانه", startDate: "2062-09-22", endDate: "2063-06-20",
     }, db);
 
-    // The service takes no school id at all, so the only reachable set is the caller's.
-    // An id from another tenant is therefore simply not found.
+    // Edit is refused for every caller, and delete never resolves a row outside this
+    // school. The reachable set is the caller's own either way.
     await expect(updateAcademicYear({ headers: admin.headers, input: {
-      academicYearId: foreign.id, code: "HACK", name: "دستکاری", startDate: "2044-09-22", endDate: "2045-06-20",
-    } })).rejects.toThrow("Academic year not found.");
+      academicYearId: foreign.id, code: "HACK", name: "دستکاری", startDate: "2062-09-22", endDate: "2063-06-20",
+    } })).rejects.toThrow("A school academic year is defined by the platform calendar and cannot be edited here.");
     await expect(deleteAcademicYear({ headers: admin.headers, input: { academicYearId: foreign.id } }))
-      .rejects.toThrow("Academic year not found.");
+      .rejects.toThrow("A school academic year cannot be deleted. Close it instead, so its records stay readable.");
 
     const [untouched] = await db.select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, foreign.id));
     expect(untouched.code).toBe("FOREIGN");

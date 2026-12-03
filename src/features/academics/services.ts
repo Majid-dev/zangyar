@@ -63,6 +63,15 @@ import {
 /** The transaction handle `getDb().transaction` hands its callback. */
 type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
+/**
+ * Refusals for the school-side year operations the product no longer offers.
+ *
+ * Stated as constants because they are matched by the message translator, and a sentence
+ * an administrator reads should exist once.
+ */
+export const SCHOOL_YEAR_IMMUTABLE_MESSAGE = "A school academic year is defined by the platform calendar and cannot be edited here.";
+export const SCHOOL_YEAR_DELETE_FORBIDDEN_MESSAGE = "A school academic year cannot be deleted. Close it instead, so its records stay readable.";
+
 function assertDateRange(startDate: string, endDate: string) {
   if (startDate >= endDate) {
     throw new Error("Academic year end date must be after its start date.");
@@ -258,28 +267,127 @@ async function resolveGlobalYearId(
   return global.id;
 }
 
+/**
+ * Adopts every published global year the school does not yet participate in.
+ *
+ * The school's year list is no longer something it composes: the platform defines the
+ * calendar, and a school's part in it is a participation row whose code and dates are the
+ * global year's. So "creating a year" from the school side is really "take up the years
+ * that have been published since I last looked", which is what this does.
+ *
+ * Two invariants are deliberately not restated here, because the database owns them: the
+ * unique `(schoolId, globalAcademicYearId)` index makes a duplicate participation
+ * impossible, and the composite foreign key keeps the row inside one tenant. The insert
+ * uses `onConflictDoNothing` against that same index, so running this twice — two tabs, a
+ * retry, a page refresh — adds nothing the second time rather than failing.
+ *
+ * Each row begins `NOT_ACTIVATED` and carries the global year's dates as its own frozen
+ * snapshot, which is what every dependent date rule then reads. A later correction to the
+ * global calendar therefore cannot rewrite a term this school already ran.
+ */
+export async function adoptPublishedAcademicYears(options: { headers: Headers }) {
+  const context = await requireOperationalAdmin(options.headers);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    await lockSchoolAcademicYears(tx, context.schoolId);
+
+    const published = await tx
+      .select({
+        id: globalAcademicYears.id,
+        code: globalAcademicYears.code,
+        title: globalAcademicYears.title,
+        startDate: globalAcademicYears.startDate,
+        endDate: globalAcademicYears.endDate,
+      })
+      .from(globalAcademicYears)
+      .where(eq(globalAcademicYears.status, "PUBLISHED"));
+
+    if (published.length === 0) return { adopted: 0 };
+
+    const inserted = await tx
+      .insert(schoolAcademicYears)
+      .values(published.map((global) => ({
+        schoolId: context.schoolId,
+        globalAcademicYearId: global.id,
+        // The school's own label for its term starts as the platform's title; a school
+        // that numbers terms its own way can still rename the row (ADR-058 keeps `name`
+        // school-owned).
+        code: global.code,
+        name: global.title,
+        status: "NOT_ACTIVATED" as const,
+        originalStartDate: global.startDate,
+        originalEndDate: global.endDate,
+      })))
+      .onConflictDoNothing({ target: [schoolAcademicYears.schoolId, schoolAcademicYears.globalAcademicYearId] })
+      .returning({ id: schoolAcademicYears.id });
+
+    if (inserted.length > 0) {
+      await writeAuditEvent(tx, {
+        schoolId: context.schoolId,
+        actorUserId: context.userId,
+        actorMembershipId: context.membershipId,
+        action: "ACADEMIC_YEARS_ADOPTED",
+        entityType: "SCHOOL",
+        entityId: context.schoolId,
+        metadata: { adopted: inserted.length },
+      });
+    }
+
+    return { adopted: inserted.length };
+  });
+}
+
+/**
+ * Adds one published global year to the school by its code.
+ *
+ * The code is the only thing the caller chooses. The platform has already defined what that
+ * code means — its dates and its title — and the school's participation row is written from
+ * those, not from anything supplied here, so a school can never hold a term that disagrees
+ * with the calendar it claims to belong to (ADR-067). The dates in the input are therefore
+ * ignored; they are accepted only so the shape of the call did not have to change.
+ *
+ * A code with no global year, or one whose global year is still a draft, is refused: a
+ * calendar the platform has not published is not something a school may adopt.
+ *
+ * A second participation in the same global year is refused by the unique
+ * `(schoolId, globalAcademicYearId)` index, and the refusal is mapped onto the field the
+ * caller chose — the code.
+ */
 export async function createAcademicYear(options: { headers: Headers; input: CreateAcademicYearInput }) {
   const context = await requireOperationalAdmin(options.headers);
   const input = createAcademicYearSchema.parse(options.input);
-  assertDateRange(input.startDate, input.endDate);
   const db = getDb();
 
   return db.transaction((tx) => mappingDuplicates(async () => {
-    await lockSchoolAcademicYears(tx, context.schoolId);
-    await assertNoRangeOverlap(tx, { schoolId: context.schoolId, ...input });
-    const globalAcademicYearId = await resolveGlobalYearId(tx, input);
+    const [global] = await tx
+      .select({
+        id: globalAcademicYears.id,
+        code: globalAcademicYears.code,
+        title: globalAcademicYears.title,
+        startDate: globalAcademicYears.startDate,
+        endDate: globalAcademicYears.endDate,
+        status: globalAcademicYears.status,
+      })
+      .from(globalAcademicYears)
+      .where(eq(globalAcademicYears.code, input.code))
+      .limit(1);
+
+    if (!global) throw new Error("No global academic year matches this code.");
+    if (global.status === "DRAFT") throw new Error("This global academic year is not published yet.");
 
     const [year] = await tx.insert(schoolAcademicYears).values({
       schoolId: context.schoolId,
-      globalAcademicYearId,
-      code: input.code,
-      name: input.name,
-      // A new participation begins not activated and, when it begins, the dates it was
-      // created under are its snapshot. They are written here, once, and never rewritten.
+      globalAcademicYearId: global.id,
+      // The calendar's code and term; the school's own label starts as the platform's
+      // title and stays the school's to rename (ADR-058).
+      code: global.code,
+      name: input.name || global.title,
       status: "NOT_ACTIVATED",
-      originalStartDate: input.startDate,
-      originalEndDate: input.endDate,
+      originalStartDate: global.startDate,
+      originalEndDate: global.endDate,
     }).returning();
+
     await writeAuditEvent(tx, {
       schoolId: context.schoolId,
       actorUserId: context.userId,
@@ -287,8 +395,9 @@ export async function createAcademicYear(options: { headers: Headers; input: Cre
       action: "ACADEMIC_YEAR_CREATED",
       entityType: "ACADEMIC_YEAR",
       entityId: year.id,
-      metadata: { code: year.code, startDate: year.originalStartDate, endDate: year.originalEndDate, globalAcademicYearId },
+      metadata: { code: year.code, globalAcademicYearId: global.id, startDate: year.originalStartDate, endDate: year.originalEndDate },
     });
+
     return year;
   }, ACADEMIC_YEAR_CONSTRAINTS));
 }
@@ -310,6 +419,12 @@ export async function updateAcademicYear(options: { headers: Headers; input: Upd
   const input = updateAcademicYearSchema.parse(options.input);
   assertDateRange(input.startDate, input.endDate);
   const db = getDb();
+
+  // A school year's code and term are the platform calendar's, not the school's to
+  // rewrite: adopting a global year is what fixes them, and a school-side edit would
+  // silently disagree with the calendar it claims to belong to. Society-level corrections
+  // are made on the global year by Platform Admin (ADR-067).
+  throw new Error(SCHOOL_YEAR_IMMUTABLE_MESSAGE);
 
   return db.transaction((tx) => mappingDuplicates(async () => {
     await lockSchoolAcademicYears(tx, context.schoolId);
@@ -387,6 +502,11 @@ export async function deleteAcademicYear(options: { headers: Headers; input: Del
   const context = await requireOperationalAdmin(options.headers);
   const input = deleteAcademicYearSchema.parse(options.input);
   const db = getDb();
+
+  // Deleting is not offered: a participation row is the only link between the school's
+  // records and the calendar they were recorded under, and removing it would orphan them.
+  // A year the school no longer runs is closed, which keeps its history readable.
+  throw new Error(SCHOOL_YEAR_DELETE_FORBIDDEN_MESSAGE);
 
   return db.transaction(async (tx) => {
     await lockSchoolAcademicYears(tx, context.schoolId);

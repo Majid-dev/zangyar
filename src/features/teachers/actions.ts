@@ -45,13 +45,25 @@ function revalidateTeachers(registrationId?: string) {
 
 // --- School Admin -----------------------------------------------------------------
 
-export const registerTeacherMobileAction: FormAction<unknown> = async (_previous, formData) =>
-  executeAction(async () => {
+export const registerTeacherMobileAction: FormAction<unknown> = async (_previous, formData) => {
+  const result = await executeAction(async () => {
     const parsed = registerTeacherMobileSchema.parse(formDataToObject(formData));
-    const result = await registerTeacherMobile({ headers: await headers(), input: parsed });
-    revalidateTeachers(result.registrationId);
-    return result;
-  }, "شماره همراه ثبت شد. دبیر می‌تواند با آن ثبت‌نام کند.");
+    const registered = await registerTeacherMobile({ headers: await headers(), input: parsed });
+    revalidateTeachers(registered.registrationId);
+    return registered;
+  });
+  if (!result.ok) return result;
+
+  // The sentence follows the outcome, which is why it is written here rather than passed
+  // to `executeAction`: a known teacher was added straight to the list and is waiting for
+  // approval, while an unknown number still has to register.
+  return {
+    ...result,
+    message: result.data.knownTeacher
+      ? "این شماره از قبل دبیر زنگ‌یار بود؛ بدون ثبت‌نام دوباره به فهرست اضافه شد و در انتظار تأیید شماست."
+      : "شماره همراه ثبت شد. دبیر می‌تواند با آن ثبت‌نام کند.",
+  };
+};
 
 /**
  * Authorizes several numbers in one request.
