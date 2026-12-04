@@ -4,17 +4,12 @@ import { AppPage } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Panel } from "@/components/ui/panel";
-import { listSchoolManagers, listSchoolsForManagerForms } from "@/features/school-managers/services";
+import { listSchoolManagers } from "@/features/school-managers/services";
 import { schoolManagerFilterSchema } from "@/features/school-managers/schema";
 import { requirePlatformPageAccess } from "@/features/shell/route-access";
 import { toPersianDigits } from "@/lib/jalali";
 
-import {
-  CreateSchoolManagerDialog,
-  EditSchoolManagerDialog,
-  ManagerMembershipActions,
-  RemoveSchoolManagerControl,
-} from "../../_components/school-manager-forms";
+import { CreateSchoolUserDialog, SchoolUserRowActions } from "../../_components/school-manager-forms";
 
 export const metadata: Metadata = { title: "کاربران مدرسه‌ها | زنگ‌یار" };
 
@@ -37,16 +32,15 @@ const MEMBERSHIP_TONES: Record<string, "success" | "warning" | "neutral" | "info
 /**
  * The people connected to schools, and the platform's hand on that connection.
  *
- * This is the school-manager counterpart of `/platform/admins`, and deliberately a separate
+ * This is the school-user counterpart of `/platform/admins`, and deliberately a separate
  * page: a platform administrator belongs to no school (ADR-064), so one list of "all users"
  * would mix two account kinds the product keeps apart. The unit of the table is the account,
- * because a manager may run two schools and replacing them at one must not read as two
- * people. The memberships sit under the name as a compact list, each with its own
- * suspend/restore control, so a per-school decision is still one row.
+ * because a person may belong to several schools.
  *
- * The platform can create and edit the person and suspend or remove their access. It does
- * not edit a school's internal records here, and it grants no operational access: an
- * operator with a school's own membership is impossible by construction.
+ * The page owns two things — correcting a person's identity and deleting an unused account.
+ * Everything membership-shaped is the school's: the memberships are listed read-only here,
+ * and suspending, restoring, or removing one happens on that school's own page, where the
+ * person sits beside the rest of its people.
  */
 export default async function PlatformUsersPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const access = await requirePlatformPageAccess();
@@ -60,10 +54,11 @@ export default async function PlatformUsersPage({ searchParams }: { searchParams
     page: typeof params.page === "string" ? params.page : undefined,
   });
 
-  const [{ rows, total }, schools] = await Promise.all([
-    listSchoolManagers({ headers: access.headers, filters }),
-    listSchoolsForManagerForms({ headers: access.headers }),
-  ]);
+  const { rows, total } = await listSchoolManagers({ headers: access.headers, filters });
+  // The school filter's own options are read from what the list already carries, so this
+  // page needs no second platform-wide read just to populate a control.
+  const schools = [...new Map(rows.flatMap((row) => row.memberships.map((membership) => [membership.schoolId, { id: membership.schoolId, name: membership.schoolName }]))).values()]
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const managerCount = rows.filter((row) => row.memberships.some((membership) => membership.role === "SCHOOL_ADMIN")).length;
 
@@ -73,7 +68,7 @@ export default async function PlatformUsersPage({ searchParams }: { searchParams
         eyebrow="سطح سکو"
         title="کاربران مدرسه‌ها"
         description="کسانی که به مدرسه‌ها متصل‌اند. مدیر سکو می‌تواند مدیر مدرسه بسازد، اطلاعاتش را اصلاح کند و دسترسی‌اش را تعلیق یا لغو کند؛ این صفحه به کارهای روزمره‌ی مدرسه دسترسی نمی‌دهد."
-        action={<CreateSchoolManagerDialog schools={schools} />}
+        action={<CreateSchoolUserDialog />}
       />
 
       <dl className="mt-6 flex flex-wrap gap-x-10 gap-y-3 border-b border-border pb-5 text-sm">
@@ -95,7 +90,7 @@ export default async function PlatformUsersPage({ searchParams }: { searchParams
             <p className="text-sm leading-7 text-muted">
               {filters.search || filters.role || filters.schoolId
                 ? "کاربری با این فیلترها پیدا نشد."
-                : "هنوز هیچ کاربری به مدرسه‌ای متصل نشده است. نخستین مدیر را از دکمه‌ی بالا اضافه کنید."}
+                : "هنوز کاربری ثبت نشده است. نخستین کاربر را از دکمه‌ی بالا بسازید."}
             </p>
           </Panel>
         ) : (
@@ -130,24 +125,8 @@ export default async function PlatformUsersPage({ searchParams }: { searchParams
                           ))}
                         </ul>
                       </td>
-                      <td className="px-3 py-3">
-                        <div className="flex flex-col items-end gap-1.5">
-                          <div className="flex flex-wrap justify-end gap-1.5">
-                            <EditSchoolManagerDialog manager={manager} />
-                            <RemoveSchoolManagerControl manager={manager} />
-                          </div>
-                          <div className="flex flex-wrap justify-end gap-1.5">
-                            {manager.memberships.map((membership) => (
-                              <ManagerMembershipActions
-                                key={membership.membershipId}
-                                schoolId={membership.schoolId}
-                                membershipId={membership.membershipId}
-                                status={membership.status}
-                                schoolName={membership.schoolName}
-                              />
-                            ))}
-                          </div>
-                        </div>
+                      <td className="px-3 py-2 text-end">
+                        <SchoolUserRowActions user={manager} />
                       </td>
                     </tr>
                   ))}
@@ -159,7 +138,7 @@ export default async function PlatformUsersPage({ searchParams }: { searchParams
       </div>
 
       <p className="mt-4 text-xs leading-6 text-muted">
-        مدیر سکو عضو هیچ مدرسه‌ای نیست؛ برای اداره‌ی روزمره‌ی یک مدرسه، باید حساب مدیر آن مدرسه از مسیر ورود خودش استفاده کند.
+        تعلیق، فعال‌سازی و حذف عضویت، از صفحه‌ی خود مدرسه انجام می‌شود. حذف حساب فقط وقتی ممکن است که کاربر در هیچ مدرسه‌ای عضو نباشد.
       </p>
     </AppPage>
   );

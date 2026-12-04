@@ -25,6 +25,8 @@ import {
 } from "@/lib/db/schema";
 
 import { adoptPublishedAcademicYears, createAcademicYear, transitionAcademicYear, updateAcademicYear } from "@/features/academics/services";
+import { listAcademicYearsForContext } from "@/features/academics/queries";
+import { requireSchoolAccess } from "@/lib/auth/authorization";
 import { ensureGlobalYear } from "@/features/academic-years/fixtures";
 
 config({ path: ".env.local" });
@@ -113,7 +115,7 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
   });
 
   it("lets two schools participate in one global year independently", async () => {
-    const code = `SHARED-${crypto.randomUUID().slice(0, 6)}`;
+    const code = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
     codes.push(code);
     const range = { code, startDate: "2062-09-23", endDate: "2063-06-20" };
     await ensureGlobalYear(range);
@@ -129,7 +131,7 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
   });
 
   it("refuses a second participation in the same global year for one school", async () => {
-    const code = `ONCE-${crypto.randomUUID().slice(0, 6)}`;
+    const code = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
     codes.push(code);
     const range = { code, startDate: "2064-09-23", endDate: "2065-06-20" };
     await ensureGlobalYear(range);
@@ -141,7 +143,7 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
   });
 
   it("moves one school's lifecycle without touching the other school's row", async () => {
-    const code = `LIFE-${crypto.randomUUID().slice(0, 6)}`;
+    const code = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
     codes.push(code);
     const range = { code, startDate: "2066-09-23", endDate: "2067-06-20" };
     await ensureGlobalYear(range);
@@ -163,7 +165,7 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
   });
 
   it("keeps a school's recorded term when the global calendar is corrected", async () => {
-    const code = `DRIFT-${crypto.randomUUID().slice(0, 6)}`;
+    const code = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
     codes.push(code);
     const original = { code, startDate: "2068-09-23", endDate: "2069-06-20" };
     const global = await ensureGlobalYear(original);
@@ -184,7 +186,7 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
   });
 
   it("does not let a school adopt an unpublished global year", async () => {
-    const code = `DRAFT-${crypto.randomUUID().slice(0, 6)}`;
+    const code = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
     codes.push(code);
     await getDb().insert(globalAcademicYears).values({
       code,
@@ -201,12 +203,12 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
 
   it("refuses to adopt a code with no global year at all", async () => {
     await expect(
-      createAcademicYear({ headers: schoolA.headers, input: { code: "NO-SUCH-YEAR", name: "بدون سال جهانی", startDate: "2072-09-23", endDate: "2073-06-20" } }),
+      createAcademicYear({ headers: schoolA.headers, input: { code: "99999999", name: "بدون سال جهانی", startDate: "2072-09-23", endDate: "2073-06-20" } }),
     ).rejects.toThrow("No global academic year matches this code.");
   });
 
   it("keeps tenant isolation on the year's own writes", async () => {
-    const code = `ISO-${crypto.randomUUID().slice(0, 6)}`;
+    const code = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
     codes.push(code);
     const range = { code, startDate: "2074-09-23", endDate: "2075-06-20" };
     await ensureGlobalYear(range);
@@ -228,8 +230,8 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
   });
 
   it("adopts every published global year once, and never a draft", async () => {
-    const published = `ADOPT-${crypto.randomUUID().slice(0, 6)}`;
-    const draft = `ADRAFT-${crypto.randomUUID().slice(0, 6)}`;
+    const published = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
+    const draft = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
     codes.push(published, draft);
     await ensureGlobalYear({ code: published, startDate: "2082-09-23", endDate: "2083-06-20" });
     await getDb().insert(globalAcademicYears).values({
@@ -250,15 +252,77 @@ describe.skipIf(!canRun)("school academic year relationship and lifecycle", () =
     expect(adoptedCodes).not.toContain(draft);
   });
 
+  it("refuses an ended year to every school, while keeping the years it already holds", async () => {
+    const past = `PAST-${crypto.randomUUID().slice(0, 6)}`;
+    const current = `CUR-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(past, current);
+    // A term that ended long ago, and one that is still running.
+    await ensureGlobalYear({ code: past, startDate: "2019-09-23", endDate: "2020-06-20" });
+    await ensureGlobalYear({ code: current, startDate: "2026-09-23", endDate: "2027-09-22" });
+
+    // A yearless school cannot take up the ended term, and adoption skips it.
+    const fresh = await createSchoolAdmin("fresh");
+    try {
+      await expect(
+        createAcademicYear({ headers: fresh.headers, input: { code: past, name: "سال گذشته", startDate: "2019-09-23", endDate: "2020-06-20" } }),
+      ).rejects.toThrow("An academic year that has already ended cannot be added to a school.");
+
+      const added = await adoptPublishedAcademicYears({ headers: fresh.headers });
+      expect(added.adopted).toBeGreaterThan(0);
+      const adoptedCodes = (await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.schoolId, fresh.schoolId))).map((row) => row.code);
+      expect(adoptedCodes).toContain(current);
+      expect(adoptedCodes).not.toContain(past);
+
+      // The restriction is not conditional on being new: a school that already holds years
+      // is refused the ended term too.
+      await createSchoolAdmin("settled").then(async (settledActor) => {
+        try {
+          await createAcademicYear({ headers: settledActor.headers, input: { code: current, name: "سال جاری", startDate: "2026-09-23", endDate: "2027-09-22" } });
+          await expect(
+            createAcademicYear({ headers: settledActor.headers, input: { code: past, name: "سال گذشته", startDate: "2019-09-23", endDate: "2020-06-20" } }),
+          ).rejects.toThrow("An academic year that has already ended cannot be added to a school.");
+        } finally {
+          await deleteActor(settledActor);
+        }
+      });
+    } finally {
+      await deleteActor(fresh);
+    }
+  });
+
+  it("keeps an already-held ended year in the list untouched", async () => {
+    const code = `HELD-${crypto.randomUUID().slice(0, 6)}`;
+    codes.push(code);
+    // A term that has already ended, adopted directly so the fixture bypasses the rule the
+    // way an existing row predating it does.
+    const global = await ensureGlobalYear({ code, startDate: "2018-09-23", endDate: "2019-06-20" });
+    const [held] = await getDb().insert(schoolAcademicYears).values({
+      schoolId: schoolA.schoolId,
+      globalAcademicYearId: global.id,
+      code,
+      name: "سال گذشته‌ی مدرسه",
+      status: "CLOSED",
+      originalStartDate: "2018-09-23",
+      originalEndDate: "2019-06-20",
+    }).returning();
+
+    // Still in the school's own years, still readable, and never rewritten by the rule.
+    const rows = await listAcademicYearsForContext(await requireSchoolAccess({ headers: schoolA.headers }));
+    expect(rows.map((row) => row.id)).toContain(held.id);
+    const [after] = await getDb().select().from(schoolAcademicYears).where(eq(schoolAcademicYears.id, held.id));
+    expect(after.status).toBe("CLOSED");
+    expect(after.originalEndDate).toBe("2019-06-20");
+  });
+
   it("keeps dependent classrooms attached to the same school year", async () => {
-    const code = `DEP-${crypto.randomUUID().slice(0, 6)}`;
+    const code = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
     codes.push(code);
     const range = { code, startDate: "2076-09-23", endDate: "2077-06-20" };
     await ensureGlobalYear(range);
     const year = await createAcademicYear({ headers: schoolA.headers, input: { ...range, name: "سال وابستگی" } });
 
     const db = getDb();
-    const [grade] = await db.insert(grades).values({ schoolId: schoolA.schoolId, code: `G-${crypto.randomUUID().slice(0, 4)}`, name: "پایه" }).returning();
+    const [grade] = await db.insert(grades).values({ schoolId: schoolA.schoolId, code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, name: "پایه" }).returning();
     const [room] = await db.insert(classrooms).values({ schoolId: schoolA.schoolId, academicYearId: year.id, gradeId: grade.id, code: "A", name: "کلاس" }).returning();
 
     const [joined] = await db

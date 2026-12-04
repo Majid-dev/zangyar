@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 
 import { fieldConflictFromConstraint } from "@/lib/actions/conflict";
 import { writeAuditEvent } from "@/lib/audit";
@@ -12,6 +12,8 @@ import {
   schoolMemberships,
   schoolSettings,
   schools,
+  teacherProfiles,
+  teacherRegistrations,
   users,
 } from "@/lib/db/schema";
 
@@ -239,10 +241,71 @@ export async function addPlatformSchoolMembership(options: { headers: Headers; i
       .limit(1);
     if (existing) throw new Error("This person already belongs to this school.");
 
+    // A teacher's roster row is anchored on a registration, not on the membership, so a
+    // teacher added here needs one or they are invisible to every teacher surface. It is
+    // written CLAIMED against this membership: the account already exists and its number is
+    // already the person's login identity, so there is nothing left for them to register.
+    // The name comes from their own profile at whichever school they registered at, and from
+    // the account when this is their first school.
     const [membership] = await tx
       .insert(schoolMemberships)
       .values({ schoolId: school.id, userId: account.id, role: input.role, status: "ACTIVE" })
       .returning();
+
+    if (input.role === "TEACHER") {
+      const [accountRow] = await tx
+        .select({ name: users.name, firstName: users.firstName, lastName: users.lastName })
+        .from(users)
+        .where(eq(users.id, account.id))
+        .limit(1);
+
+      const [existingProfile] = await tx
+        .select({ firstName: teacherProfiles.firstName, lastName: teacherProfiles.lastName, personnelCode: teacherProfiles.personnelCode })
+        .from(teacherProfiles)
+        .innerJoin(schoolMemberships, eq(schoolMemberships.id, teacherProfiles.membershipId))
+        .where(and(eq(schoolMemberships.userId, account.id), eq(schoolMemberships.role, "TEACHER")))
+        .limit(1);
+
+      const firstName = existingProfile?.firstName ?? accountRow?.firstName ?? accountRow?.name ?? "";
+      const lastName = existingProfile?.lastName ?? accountRow?.lastName ?? "";
+
+      await tx.insert(teacherProfiles).values({
+        schoolId: school.id,
+        membershipId: membership.id,
+        firstName: firstName || accountRow?.name || "دبیر",
+        lastName,
+        personnelCode: existingProfile?.personnelCode ?? null,
+      });
+
+      // A live authorization for this number at this school may already exist (the school
+      // invited it before the platform added the membership); claim it instead of writing a
+      // second one, which the partial unique index would refuse.
+      const [existingRegistration] = await tx
+        .select({ id: teacherRegistrations.id })
+        .from(teacherRegistrations)
+        .where(and(
+          eq(teacherRegistrations.schoolId, school.id),
+          eq(teacherRegistrations.phoneNumber, mobile),
+          ne(teacherRegistrations.status, "REVOKED"),
+        ))
+        .limit(1);
+
+      if (existingRegistration) {
+        await tx
+          .update(teacherRegistrations)
+          .set({ status: "CLAIMED", membershipId: membership.id, claimedAt: new Date(), updatedAt: new Date() })
+          .where(eq(teacherRegistrations.id, existingRegistration.id));
+      } else {
+        await tx.insert(teacherRegistrations).values({
+          schoolId: school.id,
+          phoneNumber: mobile,
+          status: "CLAIMED",
+          membershipId: membership.id,
+          claimedAt: new Date(),
+          createdByUserId: user.id,
+        });
+      }
+    }
 
     await writeAuditEvent(tx, {
       schoolId: school.id,

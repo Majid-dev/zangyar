@@ -83,7 +83,7 @@ This roadmap separates product/design decisions from implementation work. Produc
 
 School-as-entity (complete): schools are independent platform records with a platform code and a Platform Admin lifecycle.
 
-Platform administration (complete): the platform surface renders in the shared application shell — sidebar navigation, profile menu, account page — and manages schools, the global calendar, platform administrators, and school users (managers and their memberships). Platform authority and school membership are mutually exclusive, enforced by database triggers (ADR-064).
+Platform administration (complete): the platform surface renders in the shared application shell — sidebar navigation, profile menu, account page — and manages schools, the global calendar, platform administrators, and school user accounts; school membership and its roles are decided on each school's page. Platform authority and school membership are mutually exclusive, enforced by database triggers (ADR-064).
 
 Global academic years (complete): `global_academic_years` is the shared calendar, defined by Platform Admin, with a `DRAFT`/`PUBLISHED`/`ARCHIVED` lifecycle and a frozen published range. Every school year is created against a published global year, so the relationship is structural rather than audited (ADR-065).
 

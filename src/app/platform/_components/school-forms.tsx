@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { buttonClasses } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog";
+import { DigitsInput } from "@/components/ui/digit-input";
 import { Field, Input, Textarea } from "@/components/ui/field";
 import { addSchoolMembershipAction, createSchoolAction, setSchoolMembershipStatusAction, setSchoolStatusAction, updateSchoolIdentityAction } from "@/features/schools/actions";
 import type { SchoolStatus } from "@/features/schools/policy";
@@ -28,8 +29,10 @@ export function CreateSchoolDialog() {
         <DialogShell title="ثبت مدرسه" subtitle="مدرسه پیش از هر مدیری وجود دارد؛ مدیر بعد از ثبت به آن متصل می‌شود." onClose={() => setOpen(false)}>
           <ActionForm action={createSchoolAction} className="mt-5 grid gap-4" onSuccess={() => setOpen(false)}>
             <Field label="نام مدرسه" name="name"><Input name="name" required autoFocus /></Field>
-            <Field label="کد مدرسه" name="code" hint="شناسه‌ی داخلی سکو؛ کد رسمی آموزش‌وپرورش نیست" message={null}>
-              <Input name="code" required dir="ltr" className="text-start" placeholder="e.g. HONAR-01" />
+            {/* The Ministry of Education code: digits only, and a `DigitsInput` is what makes a
+                letter impossible to type rather than merely refused on submit. */}
+            <Field label="کد مدرسه" name="code" hint="کد رسمی آموزش‌وپرورش؛ فقط رقم" message={null}>
+              <DigitsInput name="code" required placeholder="مثلاً ۱۸۳۴۴۵۶۷" maxLength={32} className="min-h-11 w-full rounded-xl border border-border bg-surface px-3.5 text-sm" />
             </Field>
             <Field label="منطقه زمانی" name="timezone" hint="پیش‌فرض Asia/Tehran">
               <Input name="timezone" defaultValue="Asia/Tehran" required dir="ltr" className="text-start" />
@@ -113,7 +116,7 @@ export function EditSchoolIdentityDialog({ school }: { school: { id: string; nam
             <input type="hidden" name="schoolId" value={school.id} />
             <Field label="نام مدرسه" name="name"><Input name="name" defaultValue={school.name} required /></Field>
             <Field label="کد مدرسه" name="code" hint="خالی یعنی هنوز تعیین نشده" message={null}>
-              <Input name="code" defaultValue={school.code ?? ""} dir="ltr" className="text-start" placeholder="e.g. HONAR-01" />
+              <DigitsInput name="code" defaultValue={school.code ?? ""} placeholder="کد رسمی آموزش‌وپرورش" maxLength={32} className="min-h-11 w-full rounded-xl border border-border bg-surface px-3.5 text-sm" />
             </Field>
             <Field label="منطقه زمانی" name="timezone"><Input name="timezone" defaultValue={school.timezone} required dir="ltr" className="text-start" /></Field>
             <Field label="تلفن" name="phone"><Input name="phone" defaultValue={school.phone ?? ""} inputMode="tel" dir="ltr" className="text-start" /></Field>
@@ -177,13 +180,14 @@ export function AddMemberDialog({ schoolId }: { schoolId: string }) {
  * relationship to the school.
  */
 export function MemberStatusActions({ schoolId, membershipId, status }: { schoolId: string; membershipId: string; status: string }) {
-  const moves: { status: "ACTIVE" | "SUSPENDED" | "REVOKED"; label: string }[] = [];
+  // Suspension is the one access decision offered here: it is reversible, and it already
+  // says everything "revoke" would in this list. The moves are otherwise the status
+  // transitions the membership allows.
+  const moves: { status: "ACTIVE" | "SUSPENDED"; label: string }[] = [];
   if (status === "ACTIVE") {
     moves.push({ status: "SUSPENDED", label: "تعلیق" });
-    moves.push({ status: "REVOKED", label: "لغو دسترسی" });
   } else if (status === "SUSPENDED" || status === "REVOKED" || status === "PENDING_ADMIN_APPROVAL" || status === "REJECTED") {
     moves.push({ status: "ACTIVE", label: "فعال‌سازی" });
-    if (status !== "REVOKED") moves.push({ status: "REVOKED", label: "لغو دسترسی" });
   }
 
   return (
@@ -193,7 +197,7 @@ export function MemberStatusActions({ schoolId, membershipId, status }: { school
           <input type="hidden" name="schoolId" value={schoolId} />
           <input type="hidden" name="membershipId" value={membershipId} />
           <input type="hidden" name="status" value={move.status} />
-          <SubmitButton size="sm" variant={move.status === "REVOKED" ? "danger" : "ghost"} pendingLabel="…">{move.label}</SubmitButton>
+          <SubmitButton size="sm" variant="ghost" pendingLabel="…">{move.label}</SubmitButton>
         </ActionForm>
       ))}
     </div>

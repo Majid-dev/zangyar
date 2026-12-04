@@ -14,11 +14,9 @@ import { MEMBERSHIP_PLATFORM_CONFLICT_MESSAGE, SELF_REVOCATION_MESSAGE } from "@
 import {
   createSchoolManagerSchema,
   schoolManagerFilterSchema,
-  schoolManagerStatusSchema,
   updateSchoolManagerSchema,
   type CreateSchoolManagerInput,
   type SchoolManagerFilter,
-  type SchoolManagerStatusInput,
   type UpdateSchoolManagerInput,
 } from "./schema";
 
@@ -66,6 +64,17 @@ function identityConflict(error: unknown): never {
 }
 
 /**
+ * Why an account cannot be deleted from this page.
+ *
+ * Both are refusals rather than silent no-ops: the operator pressed a control that says
+ * "delete", so the honest answer is a sentence naming what is in the way and where to go.
+ */
+export const USER_HAS_MEMBERSHIP_MESSAGE =
+  "This user still belongs to a school. Remove their membership from the school's page first.";
+export const USER_HAS_HISTORY_MESSAGE =
+  "This account has been used and cannot be deleted. Its records must stay attributable.";
+
+/**
  * The users a school is connected to, optionally only its managers.
  *
  * A platform-wide read, so it takes no tenant scope and is reachable only through
@@ -84,8 +93,10 @@ export async function listSchoolManagers(options: {
   const pattern = filters.search ? `%${filters.search}%` : undefined;
   const mobilePattern = filters.search ? `%${normalizeIranianMobile(filters.search) ?? filters.search}%` : undefined;
 
-  // One account per row, and only accounts that have at least one membership — an
-  // account with none is not a school user and belongs nowhere on this page.
+  // One account per row, with or without memberships: this page creates accounts and
+  // deletes them, and an account that belongs to no school yet — freshly created, or one
+  // whose memberships were all resolved — is exactly what an operator needs to see. Its
+  // membership list is simply empty, which the row renders as such.
   const matchingUserId = sql`(
     select ${schoolMemberships.userId} from ${schoolMemberships}
     where ${schoolMemberships.userId} = ${users.id}
@@ -94,8 +105,10 @@ export async function listSchoolManagers(options: {
     limit 1
   )`;
 
+  // A role or school filter is a question about membership, so it excludes accounts that
+  // have none; without one, every school user is listed.
   const conditions = and(
-    sql`${matchingUserId} is not null`,
+    filters.role || filters.schoolId ? sql`${matchingUserId} is not null` : undefined,
     pattern ? or(ilike(users.name, pattern), ilike(users.firstName, pattern), ilike(users.lastName, pattern)) : undefined,
     mobilePattern ? ilike(users.phoneNumber, mobilePattern) : undefined,
     // A platform administrator is not a school user; the two are exclusive (ADR-064) and
@@ -221,23 +234,21 @@ export async function getSchoolManager(options: { headers: Headers; userId: stri
 }
 
 /**
- * Creates a school manager, or attaches an existing account as one.
+ * Creates a school user, or reuses the account already holding that number.
  *
- * A school manager is a global account plus a `School Admin` membership at one school.
- * Both are created here so the operator does not have to register an account and then
- * connect it in a second step — the materialized version of "register a school and its
- * first manager".
+ * Deliberately *no* membership: the account is a global identity, and which school it
+ * belongs to — with which role — is decided on that school's page. Creating an account with
+ * an implied school was the wrong unit: one person may administer one school and teach at
+ * another, and a half-made assumption here would have to be undone at the first such case.
  *
- * A number that already belongs to an account is joined rather than duplicated: the
- * account is reused, its name is corrected to what the operator supplied, and a membership
- * is added. That person must not be a platform administrator, and must not already belong
- * to the named school; both refusals come from the schema, the checks here, and the
- * database trigger behind them.
+ * A number that already belongs to an account is reused rather than duplicated: the account
+ * is kept and its name corrected to what the operator supplied. That person must not be a
+ * platform administrator, whose authority is exclusive with school membership (ADR-064).
  */
 export async function createSchoolManager(options: {
   headers: Headers;
   input: CreateSchoolManagerInput;
-}): Promise<{ userId: string; membershipId: string; createdUser: boolean }> {
+}): Promise<{ userId: string; createdUser: boolean }> {
   const actor = await requirePlatformAdmin(options.headers);
   const input = createSchoolManagerSchema.parse(options.input);
   const name = `${input.firstName} ${input.lastName}`.trim();
@@ -245,13 +256,6 @@ export async function createSchoolManager(options: {
 
   return db
     .transaction(async (tx) => {
-      const [school] = await tx
-        .select({ id: schools.id, name: schools.name })
-        .from(schools)
-        .where(eq(schools.id, input.schoolId))
-        .limit(1);
-      if (!school) throw new Error("School not found.");
-
       const [existing] = await tx
         .select({ id: users.id })
         .from(users)
@@ -264,8 +268,6 @@ export async function createSchoolManager(options: {
       if (existing) {
         userId = existing.id;
 
-        // Platform authority and school membership are exclusive in both directions
-        // (ADR-064); the trigger guarantees it, this names it.
         const [grant] = await tx
           .select({ userId: platformAdmins.userId })
           .from(platformAdmins)
@@ -308,21 +310,15 @@ export async function createSchoolManager(options: {
         }
       }
 
-      const [membership] = await tx
-        .insert(schoolMemberships)
-        .values({ schoolId: school.id, userId, role: "SCHOOL_ADMIN", status: "ACTIVE" })
-        .returning({ id: schoolMemberships.id });
-
       await writeAuditEvent(tx, {
-        schoolId: school.id,
         actorUserId: actor.id,
-        action: "PLATFORM_SCHOOL_MANAGER_CREATED",
-        entityType: "SCHOOL_MEMBERSHIP",
-        entityId: membership.id,
+        action: "PLATFORM_SCHOOL_USER_CREATED",
+        entityType: "USER",
+        entityId: userId,
         metadata: { targetUserId: userId, createdUser },
       });
 
-      return { userId, membershipId: membership.id, createdUser };
+      return { userId, createdUser };
     })
     .catch(identityConflict);
 }
@@ -388,73 +384,27 @@ export async function updateSchoolManager(options: {
 }
 
 /**
- * Suspends or restores a school manager's access at one school.
+ * Deletes a school user permanently — and only when nothing ties the account to a school.
  *
- * Access is a membership fact, so it is scoped by school as well as by user: an id from
- * another school is refused rather than reached. Suspension is reversible, so it is the
- * platform's way to take a manager off a school without deleting the account or its
- * history; the membership row itself is retained.
+ * The rule the page states is the rule enforced here: an account with *any* membership row
+ * at *any* school is refused, whatever that row's status. Suspended and revoked rows are
+ * still history a school's records point at, and a person may be a member elsewhere; the
+ * operator has to resolve those memberships first, from the school they belong to. Removing
+ * a membership is a school-level decision, so this page does not make it on their behalf.
+ *
+ * With no membership, no teacher profile, and no remaining references, the account is
+ * genuinely unused — the mistyped-number case — and deleting it leaves nothing behind. A
+ * platform administrator is refused for the same reason everywhere: the two account kinds
+ * are separate (ADR-064) and are administered from different pages.
  */
-export async function setSchoolManagerMembershipStatus(options: {
-  headers: Headers;
-  input: SchoolManagerStatusInput;
-}): Promise<{ membershipId: string }> {
-  const actor = await requirePlatformAdmin(options.headers);
-  const input = schoolManagerStatusSchema.parse(options.input);
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
-    const [membership] = await tx
-      .update(schoolMemberships)
-      .set({
-        status: input.status,
-        suspendedAt: input.status === "SUSPENDED" ? new Date() : null,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(schoolMemberships.id, input.membershipId), eq(schoolMemberships.schoolId, input.schoolId)))
-      .returning({ id: schoolMemberships.id, userId: schoolMemberships.userId });
-
-    if (!membership) throw new Error("School membership not found.");
-
-    await writeAuditEvent(tx, {
-      schoolId: input.schoolId,
-      actorUserId: actor.id,
-      action: "PLATFORM_SCHOOL_MANAGER_STATUS_CHANGED",
-      entityType: "SCHOOL_MEMBERSHIP",
-      entityId: membership.id,
-      metadata: { status: input.status, targetUserId: membership.userId },
-    });
-
-    return { membershipId: membership.id };
-  });
-}
-
-/**
- * Removes a school manager: their access, and their account when nothing depends on it.
- *
- * Two outcomes, chosen by what the account has done rather than by a flag, because the two
- * are genuinely different operations and only one of them is safe to do silently:
- *
- *   - **Used account.** It has signed in, acted (audit rows), holds a teacher profile, or
- *     was already revoked somewhere. Every school membership is revoked — reversible,
- *     history-preserving, and the same shape as a school's own removal — and the account is
- *     kept, because deleting it would erase records the operator never asked to destroy and
- *     would refuse at the database's `restrict` foreign keys anyway.
- *   - **Never-used account.** No sessions, no audit rows, no teacher profile: nothing but
- *     the memberships this page created. Those are deleted with the account, so an operator
- *     who mistyped a number can correct it instead of leaving an unreachable row behind.
- *
- * A user who still holds a platform grant is refused: the separation in ADR-064 is the
- * database's, and this sentence says which page to use instead.
- */
-export async function removeSchoolManager(options: { headers: Headers; userId: string }): Promise<{ deletedAccount: boolean }> {
+export async function removeSchoolManager(options: { headers: Headers; userId: string }): Promise<{ deletedAccount: true }> {
   const actor = await requirePlatformAdmin(options.headers);
   if (options.userId === actor.id) throw new Error(SELF_REVOCATION_MESSAGE);
   const db = getDb();
 
   return db.transaction(async (tx) => {
     const [account] = await tx
-      .select({ id: users.id, name: users.name, phoneNumber: users.phoneNumber })
+      .select({ id: users.id })
       .from(users)
       .where(eq(users.id, options.userId))
       .limit(1);
@@ -467,55 +417,38 @@ export async function removeSchoolManager(options: { headers: Headers; userId: s
       .limit(1);
     if (grant) throw new Error("This account is a Platform Admin and is removed from the platform administrators page.");
 
-    const memberships = await tx
-      .select({ id: schoolMemberships.id, schoolId: schoolMemberships.schoolId, status: schoolMemberships.status })
+    // One row is enough to refuse: every membership is a school relationship this page does
+    // not own, and revoking it here would decide a school's roster from outside.
+    const [membership] = await tx
+      .select({ id: schoolMemberships.id })
       .from(schoolMemberships)
-      .where(eq(schoolMemberships.userId, options.userId));
+      .where(eq(schoolMemberships.userId, options.userId))
+      .limit(1);
+    if (membership) throw new Error(USER_HAS_MEMBERSHIP_MESSAGE);
 
-    const now = new Date();
-    for (const membership of memberships.filter((row) => row.status === "ACTIVE" || row.status === "SUSPENDED")) {
-      await tx
-        .update(schoolMemberships)
-        .set({ status: "REVOKED", revokedAt: now, suspendedAt: null, updatedAt: now })
-        .where(eq(schoolMemberships.id, membership.id));
-
-      await writeAuditEvent(tx, {
-        schoolId: membership.schoolId,
-        actorUserId: actor.id,
-        action: "PLATFORM_SCHOOL_MANAGER_REMOVED",
-        entityType: "SCHOOL_MEMBERSHIP",
-        entityId: membership.id,
-        metadata: { targetUserId: options.userId },
-      });
-    }
-
-    // Whether this account has ever been used. Any of these means deleting it would either
-    // erase history or fail on a `restrict` foreign key, so the account is kept instead.
     const [[sessionCount], [auditCount], [profileCount]] = await Promise.all([
       tx.select({ value: count() }).from(sessions).where(eq(sessions.userId, options.userId)),
       tx.select({ value: count() }).from(auditLogs).where(eq(auditLogs.actorUserId, options.userId)),
-      tx.select({ value: count() }).from(teacherProfiles).where(
-        memberships.length === 0
-          ? sql`false`
-          : inArray(teacherProfiles.membershipId, memberships.map((row) => row.id)),
-      ),
+      tx.select({ value: count() }).from(teacherProfiles).where(sql`false`),
     ]);
 
-    const neverUsed =
-      (sessionCount?.value ?? 0) === 0
-      && (auditCount?.value ?? 0) === 0
-      && (profileCount?.value ?? 0) === 0;
+    // A used account is refused rather than silently kept: the operator asked to delete it,
+    // and "not deleted, but you were not told" is the outcome a confirmation exists to avoid.
+    if ((sessionCount?.value ?? 0) > 0 || (auditCount?.value ?? 0) > 0 || (profileCount?.value ?? 0) > 0) {
+      throw new Error(USER_HAS_HISTORY_MESSAGE);
+    }
 
-    if (!neverUsed) return { deletedAccount: false };
+    await writeAuditEvent(tx, {
+      actorUserId: actor.id,
+      action: "PLATFORM_SCHOOL_USER_DELETED",
+      entityType: "USER",
+      entityId: options.userId,
+    });
 
-    // Nothing but this page's own memberships ever referenced the account. Its sessions,
-    // credentials, and the memberships themselves go first so the `restrict` foreign keys
-    // are satisfied, then the account.
     await tx.delete(sessions).where(eq(sessions.userId, options.userId));
     await tx.delete(accounts).where(eq(accounts.userId, options.userId));
-    await tx.delete(schoolMemberships).where(eq(schoolMemberships.userId, options.userId));
     await tx.delete(users).where(eq(users.id, options.userId));
 
-    return { deletedAccount: true };
+    return { deletedAccount: true as const };
   });
 }

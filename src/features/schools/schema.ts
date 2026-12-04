@@ -1,22 +1,26 @@
 import { z } from "zod";
 
+import { toAsciiDigits } from "@/lib/digits";
+
 /**
- * The platform's own school identifier.
+ * The school's official Ministry of Education code.
  *
- * Deliberately *not* an official education-authority code: it is the handle Platform
- * Admin quotes when talking about a school, so it is constrained to characters that
- * survive a spreadsheet, a URL, and a phone call. Case is preserved rather than
- * uppercased, because silently rewriting an identifier the operator typed is the same
- * surprise the password rules refuse in the other direction (ADR-048) — a code that
- * comes back in a different spelling to the one that was entered is a code the
- * operator will mistype on the next lookup.
+ * A number, and only a number: it is the authority's identifier, so it is stored in the
+ * one spelling the authority uses. Localized digits are translated rather than refused —
+ * the ordinary keyboard in this market produces them — but a letter, a separator, or any
+ * other character is a mistake the operator has to correct, not something to strip
+ * silently, because a code that comes back different from the one on the school's
+ * paperwork is a code that will be mistyped on the next lookup.
  */
-const schoolCode = z
-  .string()
-  .trim()
-  .min(2, "کد مدرسه باید حداقل ۲ نویسه باشد.")
-  .max(32, "کد مدرسه نمی‌تواند بیشتر از ۳۲ نویسه باشد.")
-  .regex(/^[A-Za-z0-9_-]+$/, "کد مدرسه فقط می‌تواند شامل حروف انگلیسی، رقم، خط تیره و زیرخط باشد.");
+const schoolCode = z.preprocess(
+  (value) => (typeof value === "string" ? toAsciiDigits(value) : value),
+  z
+    .string()
+    .trim()
+    .min(2, "کد مدرسه باید حداقل ۲ رقم باشد.")
+    .max(32, "کد مدرسه نمی‌تواند بیشتر از ۳۲ رقم باشد.")
+    .regex(/^\d+$/, "کد مدرسه فقط می‌تواند شامل رقم باشد."),
+);
 
 const timezone = z.string().trim().min(1).max(64);
 

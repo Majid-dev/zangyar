@@ -521,6 +521,62 @@ describe.skipIf(!canRun)("teacher registration", () => {
     ).rejects.toThrow("A registered teacher cannot be deleted here. Deactivate them instead.");
   });
 
+  it("shows a teacher added to the school through the platform's member form", async () => {
+    // The reported defect: adding an existing account as a TEACHER membership wrote only the
+    // membership, while every teacher surface is anchored on a registration row. The teacher
+    // existed in the database and was invisible in the list.
+    const mobile = "09123330120";
+    const [account] = await getDb()
+      .insert(users)
+      .values({ id: crypto.randomUUID(), name: "مریم صادقی", firstName: "مریم", lastName: "صادقی", email: `added-${crypto.randomUUID()}@example.com`, phoneNumber: mobile, phoneNumberVerified: true })
+      .returning({ id: users.id });
+
+    // A separate operator, because a school admin cannot hold platform authority (ADR-064).
+    // Signed in the way the other suites do, so `requirePlatformAdmin` sees a real session.
+    const operatorMobile = "09123330121";
+    const auth = getAuth();
+    const operatorEmail = `operator-${crypto.randomUUID()}@example.com`;
+    const signUp = await auth.handler(
+      new Request(`${BASE_URL}/api/auth/sign-up/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "اپراتور سکو", email: operatorEmail, password: PASSWORD }),
+      }),
+    );
+    expect(signUp.ok).toBe(true);
+    const operatorCreated = (await signUp.json()) as { user: { id: string } };
+    await getDb().update(users).set({ phoneNumber: operatorMobile, phoneNumberVerified: true }).where(eq(users.id, operatorCreated.user.id));
+    await getDb().insert(platformAdmins).values({ userId: operatorCreated.user.id });
+
+    const operatorSignIn = await auth.handler(
+      new Request(`${BASE_URL}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: operatorEmail, password: PASSWORD }),
+      }),
+    );
+    expect(operatorSignIn.ok).toBe(true);
+    const operatorHeaders = new Headers({ cookie: cookieHeader(operatorSignIn) });
+
+    const { addPlatformSchoolMembership } = await import("@/features/schools/services");
+    await addPlatformSchoolMembership({ headers: operatorHeaders, input: { schoolId: admin.schoolId, mobile, role: "TEACHER" } });
+
+    // One identity, not two.
+    const identities = await getDb().select({ id: users.id }).from(users).where(eq(users.phoneNumber, mobile));
+    expect(identities).toHaveLength(1);
+    expect(identities[0].id).toBe(account.id);
+
+    // It appears in the list, with the person's name, as an approved teacher.
+    const rows = await listTeachersForContext(asContext(admin), teacherListFilterSchema.parse({ mobile, pageSize: 100 }));
+    expect(rows.rows).toHaveLength(1);
+    expect(rows.rows[0].firstName).toBe("مریم");
+    expect(rows.rows[0].lastName).toBe("صادقی");
+    // Access is granted by the membership; the obligation is still outstanding, which is
+    // the same state an approved-but-unconfigured teacher is in.
+    expect(rows.rows[0].displayStatus).toBe("AWAITING_HOURS");
+    expect(rows.rows[0].membershipStatus).toBe("ACTIVE");
+  });
+
   it("lists every authorized number and filters by status", async () => {
     const context = asContext(admin);
 

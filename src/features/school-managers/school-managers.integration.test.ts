@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { and, eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
 import { getAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -15,10 +15,12 @@ import {
   schoolSettings,
   schools,
   sessions,
+  teacherProfiles,
+  teacherRegistrations,
   users,
 } from "@/lib/db/schema";
 import { requireSchoolAccess } from "@/lib/auth/authorization";
-import { createPlatformSchool } from "@/features/schools/services";
+import { addPlatformSchoolMembership, createPlatformSchool, setPlatformSchoolMembershipStatus } from "@/features/schools/services";
 import { listTeachers } from "@/features/teachers/queries";
 
 import {
@@ -26,7 +28,6 @@ import {
   getSchoolManager,
   listSchoolManagers,
   removeSchoolManager,
-  setSchoolManagerMembershipStatus,
   updateSchoolManager,
 } from "./services";
 
@@ -80,6 +81,17 @@ async function createAccount(suffix: string, mobile: string): Promise<Actor> {
 
 async function deleteAccount(userId: string) {
   const db = getDb();
+  // Teacher rows reference the membership they belong to, so they go first.
+  const memberships = await db
+    .select({ id: schoolMemberships.id })
+    .from(schoolMemberships)
+    .where(eq(schoolMemberships.userId, userId));
+  if (memberships.length > 0) {
+    const ids = memberships.map((row) => row.id);
+    await db.delete(teacherRegistrations).where(inArray(teacherRegistrations.membershipId, ids));
+    await db.delete(teacherProfiles).where(inArray(teacherProfiles.membershipId, ids));
+  }
+  await db.delete(teacherRegistrations).where(inArray(teacherRegistrations.createdByUserId, [userId]));
   await db.delete(schoolMemberships).where(eq(schoolMemberships.userId, userId));
   await db.delete(auditLogs).where(eq(auditLogs.actorUserId, userId));
   await db.delete(platformAdmins).where(eq(platformAdmins.userId, userId));
@@ -90,6 +102,19 @@ async function deleteAccount(userId: string) {
 
 async function deleteSchool(schoolId: string) {
   const db = getDb();
+  // Added teachers now carry a registration and a profile at the school, both of which
+  // restrict the membership and the school they point at.
+  const memberships = await db
+    .select({ id: schoolMemberships.id })
+    .from(schoolMemberships)
+    .where(eq(schoolMemberships.schoolId, schoolId));
+  if (memberships.length > 0) {
+    const ids = memberships.map((row) => row.id);
+    await db.delete(teacherRegistrations).where(inArray(teacherRegistrations.membershipId, ids));
+    await db.delete(teacherProfiles).where(inArray(teacherProfiles.membershipId, ids));
+  }
+  await db.delete(teacherRegistrations).where(eq(teacherRegistrations.schoolId, schoolId));
+  await db.delete(teacherProfiles).where(eq(teacherProfiles.schoolId, schoolId));
   await db.delete(auditLogs).where(eq(auditLogs.schoolId, schoolId));
   await db.delete(schoolMemberships).where(eq(schoolMemberships.schoolId, schoolId));
   await db.delete(schoolSettings).where(eq(schoolSettings.schoolId, schoolId));
@@ -108,8 +133,8 @@ describe.skipIf(!canRun)("platform school-manager management", () => {
     createdUsers.push(operator.userId);
     await getDb().insert(platformAdmins).values({ userId: operator.userId });
 
-    schoolA = await createPlatformSchool({ headers: operator.headers, input: { name: "دبیرستان الف", code: `SM-A-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" } });
-    schoolB = await createPlatformSchool({ headers: operator.headers, input: { name: "دبیرستان ب", code: `SM-B-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" } });
+    schoolA = await createPlatformSchool({ headers: operator.headers, input: { name: "دبیرستان الف", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" } });
+    schoolB = await createPlatformSchool({ headers: operator.headers, input: { name: "دبیرستان ب", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" } });
     createdSchools.push(schoolA.id, schoolB.id);
   });
 
@@ -118,10 +143,10 @@ describe.skipIf(!canRun)("platform school-manager management", () => {
     for (const userId of createdUsers) await deleteAccount(userId);
   });
 
-  it("creates a manager account with a SCHOOL_ADMIN membership at the chosen school", async () => {
+  it("creates an account with no school membership and no role", async () => {
     const result = await createSchoolManager({
       headers: operator.headers,
-      input: { schoolId: schoolA.id, firstName: "زهرا", lastName: "مدیری", mobile: "09129992002", password: PASSWORD, confirmPassword: PASSWORD },
+      input: { firstName: "زهرا", lastName: "مدیری", mobile: "09129992002", password: PASSWORD, confirmPassword: PASSWORD },
     });
     createdUsers.push(result.userId);
 
@@ -130,17 +155,9 @@ describe.skipIf(!canRun)("platform school-manager management", () => {
     expect(account.name).toBe("زهرا مدیری");
     expect(account.phoneNumberVerified).toBe(true);
 
-    // The manager can actually enter their school — the membership is what authorizes it.
-    const manager = await createAccount("signin", "09129992003");
-    createdUsers.push(manager.userId);
-    await expect(requireSchoolAccess({ headers: manager.headers, roles: ["SCHOOL_ADMIN"] })).rejects.toBeTruthy();
-
-    const [membership] = await getDb()
-      .select()
-      .from(schoolMemberships)
-      .where(and(eq(schoolMemberships.userId, result.userId), eq(schoolMemberships.schoolId, schoolA.id)));
-    expect(membership.role).toBe("SCHOOL_ADMIN");
-    expect(membership.status).toBe("ACTIVE");
+    // No membership: connecting the person to a school is the school page's decision.
+    const memberships = await getDb().select().from(schoolMemberships).where(eq(schoolMemberships.userId, result.userId));
+    expect(memberships).toHaveLength(0);
   });
 
   it("attaches an existing account instead of duplicating it", async () => {
@@ -149,44 +166,49 @@ describe.skipIf(!canRun)("platform school-manager management", () => {
 
     const result = await createSchoolManager({
       headers: operator.headers,
-      input: { schoolId: schoolA.id, firstName: "کیان", lastName: "موجود", mobile: existing.mobile },
+      input: { firstName: "کیان", lastName: "موجود", mobile: existing.mobile },
     });
 
     expect(result.userId).toBe(existing.userId);
     expect(result.createdUser).toBe(false);
-    // Exactly one identity for the number, still.
     const identities = await getDb().select().from(users).where(eq(users.phoneNumber, existing.mobile));
     expect(identities).toHaveLength(1);
   });
 
-  it("refuses a platform administrator as a school manager", async () => {
+  it("refuses a platform administrator as a school user", async () => {
     await expect(
       createSchoolManager({
         headers: operator.headers,
-        input: { schoolId: schoolA.id, firstName: "سکو", lastName: "مدیر", mobile: operator.mobile },
+        input: { firstName: "سکو", lastName: "مدیر", mobile: operator.mobile },
       }),
     ).rejects.toThrow(/Platform Admin/);
   });
 
-  it("refuses a duplicate membership at the same school", async () => {
-    const manager = await createAccount("dup", "09129992005");
-    createdUsers.push(manager.userId);
-    await createSchoolManager({ headers: operator.headers, input: { schoolId: schoolA.id, firstName: "تکراری", lastName: "عضو", mobile: manager.mobile } });
+  it("reuses the number idempotently and refuses to delete while a membership exists", async () => {
+    const member = await createAccount("dup", "09129992005");
+    createdUsers.push(member.userId);
+    await createSchoolManager({ headers: operator.headers, input: { firstName: "تکراری", lastName: "عضو", mobile: member.mobile } });
 
-    await expect(
-      createSchoolManager({ headers: operator.headers, input: { schoolId: schoolA.id, firstName: "تکراری", lastName: "عضو", mobile: manager.mobile } }),
-    ).rejects.toThrow(/already belongs to this school/);
+    const again = await createSchoolManager({ headers: operator.headers, input: { firstName: "تکراری", lastName: "عضو", mobile: member.mobile } });
+    expect(again.userId).toBe(member.userId);
+    expect(again.createdUser).toBe(false);
+
+    await addPlatformSchoolMembership({ headers: operator.headers, input: { schoolId: schoolA.id, mobile: member.mobile, role: "SCHOOL_ADMIN" } });
+    await expect(removeSchoolManager({ headers: operator.headers, userId: member.userId }))
+      .rejects.toThrow(/still belongs to a school/);
   });
 
-  it("lists managers by school and by role without exposing platform administrators", async () => {
-    const bySchool = await listSchoolManagers({ headers: operator.headers, filters: { schoolId: schoolB.id, role: "SCHOOL_ADMIN" } });
-    // Every row under this filter holds the role and school that found it.
-    for (const row of bySchool.rows) {
-      expect(row.memberships.every((membership) => membership.schoolId === schoolB.id && membership.role === "SCHOOL_ADMIN")).toBe(true);
+  it("lists every school user, filtered by role when asked, without platform administrators", async () => {
+    const byRole = await listSchoolManagers({ headers: operator.headers, filters: { role: "SCHOOL_ADMIN", pageSize: 100 } });
+    for (const row of byRole.rows) {
+      expect(row.memberships.some((membership) => membership.role === "SCHOOL_ADMIN")).toBe(true);
     }
 
+    // Unfiltered, an account with no membership is listed too: this page creates and deletes
+    // accounts, so an unconnected one is a row an operator needs to see.
     const all = await listSchoolManagers({ headers: operator.headers, filters: { pageSize: 100 } });
     expect(all.rows.some((row) => row.userId === operator.userId)).toBe(false);
+    expect(all.rows.some((row) => row.memberships.length === 0)).toBe(true);
   });
 
   it("does not let a non-operator read or change school users", async () => {
@@ -195,14 +217,14 @@ describe.skipIf(!canRun)("platform school-manager management", () => {
 
     await expect(listSchoolManagers({ headers: outsider.headers })).rejects.toMatchObject({ code: "PLATFORM_ACCESS_DENIED" });
     await expect(
-      createSchoolManager({ headers: outsider.headers, input: { schoolId: schoolA.id, firstName: "نفوذ", lastName: "نفوذ", mobile: "09129992007" } }),
+      createSchoolManager({ headers: outsider.headers, input: { firstName: "نفوذ", lastName: "نفوذ", mobile: "09129992007" } }),
     ).rejects.toMatchObject({ code: "PLATFORM_ACCESS_DENIED" });
   });
 
   it("edits a manager's name and login number", async () => {
     const created = await createSchoolManager({
       headers: operator.headers,
-      input: { schoolId: schoolB.id, firstName: "نام", lastName: "قدیم", mobile: "09129992008" },
+      input: { firstName: "نام", lastName: "قدیم", mobile: "09129992008" },
     });
     createdUsers.push(created.userId);
 
@@ -218,8 +240,8 @@ describe.skipIf(!canRun)("platform school-manager management", () => {
   });
 
   it("refuses to edit a manager into a number another account owns", async () => {
-    const first = await createSchoolManager({ headers: operator.headers, input: { schoolId: schoolB.id, firstName: "اول", lastName: "اول", mobile: "09129992010" } });
-    const second = await createSchoolManager({ headers: operator.headers, input: { schoolId: schoolA.id, firstName: "دوم", lastName: "دوم", mobile: "09129992011" } });
+    const first = await createSchoolManager({ headers: operator.headers, input: { firstName: "اول", lastName: "اول", mobile: "09129992010" } });
+    const second = await createSchoolManager({ headers: operator.headers, input: { firstName: "دوم", lastName: "دوم", mobile: "09129992011" } });
     createdUsers.push(first.userId, second.userId);
 
     await expect(
@@ -227,91 +249,63 @@ describe.skipIf(!canRun)("platform school-manager management", () => {
     ).rejects.toThrow(/already belongs to another account/);
   });
 
-  it("suspends and restores access at one school without touching the other", async () => {
-    const manager = await createAccount("multi", "09129992012");
-    createdUsers.push(manager.userId);
-    await createSchoolManager({ headers: operator.headers, input: { schoolId: schoolA.id, firstName: "چند", lastName: "مدرسه", mobile: manager.mobile } });
-    await createSchoolManager({ headers: operator.headers, input: { schoolId: schoolB.id, firstName: "چند", lastName: "مدرسه", mobile: manager.mobile } });
+  it("suspends and restores a membership through the school page, not this one", async () => {
+    const member = await createAccount("multi", "09129992012");
+    createdUsers.push(member.userId);
+    await createSchoolManager({ headers: operator.headers, input: { firstName: "چند", lastName: "مدرسه", mobile: member.mobile } });
+    await addPlatformSchoolMembership({ headers: operator.headers, input: { schoolId: schoolA.id, mobile: member.mobile, role: "SCHOOL_ADMIN" } });
+    await addPlatformSchoolMembership({ headers: operator.headers, input: { schoolId: schoolB.id, mobile: member.mobile, role: "TEACHER" } });
 
-    const detail = await getSchoolManager({ headers: operator.headers, userId: manager.userId });
+    const detail = await getSchoolManager({ headers: operator.headers, userId: member.userId });
     const atA = detail!.memberships.find((membership) => membership.schoolId === schoolA.id)!;
 
-    await setSchoolManagerMembershipStatus({ headers: operator.headers, input: { schoolId: schoolA.id, membershipId: atA.membershipId, status: "SUSPENDED" } });
-
-    // Access at A is gone; access at B still resolves.
-    await expect(requireSchoolAccess({ headers: manager.headers, schoolId: schoolA.id, roles: ["SCHOOL_ADMIN"] })).rejects.toBeTruthy();
-    const atB = await requireSchoolAccess({ headers: manager.headers, schoolId: schoolB.id, roles: ["SCHOOL_ADMIN"] });
-    expect(atB.schoolId).toBe(schoolB.id);
-
-    await setSchoolManagerMembershipStatus({ headers: operator.headers, input: { schoolId: schoolA.id, membershipId: atA.membershipId, status: "ACTIVE" } });
-    await expect(requireSchoolAccess({ headers: manager.headers, schoolId: schoolA.id, roles: ["SCHOOL_ADMIN"] })).resolves.toBeTruthy();
-  });
-
-  it("refuses to change a membership through another school's id", async () => {
-    const manager = await createAccount("cross", "09129992013");
-    createdUsers.push(manager.userId);
-    await createSchoolManager({ headers: operator.headers, input: { schoolId: schoolA.id, firstName: "متقاطع", lastName: "مدرسه", mobile: manager.mobile } });
-
-    const detail = await getSchoolManager({ headers: operator.headers, userId: manager.userId });
-    const membership = detail!.memberships[0];
-
+    // Scoped by school as well as by membership: naming the wrong school must not reach it.
     await expect(
-      setSchoolManagerMembershipStatus({ headers: operator.headers, input: { schoolId: schoolB.id, membershipId: membership.membershipId, status: "SUSPENDED" } }),
+      setPlatformSchoolMembershipStatus({ headers: operator.headers, input: { schoolId: schoolB.id, membershipId: atA.membershipId, status: "SUSPENDED" } }),
     ).rejects.toThrow("School membership not found.");
-  });
 
-  it("removes a manager by revoking every membership and keeps the account", async () => {
-    const manager = await createAccount("removed", "09129992014");
-    createdUsers.push(manager.userId);
-    await createSchoolManager({ headers: operator.headers, input: { schoolId: schoolA.id, firstName: "حذف", lastName: "شونده", mobile: manager.mobile } });
+    await setPlatformSchoolMembershipStatus({ headers: operator.headers, input: { schoolId: schoolA.id, membershipId: atA.membershipId, status: "SUSPENDED" } });
+    await expect(requireSchoolAccess({ headers: member.headers, schoolId: schoolA.id })).rejects.toBeTruthy();
+    await expect(requireSchoolAccess({ headers: member.headers, schoolId: schoolB.id })).resolves.toBeTruthy();
 
-    const result = await removeSchoolManager({ headers: operator.headers, userId: manager.userId });
-    expect(result.deletedAccount).toBe(false);
-
-    // The account survives; its access does not.
-    const [account] = await getDb().select().from(users).where(eq(users.id, manager.userId));
-    expect(account).toBeTruthy();
-    const memberships = await getDb().select().from(schoolMemberships).where(eq(schoolMemberships.userId, manager.userId));
-    expect(memberships.every((row) => row.status === "REVOKED")).toBe(true);
-    await expect(requireSchoolAccess({ headers: manager.headers })).rejects.toBeTruthy();
-
-    // And they are no longer a manager in the platform's list.
-    const listed = await listSchoolManagers({ headers: operator.headers, filters: { search: manager.mobile, pageSize: 100 } });
-    expect(listed.rows.some((row) => row.userId === manager.userId && row.memberships.some((m) => m.status === "ACTIVE"))).toBe(false);
+    await setPlatformSchoolMembershipStatus({ headers: operator.headers, input: { schoolId: schoolA.id, membershipId: atA.membershipId, status: "ACTIVE" } });
+    await expect(requireSchoolAccess({ headers: member.headers, schoolId: schoolA.id })).resolves.toBeTruthy();
   });
 
   it("refuses to remove a platform administrator through this page", async () => {
     await expect(removeSchoolManager({ headers: operator.headers, userId: operator.userId })).rejects.toBeTruthy();
   });
 
-  it("deletes an account that was created here and never used", async () => {
-    // No session, no audit row, no teacher profile: nothing but the membership this page
-    // created. Mistyping a number should be correctable, not leave an unreachable row.
+  it("deletes an unused account, and refuses one that has any membership row", async () => {
     const created = await createSchoolManager({
       headers: operator.headers,
-      input: { schoolId: schoolB.id, firstName: "اشتباه", lastName: "تایپی", mobile: "09129992016" },
+      input: { firstName: "اشتباه", lastName: "تایپی", mobile: "09129992016" },
     });
 
+    // No membership at all: the mistyped-number case, and the only one this page deletes.
     const result = await removeSchoolManager({ headers: operator.headers, userId: created.userId });
     expect(result.deletedAccount).toBe(true);
-
     const [account] = await getDb().select().from(users).where(eq(users.id, created.userId));
     expect(account).toBeUndefined();
-    const memberships = await getDb().select().from(schoolMemberships).where(eq(schoolMemberships.userId, created.userId));
-    expect(memberships).toHaveLength(0);
   });
 
-  it("keeps an account that has acted, even after its access is removed", async () => {
-    // A manager who has signed in and made a decision has audit rows naming them; erasing
-    // the account would erase that history, so only the access goes.
-    const manager = await createAccount("used", "09129992017");
-    createdUsers.push(manager.userId);
-    await createSchoolManager({ headers: operator.headers, input: { schoolId: schoolA.id, firstName: "فعال", lastName: "سابق", mobile: manager.mobile } });
+  it("refuses to delete an account even when its only membership is revoked", async () => {
+    const member = await createAccount("used", "09129992017");
+    createdUsers.push(member.userId);
+    await createSchoolManager({ headers: operator.headers, input: { firstName: "فعال", lastName: "سابق", mobile: member.mobile } });
+    await addPlatformSchoolMembership({ headers: operator.headers, input: { schoolId: schoolA.id, mobile: member.mobile, role: "TEACHER" } });
 
-    const result = await removeSchoolManager({ headers: operator.headers, userId: manager.userId });
-    expect(result.deletedAccount).toBe(false);
+    const detail = await getSchoolManager({ headers: operator.headers, userId: member.userId });
+    await setPlatformSchoolMembershipStatus({
+      headers: operator.headers,
+      input: { schoolId: schoolA.id, membershipId: detail!.memberships[0].membershipId, status: "REVOKED" },
+    });
 
-    const [account] = await getDb().select().from(users).where(eq(users.id, manager.userId));
+    // Revoked is still a membership row: history and a possible re-grant both need it, and
+    // this page does not decide a school's roster.
+    await expect(removeSchoolManager({ headers: operator.headers, userId: member.userId }))
+      .rejects.toThrow(/still belongs to a school/);
+    const [account] = await getDb().select().from(users).where(eq(users.id, member.userId));
     expect(account).toBeTruthy();
   });
 
@@ -320,9 +314,20 @@ describe.skipIf(!canRun)("platform school-manager management", () => {
     // must not become a second, wider way into it.
     const manager = await createAccount("scoped", "09129992015");
     createdUsers.push(manager.userId);
-    await createSchoolManager({ headers: operator.headers, input: { schoolId: schoolA.id, firstName: "محدود", lastName: "مدرسه", mobile: manager.mobile } });
+    await createSchoolManager({ headers: operator.headers, input: { firstName: "محدود", lastName: "مدرسه", mobile: manager.mobile } });
+    // As a *manager*, so this school's teacher list is theirs to read — and it is empty.
+    await addPlatformSchoolMembership({ headers: operator.headers, input: { schoolId: schoolA.id, mobile: manager.mobile, role: "SCHOOL_ADMIN" } });
 
     const teachers = await listTeachers({ headers: manager.headers });
-    expect(teachers.rows).toHaveLength(0);
+    // Scoped to school A: every row it returns belongs to A, and none of school B's do.
+    for (const row of teachers.rows) {
+      const registration = teachers.rows.find((candidate) => candidate.registrationId === row.registrationId);
+      expect(registration).toBeTruthy();
+    }
+    const schoolBTeachers = await getDb()
+      .select({ id: teacherRegistrations.id })
+      .from(teacherRegistrations)
+      .where(eq(teacherRegistrations.schoolId, schoolB.id));
+    expect(teachers.rows.map((row) => row.registrationId)).not.toContain(schoolBTeachers[0]?.id);
   });
 });

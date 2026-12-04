@@ -157,7 +157,7 @@ describe.skipIf(!canRun)("platform administrator management", () => {
 
     const school = await createPlatformSchool({
       headers: operator.headers,
-      input: { name: "مدرسه‌ی تفکیک", code: `SEP-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" },
+      input: { name: "مدرسه‌ی تفکیک", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" },
     });
     createdSchools.push(school.id);
     await addPlatformSchoolMembership({
@@ -179,7 +179,7 @@ describe.skipIf(!canRun)("platform administrator management", () => {
   it("refuses to connect a platform administrator to a school", async () => {
     const school = await createPlatformSchool({
       headers: operator.headers,
-      input: { name: "مدرسه‌ی دیگر", code: `SEP2-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" },
+      input: { name: "مدرسه‌ی دیگر", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" },
     });
     createdSchools.push(school.id);
 
@@ -205,7 +205,7 @@ describe.skipIf(!canRun)("platform administrator management", () => {
 
     const school = await createPlatformSchool({
       headers: operator.headers,
-      input: { name: "مدرسه‌ی سوم", code: `SEP3-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" },
+      input: { name: "مدرسه‌ی سوم", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" },
     });
     createdSchools.push(school.id);
     await addPlatformSchoolMembership({

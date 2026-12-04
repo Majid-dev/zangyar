@@ -29,6 +29,24 @@ export function isDateActive(startDate: string, endDate: string, today: string) 
 }
 
 /**
+ * Whether a published global year may be added to a school that starts with no history.
+ *
+ * A brand-new school has nothing behind it, so a year whose term has already ended is not
+ * something it can take up: adopting it would create a participation for a term the school
+ * never ran, and its "history" would begin with a closed period nobody attended. A year is
+ * therefore eligible when its term has not ended yet — exactly `endDate >= today`, in the
+ * school's own business date.
+ *
+ * The rule deliberately does not apply to a school that already has academic years: those
+ * are the schools that *do* have history, and refusing them a term they already ran would
+ * be the opposite mistake. Both callers of this rule — the page that lists what can be
+ * added and the service that adds it — read it here, so the two cannot disagree.
+ */
+export function isAdoptableAcademicYear(endDate: string, today: string) {
+  return endDate >= today;
+}
+
+/**
  * Whether two date ranges share any day, treating each range as closed at both ends.
  *
  * Two ranges [a1, a2] and [b1, b2] are disjoint exactly when one ends before the

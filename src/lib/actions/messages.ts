@@ -28,6 +28,8 @@ const DOMAIN_MESSAGES: Record<string, string> = {
     "سال تحصیلی مدرسه از تقویم سکو تعیین می‌شود و از این‌جا قابل ویرایش نیست.",
   "A school academic year cannot be deleted. Close it instead, so its records stay readable.":
     "سال تحصیلی مدرسه حذف‌شدنی نیست. برای پایان دادن به آن، سال را ببندید تا سوابقش خواندنی بماند.",
+  "An academic year that has already ended cannot be added to a school.":
+    "سال تحصیلی‌ای که پایان یافته است را نمی‌توان دوباره به مدرسه اضافه کرد؛ فقط سال‌های جاری و پیش‌رو قابل افزودن‌اند.",
   "This global academic year is not published yet.": "این سال تحصیلی هنوز منتشر نشده است؛ تا انتشار، افزودن آن به مدرسه ممکن نیست.",
   "No global academic year matches this code.": "سال تحصیلی جهانی با این کد پیدا نشد.",
   "Academic year is not deletable.": "این سال تحصیلی قابل حذف نیست. فقط سال‌های پیش‌نویس و فعال حذف می‌شوند.",
@@ -87,6 +89,10 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Platform Admin not found.": "مدیر سکوی موردنظر پیدا نشد.",
   "A Platform Admin cannot revoke their own platform access.":
     "مدیر سکو نمی‌تواند دسترسی مدیریت سکوی خودش را لغو کند.",
+  "This user still belongs to a school. Remove their membership from the school's page first.":
+    "این کاربر هنوز عضو یک مدرسه است. ابتدا عضویت او را از صفحه‌ی همان مدرسه حذف کنید.",
+  "This account has been used and cannot be deleted. Its records must stay attributable.":
+    "این حساب سابقه دارد و حذف نمی‌شود؛ سوابق باید به صاحب خود نسبت داده‌شده بمانند.",
   "SMS recipients require a guardian mobile.": "برای دریافت پیامک، ثبت شماره همراه ولی لازم است.",
   "Student is not available for enrollment.": "دانش‌آموز انتخاب‌شده برای ثبت‌نام در دسترس نیست.",
   "Student not found.": "دانش‌آموز پیدا نشد.",

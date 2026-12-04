@@ -129,12 +129,12 @@ describe.skipIf(!canRun)("platform school lifecycle", () => {
   it("creates a school with its own identity and no owner column", async () => {
     const school = await createPlatformSchool({
       headers: platform.headers,
-      input: { name: "دبیرستان حکمت", code: `PLAT-${crypto.randomUUID().slice(0, 8)}`, timezone: "Asia/Tehran" },
+      input: { name: "دبیرستان حکمت", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" },
     });
     createdSchoolIds.push(school.id);
 
     expect(school.id).toBeTruthy();
-    expect(school.code).toMatch(/^PLAT-/);
+    expect(school.code).toMatch(/^\d+$/);
     expect(school.status).toBe("ACTIVE");
     // The row names no user at all: the school exists before and independently of
     // any manager.
@@ -152,7 +152,7 @@ describe.skipIf(!canRun)("platform school lifecycle", () => {
   });
 
   it("refuses a duplicate platform code as a field conflict", async () => {
-    const code = `DUP-${crypto.randomUUID().slice(0, 8)}`;
+    const code = `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`;
     const first = await createPlatformSchool({ headers: platform.headers, input: { name: "اول", code, timezone: "Asia/Tehran" } });
     createdSchoolIds.push(first.id);
 
@@ -164,14 +164,14 @@ describe.skipIf(!canRun)("platform school lifecycle", () => {
   it("refuses a non-platform user", async () => {
     await expect(requirePlatformAdmin(outsider.headers)).rejects.toMatchObject({ code: "PLATFORM_ACCESS_DENIED" });
     await expect(
-      createPlatformSchool({ headers: outsider.headers, input: { name: "بدون مجوز", code: "NOPE-1", timezone: "Asia/Tehran" } }),
+      createPlatformSchool({ headers: outsider.headers, input: { name: "بدون مجوز", code: "9991", timezone: "Asia/Tehran" } }),
     ).rejects.toMatchObject({ code: "PLATFORM_ACCESS_DENIED" });
   });
 
   it("supports several managers, and replacing one leaves the school's identity unchanged", async () => {
     const school = await createPlatformSchool({
       headers: platform.headers,
-      input: { name: "مدرسه چندمدیره", code: `MULTI-${crypto.randomUUID().slice(0, 8)}`, timezone: "Asia/Tehran" },
+      input: { name: "مدرسه چندمدیره", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" },
     });
     createdSchoolIds.push(school.id);
 
@@ -211,8 +211,8 @@ describe.skipIf(!canRun)("platform school lifecycle", () => {
   });
 
   it("lets one user belong to two schools without merging their data", async () => {
-    const first = await createPlatformSchool({ headers: platform.headers, input: { name: "شعبه یک", code: `BR-1-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" } });
-    const second = await createPlatformSchool({ headers: platform.headers, input: { name: "شعبه دو", code: `BR-2-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" } });
+    const first = await createPlatformSchool({ headers: platform.headers, input: { name: "شعبه یک", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" } });
+    const second = await createPlatformSchool({ headers: platform.headers, input: { name: "شعبه دو", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" } });
     createdSchoolIds.push(first.id, second.id);
 
     await addPlatformSchoolMembership({ headers: platform.headers, input: { schoolId: first.id, mobile: secondManager.mobile, role: "SCHOOL_ADMIN" } });
@@ -234,7 +234,7 @@ describe.skipIf(!canRun)("platform school lifecycle", () => {
   });
 
   it("refuses to add a membership for an unknown mobile", async () => {
-    const school = await createPlatformSchool({ headers: platform.headers, input: { name: "بی‌عضو", code: `NOUSER-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" } });
+    const school = await createPlatformSchool({ headers: platform.headers, input: { name: "بی‌عضو", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" } });
     createdSchoolIds.push(school.id);
 
     await expect(
@@ -243,7 +243,7 @@ describe.skipIf(!canRun)("platform school lifecycle", () => {
   });
 
   it("suspends a school, making it read-only while keeping its data and history readable", async () => {
-    const school = await createPlatformSchool({ headers: platform.headers, input: { name: "مدرسه تعلیقی", code: `SUSP-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" } });
+    const school = await createPlatformSchool({ headers: platform.headers, input: { name: "مدرسه تعلیقی", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" } });
     createdSchoolIds.push(school.id);
     // A dedicated manager, so the request resolves only this school. A person who
     // belongs to several would have their preview school picked by the resolver,
@@ -287,7 +287,7 @@ describe.skipIf(!canRun)("platform school lifecycle", () => {
   });
 
   it("does not let a school admin reach platform administration", async () => {
-    const school = await createPlatformSchool({ headers: platform.headers, input: { name: "مدرسه مستقل", code: `INDEP-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" } });
+    const school = await createPlatformSchool({ headers: platform.headers, input: { name: "مدرسه مستقل", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" } });
     createdSchoolIds.push(school.id);
     await addPlatformSchoolMembership({ headers: platform.headers, input: { schoolId: school.id, mobile: secondManager.mobile, role: "SCHOOL_ADMIN" } });
 
@@ -298,7 +298,7 @@ describe.skipIf(!canRun)("platform school lifecycle", () => {
   });
 
   it("updates identity without changing the school's id or its memberships", async () => {
-    const school = await createPlatformSchool({ headers: platform.headers, input: { name: "نام قدیم", code: `EDIT-${crypto.randomUUID().slice(0, 6)}`, timezone: "Asia/Tehran" } });
+    const school = await createPlatformSchool({ headers: platform.headers, input: { name: "نام قدیم", code: `9${crypto.randomUUID().replaceAll("-", "").slice(0, 9).replace(/[a-f]/g, "1")}`, timezone: "Asia/Tehran" } });
     createdSchoolIds.push(school.id);
     const membership = await addPlatformSchoolMembership({ headers: platform.headers, input: { schoolId: school.id, mobile: secondManager.mobile, role: "SCHOOL_ADMIN" } });
 

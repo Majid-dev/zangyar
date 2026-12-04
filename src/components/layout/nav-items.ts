@@ -39,8 +39,9 @@ const SCHOOL_NAV_SECTIONS: readonly NavSection[] = [
   {
     label: "مدیریت مدرسه",
     items: [
+      // The transfer route and its services stay in place; only the menu entry is gone, so
+      // transfers are reached from the page that owns them rather than from the sidebar.
       { href: "/students", label: "دانش‌آموزان", icon: "students", roles: ["SCHOOL_ADMIN"] },
-      { href: "/transfers", label: "انتقال‌ها", icon: "transfers", roles: ["SCHOOL_ADMIN"] },
       { href: "/teachers", label: "دبیران", icon: "teachers", roles: ["SCHOOL_ADMIN"] },
       { href: "/academics/classrooms", label: "کلاس‌ها", icon: "classrooms", roles: ["SCHOOL_ADMIN"] },
       { href: "/academics/timetable", label: "برنامه هفتگی", icon: "timetable", roles: ["SCHOOL_ADMIN"] },

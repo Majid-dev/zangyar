@@ -3,20 +3,26 @@ import { describe, expect, it } from "vitest";
 import { addSchoolMembershipSchema, createSchoolSchema, setSchoolStatusSchema, updateSchoolIdentitySchema } from "./schema";
 
 describe("platform school schemas", () => {
-  it("accepts a platform code and defaults the timezone", () => {
-    const parsed = createSchoolSchema.parse({ name: "دبیرستان حکمت", code: "HONAR-01" });
-    expect(parsed.code).toBe("HONAR-01");
+  it("accepts a numeric Ministry of Education code and defaults the timezone", () => {
+    const parsed = createSchoolSchema.parse({ name: "دبیرستان حکمت", code: "18344567" });
+    expect(parsed.code).toBe("18344567");
     expect(parsed.timezone).toBe("Asia/Tehran");
   });
 
-  it("refuses a code with characters that do not survive a spreadsheet or URL", () => {
-    for (const code of ["مدرسه", "A B", "a/b", "a.b", "x"]) {
+  it("refuses anything that is not digits", () => {
+    for (const code of ["مدرسه", "AB12", "12-34", "12/34", "12.34", "1", "12 34", "12a"]) {
       expect(createSchoolSchema.safeParse({ name: "مدرسه", code }).success).toBe(false);
     }
   });
 
+  it("translates Persian and Arabic digits rather than refusing them", () => {
+    // The ordinary keyboard here produces these; the stored value is the authority's spelling.
+    expect(createSchoolSchema.parse({ name: "مدرسه", code: "۱۸۳۴۴۵۶۷" }).code).toBe("18344567");
+    expect(createSchoolSchema.parse({ name: "مدرسه", code: "١٨٣٤٤٥٦٧" }).code).toBe("18344567");
+  });
+
   it("trims a pasted code rather than storing the whitespace", () => {
-    expect(createSchoolSchema.parse({ name: "مدرسه", code: "  HONAR-02  " }).code).toBe("HONAR-02");
+    expect(createSchoolSchema.parse({ name: "مدرسه", code: "  18344568  " }).code).toBe("18344568");
   });
 
   it("allows an existing school to be saved without a code, but not a new one", () => {

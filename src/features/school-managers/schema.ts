@@ -41,16 +41,19 @@ const newPassword = z.preprocess(
 );
 
 /**
- * Creating a school manager at one school.
+ * Creating a school user.
  *
- * The school is named here because a manager is created *for* a school — the platform is
- * registering the first person who will run it. The person is named by mobile number, the
- * login identity the platform already uses everywhere, and the account is reused when that
- * number already has one.
+ * No school and no role: this makes an *account*, and connecting that person to a school is
+ * a separate decision made from the school's own page, where the role is chosen and the
+ * membership is created. Keeping them apart is what lets one person hold different roles at
+ * different schools, and what stops an account from existing with an implied school.
+ *
+ * The person is named by mobile number, the login identity the platform already uses
+ * everywhere, and an account that already exists for the number is reused rather than
+ * duplicated.
  */
 export const createSchoolManagerSchema = z
   .object({
-    schoolId: uuid,
     firstName: personName,
     lastName: personName,
     mobile: normalizedMobile,

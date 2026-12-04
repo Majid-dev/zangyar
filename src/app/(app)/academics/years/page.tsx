@@ -12,7 +12,7 @@ import { getDb } from "@/lib/db";
 import { globalAcademicYears, schoolAcademicYears } from "@/lib/db/schema";
 import { Badge } from "@/components/ui/badge";
 import { Panel, SectionHeading } from "@/components/ui/panel";
-import { ACADEMIC_YEAR_STATUS_LABELS, isDateActive } from "@/features/academics/academic-year-rules";
+import { ACADEMIC_YEAR_STATUS_LABELS, isAdoptableAcademicYear, isDateActive } from "@/features/academics/academic-year-rules";
 import { formatPersianDate, getSchoolBusinessDate } from "@/lib/date";
 import { toPersianDigits } from "@/lib/jalali";
 
@@ -50,17 +50,29 @@ export default async function AcademicYearsPage() {
     .from(schoolAcademicYears)
     .where(eq(schoolAcademicYears.schoolId, access.context.schoolId));
 
-  const pendingPublications = await getDb()
-    .select({ id: globalAcademicYears.id, code: globalAcademicYears.code, title: globalAcademicYears.title })
+  const timezone = access.context.school.timezone ?? "Asia/Tehran";
+  const today = getSchoolBusinessDate(timezone);
+
+  const publishedNotAdopted = await getDb()
+    .select({
+      id: globalAcademicYears.id,
+      code: globalAcademicYears.code,
+      title: globalAcademicYears.title,
+      endDate: globalAcademicYears.endDate,
+    })
     .from(globalAcademicYears)
     .where(and(
       eq(globalAcademicYears.status, "PUBLISHED"),
-      notInArray(globalAcademicYears.id, adopted.length > 0 ? adopted.map((row) => row.globalId) : [""]),
+      // A school with no years yet has nothing to exclude. An empty `notInArray` list is
+      // not expressible against a uuid column, so the early case is stated as a true
+      // predicate rather than a placeholder value the column would reject.
+      adopted.length > 0 ? notInArray(globalAcademicYears.id, adopted.map((row) => row.globalId)) : undefined,
     ))
     .orderBy(globalAcademicYears.startDate);
 
-  const timezone = access.context.school.timezone ?? "Asia/Tehran";
-  const today = getSchoolBusinessDate(timezone);
+  // Only current or upcoming years may be newly added. Years the school already holds are
+  // excluded above and are untouched — the closed ones stay in its list and stay readable.
+  const pendingPublications = publishedNotAdopted.filter((year) => isAdoptableAcademicYear(year.endDate, today));
 
   return (
     <AppPage>
@@ -151,11 +163,15 @@ export default async function AcademicYearsPage() {
             title="افزودن سال منتشرشده"
             description="سال تحصیلی را مدیر سکو تعریف و منتشر می‌کند. با افزودن، سال‌های جدید با همان کد و بازه به فهرست مدرسه اضافه می‌شوند و غیرفعال شروع می‌کنند."
           />
-          <ActionForm action={adoptPublishedAcademicYearsAction} className="mt-5 grid gap-3">
-            <SubmitButton pendingLabel="در حال افزودن…">افزودن سال‌های منتشرشده</SubmitButton>
+          <ActionForm action={adoptPublishedAcademicYearsAction} className="mt-5">
+            {/* Fits its label rather than stretching the panel's width; the size and variant
+                are the shared `SubmitButton`'s, so it stays the same control everywhere. */}
+            <SubmitButton size="sm" pendingLabel="در حال افزودن…" className="w-auto">افزودن سال‌های منتشرشده</SubmitButton>
           </ActionForm>
           {pendingPublications.length === 0 ? (
-            <p className="mt-3 text-xs leading-6 text-muted">همه‌ی سال‌های منتشرشده‌ی سکو به این مدرسه اضافه شده‌اند.</p>
+            <p className="mt-3 text-xs leading-6 text-muted">
+              سال منتشرشده‌ی قابل افزودنی نمانده است؛ سال‌های تمام‌شده به مدرسه اضافه نمی‌شوند و همه‌ی سال‌های جاری و پیش‌رو هم پیش‌تر اضافه شده‌اند.
+            </p>
           ) : (
             <ul className="mt-3 space-y-1.5 text-xs text-muted">
               {pendingPublications.map((year) => (

@@ -56,8 +56,8 @@ export default async function PlatformSchoolPage({ params }: { params: Promise<{
             <SectionHeading title="هویت مدرسه" description="این شناسه پایدار است و با تغییر مدیران عوض نمی‌شود." action={<EditSchoolIdentityDialog school={school} />} />
             <dl className="mt-5 grid gap-x-8 gap-y-4 text-sm sm:grid-cols-2">
               <div>
-                <dt className="text-xs text-muted">کد سکو</dt>
-                <dd className="mt-1 font-bold text-primary" dir="ltr">{school.code ?? <span className="text-muted" dir="rtl">تعیین نشده</span>}</dd>
+                <dt className="text-xs text-muted">کد مدرسه</dt>
+                <dd className="mt-1 font-bold text-primary">{school.code ?? <span className="text-muted">تعیین نشده</span>}</dd>
               </div>
               <div>
                 <dt className="text-xs text-muted">وضعیت</dt>
@@ -65,11 +65,11 @@ export default async function PlatformSchoolPage({ params }: { params: Promise<{
               </div>
               <div>
                 <dt className="text-xs text-muted">منطقه زمانی</dt>
-                <dd className="mt-1 font-bold text-primary" dir="ltr">{school.timezone}</dd>
+                <dd className="mt-1 font-bold text-primary">{school.timezone}</dd>
               </div>
               <div>
                 <dt className="text-xs text-muted">تلفن</dt>
-                <dd className="mt-1 font-bold text-primary" dir="ltr">{school.phone ?? "—"}</dd>
+                <dd className="mt-1 font-bold text-primary">{school.phone ?? "—"}</dd>
               </div>
               <div className="sm:col-span-2">
                 <dt className="text-xs text-muted">نشانی</dt>
@@ -89,7 +89,7 @@ export default async function PlatformSchoolPage({ params }: { params: Promise<{
                   <thead>
                     <tr className="bg-sage/50 text-xs font-bold text-muted">
                       <th scope="col" className="px-3 py-2.5 text-start font-bold">نام</th>
-                      <th scope="col" className="px-3 py-2.5 text-start font-bold">شماره همراه</th>
+                      <th scope="col" className="px-3 py-2.5 text-end font-bold">شماره همراه</th>
                       <th scope="col" className="px-3 py-2.5 text-start font-bold">نقش</th>
                       <th scope="col" className="px-3 py-2.5 text-start font-bold">دسترسی</th>
                       <th scope="col" className="px-3 py-2.5 text-end font-bold"><span className="sr-only">اقدام</span></th>
@@ -99,7 +99,7 @@ export default async function PlatformSchoolPage({ params }: { params: Promise<{
                     {members.map((member) => (
                       <tr key={member.membershipId} className="transition-colors hover:bg-sage/30">
                         <th scope="row" className="max-w-[14rem] truncate px-3 py-3 text-start text-sm font-bold text-primary">{member.name}</th>
-                        <td className="px-3 py-3 text-xs text-muted" dir="ltr">{member.mobile ?? "—"}</td>
+                        <td className="px-3 py-3 text-end text-xs text-muted">{member.mobile ?? "—"}</td>
                         <td className="px-3 py-3 text-xs"><span className="rounded-full bg-sage px-2 py-0.5 font-bold text-primary">{ROLE_LABELS[member.role] ?? member.role}</span></td>
                         <td className="px-3 py-3"><Badge tone={MEMBERSHIP_TONES[member.status] ?? "neutral"}>{MEMBERSHIP_LABELS[member.status] ?? member.status}</Badge></td>
                         <td className="px-3 py-2 text-end">

@@ -7,8 +7,9 @@ import { writeAuditEvent } from "@/lib/audit";
 import { requireSchoolRole } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
 import { EXCLUSION_VIOLATION, UNIQUE_VIOLATION, postgresErrorCode, postgresErrorDetail } from "@/lib/db/errors";
+import { getSchoolBusinessDate } from "@/lib/date";
 import { isOperationalSchool } from "@/features/schools/policy";
-import { isEditableAcademicYear } from "./academic-year-rules";
+import { isAdoptableAcademicYear, isEditableAcademicYear } from "./academic-year-rules";
 import { assertAcademicYearTransition } from "./policy";
 
 import {
@@ -71,6 +72,7 @@ type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]
  */
 export const SCHOOL_YEAR_IMMUTABLE_MESSAGE = "A school academic year is defined by the platform calendar and cannot be edited here.";
 export const SCHOOL_YEAR_DELETE_FORBIDDEN_MESSAGE = "A school academic year cannot be deleted. Close it instead, so its records stay readable.";
+export const PAST_ACADEMIC_YEAR_MESSAGE = "An academic year that has already ended cannot be added to a school.";
 
 function assertDateRange(startDate: string, endDate: string) {
   if (startDate >= endDate) {
@@ -284,10 +286,17 @@ async function resolveGlobalYearId(
  * Each row begins `NOT_ACTIVATED` and carries the global year's dates as its own frozen
  * snapshot, which is what every dependent date rule then reads. A later correction to the
  * global calendar therefore cannot rewrite a term this school already ran.
+ *
+ * Only years that are current or upcoming may be taken up: a term whose end date has already
+ * passed is history, not something a school can newly adopt, whichever school it is. Years
+ * already belonging to the school are never touched by this — they stay in its list and stay
+ * readable, including the closed ones. `isAdoptableAcademicYear` is the rule, and the years
+ * page filters its own list by it so the button and the service agree.
  */
 export async function adoptPublishedAcademicYears(options: { headers: Headers }) {
   const context = await requireOperationalAdmin(options.headers);
   const db = getDb();
+  const today = getSchoolBusinessDate(context.school.timezone ?? "Asia/Tehran");
 
   return db.transaction(async (tx) => {
     await lockSchoolAcademicYears(tx, context.schoolId);
@@ -303,11 +312,15 @@ export async function adoptPublishedAcademicYears(options: { headers: Headers })
       .from(globalAcademicYears)
       .where(eq(globalAcademicYears.status, "PUBLISHED"));
 
-    if (published.length === 0) return { adopted: 0 };
+    // Only terms that have not ended. What the school already holds is untouched: the
+    // exclusion below keeps adopted rows out, and this filter only decides what may be new.
+    const eligible = published.filter((year) => isAdoptableAcademicYear(year.endDate, today));
+
+    if (eligible.length === 0) return { adopted: 0 };
 
     const inserted = await tx
       .insert(schoolAcademicYears)
-      .values(published.map((global) => ({
+      .values(eligible.map((global) => ({
         schoolId: context.schoolId,
         globalAcademicYearId: global.id,
         // The school's own label for its term starts as the platform's title; a school
@@ -359,6 +372,8 @@ export async function createAcademicYear(options: { headers: Headers; input: Cre
   const input = createAcademicYearSchema.parse(options.input);
   const db = getDb();
 
+  const today = getSchoolBusinessDate(context.school.timezone ?? "Asia/Tehran");
+
   return db.transaction((tx) => mappingDuplicates(async () => {
     const [global] = await tx
       .select({
@@ -375,6 +390,12 @@ export async function createAcademicYear(options: { headers: Headers; input: Cre
 
     if (!global) throw new Error("No global academic year matches this code.");
     if (global.status === "DRAFT") throw new Error("This global academic year is not published yet.");
+
+    // The same rule as the bulk adoption path: a term that has already ended is history, and
+    // may not be newly added — to any school.
+    if (!isAdoptableAcademicYear(global.endDate, today)) {
+      throw new Error(PAST_ACADEMIC_YEAR_MESSAGE);
+    }
 
     const [year] = await tx.insert(schoolAcademicYears).values({
       schoolId: context.schoolId,
