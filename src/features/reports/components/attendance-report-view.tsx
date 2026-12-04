@@ -11,10 +11,20 @@ import { SearchPicker } from "@/components/ui/search-picker";
 import { Panel, SectionHeading } from "@/components/ui/panel";
 import { ATTENDANCE_REPORT_STATUS_LABELS, type AttendanceStatusCounts } from "@/features/reports/attendance-policy";
 import type { DailyReport, MonthlyReport } from "@/features/reports/report-data";
+import type { ClassroomSummary, StudentSummary } from "@/features/reports/summary-queries";
+import { ClassroomSummaryView, StudentSummaryView } from "./summary-views";
 import { formatPersianDate } from "@/lib/date";
 import { toPersianDigits } from "@/lib/jalali";
 
 type YearOption = { id: string; label: string; status: string };
+export type ReportView = "daily" | "monthly" | "classroom" | "student";
+
+const VIEW_LABELS: Record<ReportView, string> = {
+  daily: "گزارش روزانه",
+  monthly: "گزارش ماهانه",
+  classroom: "خلاصه‌ی کلاس",
+  student: "خلاصه‌ی دانش‌آموز",
+};
 
 /** A percentage, or a dash when nothing was recorded. */
 function Percent({ value, strong = false }: { value: number | null; strong?: boolean }) {
@@ -69,7 +79,7 @@ function ReportFilters({
   monthOptions,
   selectedMonth,
 }: {
-  view: "daily" | "monthly";
+  view: ReportView;
   role: "SCHOOL_ADMIN" | "TEACHER";
   businessDate: string;
   years: YearOption[];
@@ -97,7 +107,7 @@ function ReportFilters({
     startTransition(() => router.replace(`${pathname}?${next.toString()}`));
   }
 
-  function switchView(nextView: "daily" | "monthly") {
+  function switchView(nextView: ReportView) {
     const next = new URLSearchParams(searchParams.toString());
     next.set("view", nextView);
     next.delete("studentId");
@@ -112,17 +122,17 @@ function ReportFilters({
     <Panel>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <SectionHeading title="محدوده‌ی گزارش" description="سال، پایه و کلاس در هر دو نمای روزانه و ماهانه یکی است." />
-        <div className="inline-flex rounded-xl border border-border p-1" role="tablist" aria-label="نوع گزارش">
-          {(["daily", "monthly"] as const).map((tab) => (
+        <div className="inline-flex flex-wrap rounded-xl border border-border p-1" role="tablist" aria-label="نوع گزارش">
+          {(["daily", "monthly", "classroom", "student"] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               role="tab"
               aria-selected={view === tab}
               onClick={() => switchView(tab)}
-              className={`min-h-9 rounded-lg px-4 text-xs font-bold transition-colors ${view === tab ? "bg-primary text-white" : "text-muted hover:text-primary"}`}
+              className={`min-h-9 rounded-lg px-3 text-xs font-bold transition-colors ${view === tab ? "bg-primary text-white" : "text-muted hover:text-primary"}`}
             >
-              {tab === "daily" ? "گزارش روزانه" : "گزارش ماهانه"}
+              {VIEW_LABELS[tab]}
             </button>
           ))}
         </div>
@@ -148,7 +158,7 @@ function ReportFilters({
           </Field>
         ) : null}
 
-        {view === "monthly" ? (
+        {view !== "daily" ? (
           <Field label="ماه">
             <SearchPicker
               label="ماه"
@@ -200,7 +210,7 @@ function ReportFilters({
  * different shapes and sharing a layout would force one of them into the other's form.
  */
 export function AttendanceReportView(props: {
-  view: "daily" | "monthly";
+  view: ReportView;
   role: "SCHOOL_ADMIN" | "TEACHER";
   businessDate: string;
   years: YearOption[];
@@ -214,8 +224,12 @@ export function AttendanceReportView(props: {
   selectedMonth: string;
   daily: DailyReport | null;
   monthly: MonthlyReport | null;
+  classroomSummary: ClassroomSummary | null;
+  studentSummary: StudentSummary | null;
+  selectedStudentId?: string;
+  monthLabelText: string;
 }) {
-  const { view, daily, monthly, ...filterProps } = props;
+  const { view, daily, monthly, classroomSummary, studentSummary, selectedStudentId, monthLabelText, ...filterProps } = props;
   const searchParams = useSearchParams();
   const pathname = usePathname();
 
@@ -234,6 +248,32 @@ export function AttendanceReportView(props: {
 
       {view === "daily" && daily ? <DailyBody report={daily} /> : null}
       {view === "monthly" && monthly ? <MonthlyBody report={monthly} hrefFor={hrefWith} /> : null}
+      {view === "classroom" ? (
+        classroomSummary
+          ? <ClassroomSummaryView summary={classroomSummary} hrefFor={hrefWith} monthLabel={monthLabelText} />
+          : (
+            <Panel>
+              <SectionHeading
+                title="کلاسی انتخاب نشده است"
+                description="برای دیدن خلاصه‌ی کلاس، یک کلاس را از فیلتر بالا انتخاب کنید."
+              />
+            </Panel>
+          )
+      ) : null}
+      {view === "student" ? (
+        studentSummary
+          ? <StudentSummaryView summary={studentSummary} monthLabel={monthLabelText} />
+          : (
+            <Panel>
+              <SectionHeading
+                title="دانش‌آموزی انتخاب نشده است"
+                description={selectedStudentId
+                  ? "این دانش‌آموز در این سال یا در کلاس‌های شما نیست."
+                  : "برای دیدن خلاصه‌ی دانش‌آموز، از گزارش ماهانه یا خلاصه‌ی کلاس روی نام او بزنید."}
+              />
+            </Panel>
+          )
+      ) : null}
     </div>
   );
 }

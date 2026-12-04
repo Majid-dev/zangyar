@@ -11,6 +11,7 @@ import {
   type AttendanceStatusCounts,
 } from "./attendance-policy";
 import { clampMonthToYear, jalaliMonthRange, type JalaliMonthRange } from "./month-range";
+import { buildClassroomSummary, buildStudentSummary, type ClassroomSummary, type StudentSummary } from "./summary-queries";
 import {
   countRecordedStatuses,
   countTimetableOccurrences,
@@ -305,6 +306,67 @@ export function defaultMonthValue(months: readonly MonthOption[], businessDate: 
   if (!current) return months[0]?.value;
   const value = `${current.jy}-${current.jm}`;
   return months.some((option) => option.value === value) ? value : months[0]?.value;
+}
+
+/**
+ * The range a summary covers.
+ *
+ * A summary is about a period, and the product already has one period concept users
+ * understand: the Jalali month the attendance report opens on. Reusing it means the three
+ * tabs describe the same window by default, and a reader switching from "this class's month"
+ * to "this class's summary" is not silently shown a different one.
+ *
+ * The month is clamped to the year exactly as the monthly report clamps it, so a term that
+ * opens or closes mid-month trims the same way in both.
+ */
+export function summaryRange(
+  year: ReportYear,
+  month: { jy: number; jm: number },
+): { start: string; endExclusive: string; outsideYear: boolean } {
+  const range = jalaliMonthRange(month.jy, month.jm);
+  if (!range) return { start: year.startDate, endExclusive: year.startDate, outsideYear: true };
+  const clamped = clampMonthToYear(range, { startDate: year.startDate, endDate: year.endDate });
+  return { start: clamped.start, endExclusive: clamped.endExclusive, outsideYear: clamped.empty };
+}
+
+/** Builds the classroom tab's data, or null when the class is not the reader's to see. */
+export async function buildClassroomTab(
+  context: ActiveSchoolMembership,
+  options: { classroomId: string | undefined; year: ReportYear; month: { jy: number; jm: number }; businessDate: string },
+): Promise<ClassroomSummary | null> {
+  if (!options.classroomId) return null;
+  const range = summaryRange(options.year, options.month);
+  if (range.outsideYear) return null;
+  return buildClassroomSummary(context, {
+    classroomId: options.classroomId,
+    year: options.year,
+    start: range.start,
+    endExclusive: range.endExclusive,
+    businessDate: options.businessDate,
+  });
+}
+
+/**
+ * Builds the student tab's data, or null when the student is not the reader's to see.
+ *
+ * The activity history is bounded here rather than in the component: a student's term can
+ * hold dozens of activities, and the summary lists recent ones — the full list lives on the
+ * activities page, which is already filterable.
+ */
+export async function buildStudentTab(
+  context: ActiveSchoolMembership,
+  options: { studentId: string | undefined; year: ReportYear; month: { jy: number; jm: number }; activityLimit?: number },
+): Promise<StudentSummary | null> {
+  if (!options.studentId) return null;
+  const range = summaryRange(options.year, options.month);
+  if (range.outsideYear) return null;
+  return buildStudentSummary(context, {
+    studentId: options.studentId,
+    year: options.year,
+    start: range.start,
+    endExclusive: range.endExclusive,
+    activityLimit: options.activityLimit ?? 12,
+  });
 }
 
 export { listReportScopeOptions, listReportYears };

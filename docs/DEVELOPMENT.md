@@ -80,6 +80,15 @@ reported separately and never counted as absences. A teacher's filters list only
 their timetable reaches. Clicking a student in the monthly table opens their day-by-day rows
 for the same month.
 
+## Class and student summaries
+
+The same `/reports` page carries «خلاصه‌ی کلاس» and «خلاصه‌ی دانش‌آموز» tabs. Both use the month
+selector and are scoped to the selected academic year. The classroom tab needs a class chosen
+from the filter; a class a teacher does not teach renders the "not selected" explanation
+rather than an error. The student tab is reached by clicking a student in the monthly table or
+in a classroom summary's roster, and it lists the student's recent activities with their
+outcome.
+
 The activity-notification switch at `/activities/settings` is a single school-wide boolean.
 It records the school's decision and sends nothing yet; the four attendance notification
 flags are separate and governed by Phase 8.

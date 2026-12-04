@@ -55,6 +55,8 @@ export type ReportScope = {
   gradeId?: string;
   classroomId?: string;
   periodId?: string;
+  /** Narrow to one student's enrollments, for the student summary. */
+  studentId?: string;
 };
 
 /**
@@ -81,6 +83,7 @@ function reportConditions(context: ActiveSchoolMembership, scope: ReportScope): 
     scope.classroomId ? eq(attendanceSessions.classroomId, scope.classroomId) : undefined,
     scope.periodId ? eq(attendanceSessions.periodId, scope.periodId) : undefined,
     scope.gradeId ? eq(classrooms.gradeId, scope.gradeId) : undefined,
+    scope.studentId ? eq(enrollments.studentId, scope.studentId) : undefined,
     context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
   ].filter((condition): condition is SQL => condition !== undefined);
 }

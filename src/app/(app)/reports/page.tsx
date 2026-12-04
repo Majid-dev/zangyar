@@ -3,16 +3,21 @@ import { BackLink, PageHeader } from "@/components/layout/page-header";
 import { requirePageAccess } from "@/features/shell/route-access";
 import { listStudentAttendanceDetail, requireReportAccess } from "@/features/reports/queries";
 import {
+  buildClassroomTab,
   buildDailyReport,
   buildMonthlyReport,
+  buildStudentTab,
   currentJalaliMonth,
   defaultMonthValue,
   listReportScopeOptions,
   listReportYears,
+  monthLabel,
   monthsForYear,
   parseMonthValue,
   resolveSelectedYear,
 } from "@/features/reports/report-data";
+import { jalaliMonthRange } from "@/features/reports/month-range";
+import type { ReportView } from "@/features/reports/components/attendance-report-view";
 import { AttendanceReportView } from "@/features/reports/components/attendance-report-view";
 import { StudentAttendanceDetail } from "@/features/reports/components/student-attendance-detail";
 import { getSchoolBusinessDate } from "@/lib/date";
@@ -41,7 +46,12 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
   const params = await searchParams;
   const text = (value: string | string[] | undefined) => (typeof value === "string" ? value : undefined);
-  const view = text(params.view) === "monthly" ? "monthly" : "daily";
+  // The four tabs are one route, because they describe the same school over the same period
+  // and a manager moves between them constantly. An unknown value falls back to the day.
+  const requestedView = text(params.view);
+  const view: ReportView = requestedView === "monthly" || requestedView === "classroom" || requestedView === "student"
+    ? requestedView
+    : "daily";
   const businessDate = getSchoolBusinessDate(access.context.school.timezone);
 
   const years = await listReportYears(access.context);
@@ -70,6 +80,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const monthValue = text(params.month) ?? defaultMonthValue(monthChoices, businessDate);
   const month = parseMonthValue(monthValue) ?? currentJalaliMonth(businessDate) ?? { jy: 1405, jm: 1 };
   const page = Math.max(1, Number(text(params.page) ?? "1") || 1);
+  const monthRange = jalaliMonthRange(month.jy, month.jm);
+  const monthLabelText = monthLabel(monthRange);
 
   const daily = view === "daily"
     ? await buildDailyReport(access.context, {
@@ -85,6 +97,16 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
   const monthly = view === "monthly"
     ? await buildMonthlyReport(access.context, { year, month, gradeId, classroomId, page, pageSize: 25 })
+    : null;
+
+  // The summary tabs reuse the monthly tab's month and the same scope options, so switching
+  // from "this class's month" to "this class's summary" describes the same window. A class
+  // or student the reader may not see resolves to null and the tab renders an explanation.
+  const classroomSummary = view === "classroom"
+    ? await buildClassroomTab(access.context, { classroomId, year, month, businessDate })
+    : null;
+  const studentSummary = view === "student"
+    ? await buildStudentTab(access.context, { studentId: text(params.studentId), year, month })
     : null;
 
   // The drill-down behind a monthly row. It is read through the same scope predicates as the
@@ -104,12 +126,20 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     ? monthly?.students.find((row) => row.studentId === studentId)?.studentName ?? null
     : null;
 
+  // The header names the tab, because the four readings answer different questions; the
+  // calculation note is kept in all of them, since it governs the percentage every tab shows.
+  const heading = view === "classroom"
+    ? { title: "خلاصه‌ی کلاس", description: "حضور، ثبت‌ها و فعالیت‌های یک کلاس در دوره‌ی انتخاب‌شده. درصدها فقط از ثبت‌های واقعی محاسبه می‌شوند." }
+    : view === "student"
+      ? { title: "خلاصه‌ی دانش‌آموز", description: "حضور و فعالیت‌های یک دانش‌آموز در دوره‌ی انتخاب‌شده، در همه‌ی کلاس‌های همان سال." }
+      : { title: "گزارش حضور و غیاب", description: "درصدها فقط از ثبت‌های واقعی محاسبه می‌شوند؛ زنگ‌های ثبت‌نشده جدا گزارش می‌شوند و هرگز غیبت شمرده نمی‌شوند." };
+
   return (
     <AppPage>
       <PageHeader
         breadcrumbs={[{ label: "داشبورد", href: "/dashboard" }, { label: "گزارش‌ها" }]}
-        title="گزارش حضور و غیاب"
-        description="درصدها فقط از ثبت‌های واقعی محاسبه می‌شوند؛ زنگ‌های ثبت‌نشده جدا گزارش می‌شوند و هرگز غیبت شمرده نمی‌شوند."
+        title={heading.title}
+        description={heading.description}
         action={<BackLink href="/dashboard">بازگشت به داشبورد</BackLink>}
       />
       <div className="mt-6">
@@ -128,6 +158,10 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           selectedMonth={monthValue ?? ""}
           daily={daily}
           monthly={monthly}
+          classroomSummary={classroomSummary}
+          studentSummary={studentSummary}
+          selectedStudentId={text(params.studentId)}
+          monthLabelText={monthLabelText}
         />
         {studentId && detail ? (
           <div className="mt-4">

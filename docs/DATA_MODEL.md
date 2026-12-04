@@ -271,6 +271,14 @@ Reports are reads over `attendance_sessions` and `attendance_records`; nothing i
 
 A report's scope is a Gregorian `[start, endExclusive)` range, a school academic year, and optional grade and classroom. The range is clamped to the year's frozen `originalStartDate`/`originalEndDate` snapshot, so a Jalali month that crosses a term boundary reads only the year's days. Teacher scope is the timetable-hour access condition, applied in the query.
 
+### Class and student summaries
+
+Summaries are reads over the same tables and reuse the attendance report's counting function, so the percentage on a summary is the same calculation as on `/reports`.
+
+- A classroom summary reads the class under the tenant and, for a teacher, the timetable-hour scope; an unauthorized class returns nothing. Enrolled count is taken as of the period's last day (capped at the school's today), which is the roster that matches the attendance beside it.
+- A student summary proves tenancy through an enrollment in the school and year, and reports every enrollment the student holds in that year — so a transfer shows its attendance under both classes instead of being merged.
+- Activity figures are counts and outcome distributions only. The vocabulary has no grade, so no score, average, or performance percentage is derived.
+
 ## Tenant ownership matrix
 
 | Entity | Explicit `schoolId` | Database protection |
