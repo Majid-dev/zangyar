@@ -26,6 +26,7 @@ describe("navigationForRole", () => {
     expect(teacherLabels).not.toContain("برنامه هفتگی");
     expect(teacherLabels).toContain("حضور و غیاب");
     expect(teacherLabels).toContain("فعالیت‌های کلاسی");
+    expect(teacherLabels).toContain("گزارش‌ها");
     expect(teacherLabels).toContain("داشبورد");
   });
 
@@ -63,9 +64,10 @@ describe("activeHref", () => {
     expect(activeHref("/students-archive", adminSections)).toBeNull();
   });
 
-  it("both highlights the activities route and ignores disabled placeholders", () => {
+  it("both highlights the activities and reports routes and ignores disabled placeholders", () => {
     expect(activeHref("/activities", adminSections)).toBe("/activities");
     expect(activeHref("/activities/abc", adminSections)).toBe("/activities");
+    expect(activeHref("/reports", adminSections)).toBe("/reports");
     expect(activeHref("/notifications", adminSections)).toBeNull();
   });
 });

@@ -70,6 +70,16 @@ enrolled on that date does not appear, because the grid and the service both rea
 date-effective roster. Archiving freezes the grid read-only; restoring brings the same outcomes
 back unchanged.
 
+## Attendance reports
+
+`/reports` has a daily and a monthly tab, both filtered by school academic year, grade, and
+classroom. The daily tab opens on the school's today for an administrator (a teacher's day
+is their own); the monthly tab opens on the current Jalali month. Percentages are over
+recorded entries only and show a dash when nothing is recorded; unrecorded registers are
+reported separately and never counted as absences. A teacher's filters list only the classes
+their timetable reaches. Clicking a student in the monthly table opens their day-by-day rows
+for the same month.
+
 The activity-notification switch at `/activities/settings` is a single school-wide boolean.
 It records the school's decision and sends nothing yet; the four attendance notification
 flags are separate and governed by Phase 8.

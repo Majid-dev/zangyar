@@ -121,7 +121,8 @@ A school-owned contact record associated with one or more students. A guardian m
 
 ### Reports and audit
 
-- Provide basic daily and monthly attendance reporting.
+- Provide basic daily and monthly attendance reporting: a day's statuses and registers, and a Jalali month's per-student totals, filtered by academic year, grade, and classroom.
+- Calculate attendance percentages from recorded entries only, counting `PRESENT` as present-equivalent; report unrecorded registers separately and never as absences.
 - Provide attendance summaries by classroom, student, and academic year.
 - Preserve audit records for sensitive and significant actions.
 - Do not expose data from another school.

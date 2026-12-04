@@ -225,7 +225,13 @@ Audit logs are append-only records with actor, action, target, school context, t
 
 ## Reporting architecture
 
-Initial reports should use tenant-scoped database queries over attendance sessions and records. Do not introduce a warehouse, analytics service, or precomputed aggregation layer in the MVP. Add indexes based on actual report access patterns, especially school/classroom/date and school/student/date paths.
+Reports use tenant-scoped database queries over attendance sessions and records, aggregated by PostgreSQL. There is no warehouse, analytics service, or precomputed aggregation table; the daily and monthly attendance reports read the registers directly.
+
+The percentage rule is stated once in `src/features/reports/attendance-policy.ts` and is **recorded-only**: the denominator is the attendance records that exist in the report's scope, never a student-count times a period-count, and `PRESENT` is the only present-equivalent status. `LATE` and `EXCUSED` are reported as themselves; nothing folds a late arrival into present or an excused absence into absent. `attendancePercentage` returns `null` when nothing was recorded, which the interface renders as a dash rather than as 0%. Unrecorded occurrences — scheduled registers with no session — are counted separately (`occurrenceTally`) and never enter the percentage.
+
+Report scope is a range plus a school academic year, always clamped to the year's frozen term (`clampMonthToYear`): a Jalali month is converted to `[start, endExclusive)` once and intersected with `originalStartDate`/`originalEndDate`, so a month that straddles a term boundary reports only the days the year covers. Teacher scope is the same `teacherClassroomAccessCondition` the register uses, applied in every report query, so a report cannot show a class the teacher could not open.
+
+Query shape follows the data: `countRecordedStatuses` groups by status in SQL, `listDailySessionTallies` groups by session, and the monthly per-student table paginates a page of enrollment ids then fetches their grouped counts — three statements for a class of forty, not one per student. `attendance_sessions` is indexed on `(school_id, classroom_id, business_date)` and `(school_id, teacher_membership_id, business_date)`, and `attendance_records` on `(school_id, attendance_session_id)` and `(school_id, enrollment_id)`, which is what these reads and the drill-down use; no new index was needed.
 
 ## Risks and safeguards
 

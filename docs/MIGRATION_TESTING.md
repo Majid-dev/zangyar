@@ -47,6 +47,14 @@ The outcome cases in the same suite verify that an eligible student's outcome is
 
 Migration `0028_phase7_activity_archive` is additive. It adds the three activity columns and their paired check, two same-school composite foreign keys, an index on `(school_id, academic_year_id, status, activity_date)`, and `school_settings.notify_on_activity` with a `false` default. No existing row is rewritten; a pre-existing activity row keeps `ACTIVE` status with all three new columns null, which the check accepts. The clean-migration script asserts the activity tables, the three columns, the check constraint, the index, and the new setting with its default.
 
+## Attendance report persisted integration tests
+
+Run `corepack pnpm test:integration:reports`.
+
+This command creates an isolated ephemeral database, applies migrations, runs the persisted attendance-report suite, then drops the temporary database. It verifies that a day's statuses are counted per status and that the daily percentage is over recorded entries only (one present of three recorded is 33.3%, not one of the class's students); that one row is produced per recorded class-period; that scheduled versus recorded occurrences are counted from the timetable per operating weekday and that a day with no timetable hours reports zero scheduled while still counting its registers; that a class's roster coverage names the students without a record; that classroom and grade filters narrow the same set; that a teacher's daily read is limited to their own class and their scope options list only their own classrooms; that a Jalali month aggregates only the registers inside it and reports its per-student rows and percentage; that pagination over the per-student table returns distinct students across pages with the full total; that a month wholly outside the year reports as outside rather than as zeros; that a year id from another school yields nothing; that the drill-down lists exactly the student's own days; and that the stored attendance, enrollments, and sessions are unchanged after the reads.
+
+No migration accompanies these reports: they are reads over `attendance_sessions` and `attendance_records`, and the existing indexes serve them.
+
 ## Timetable assignment persisted integration tests
 
 Run `corepack pnpm test:integration:scheduling`.

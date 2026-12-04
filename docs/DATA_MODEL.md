@@ -262,6 +262,15 @@ Reference outbox item and school. Store provider name, provider message ID, atte
 
 Include nullable school, actor user, optional actor membership, action, entity type/id, structured metadata, request metadata, and occurrence timestamp. Platform-level actions may have no school. Tenant context must be explicit even if entity IDs are globally unique.
 
+## Attendance reporting
+
+Reports are reads over `attendance_sessions` and `attendance_records`; nothing is stored. Two rules govern every figure:
+
+- **Recorded-only percentage.** The denominator is the attendance records inside the report's scope — the rows that exist — never a student count multiplied by a period count. `PRESENT` is the only present-equivalent status; `LATE` and `EXCUSED` are reported as their own counts. With no recorded entries the percentage is null, not zero.
+- **Unrecorded is separate.** A scheduled occurrence with no session is counted in its own figure and never treated as an absence. The scheduled figure is derived from the current timetable, so on a past range it describes what today's timetable would have produced rather than a stored plan.
+
+A report's scope is a Gregorian `[start, endExclusive)` range, a school academic year, and optional grade and classroom. The range is clamped to the year's frozen `originalStartDate`/`originalEndDate` snapshot, so a Jalali month that crosses a term boundary reads only the year's days. Teacher scope is the timetable-hour access condition, applied in the query.
+
 ## Tenant ownership matrix
 
 | Entity | Explicit `schoolId` | Database protection |

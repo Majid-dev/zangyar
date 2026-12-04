@@ -160,7 +160,8 @@ Migration and persisted test commands: `corepack pnpm db:test-clean` and `corepa
 
 **Completed — student-level activity outcomes:** an activity marked per student on the enrollment effective on the activity's date, using the fixed outcome vocabulary. A bulk grid saves only the rows the teacher changed, validates every row before the first write, and names the students who are ineligible. One outcome per student per activity, enforced by the unique key and an upsert, so a second save is a correction and concurrent saves converge. The original recorder is preserved, the last editor is stamped, and every genuine change writes an `ACTIVITY_OUTCOME_CORRECTED` event carrying the previous value and note; a no-op re-save writes nothing. Removal is an audited correction. Archived activities refuse writes and keep their outcomes; restoring duplicates nothing. Outcomes queue no notification and touch no attendance behavior. Migration `0029_phase7_activity_outcome_editor` is additive.
 
-- Add daily and monthly attendance reports.
+**Completed — daily and monthly attendance reports:** `/reports` with a daily and a monthly tab, filtered by school academic year, grade, and classroom in the URL. The daily view reports a day's statuses, its recorded-only percentage, unrecorded students, and scheduled-versus-recorded registers; the monthly view reports a Jalali month clamped to the year's frozen term, its operating-day count, per-student totals, and an audited-by-nature drill-down into one student's days. Percentages count `PRESENT` only, over recorded entries only, as `null` when nothing was recorded; unrecorded occurrences are shown separately and never counted. Scope is the school for an admin and the timetable-reached classrooms for a teacher. No schema change.
+
 - Add basic classroom and student summaries.
 
 **Exit criteria:** Teachers can record activities for assigned classrooms and School Admins can access tenant-scoped reports.

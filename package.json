@@ -19,6 +19,7 @@
     "test:integration:phase5": "node scripts/test-phase5-integration.mjs",
     "test:integration:phase6": "node scripts/test-phase6-integration.mjs",
     "test:integration:phase7": "node scripts/test-phase7-integration.mjs",
+    "test:integration:reports": "node scripts/test-reports-integration.mjs",
     "test:integration:scheduling": "node scripts/test-scheduling-integration.mjs",
     "test:integration:teachers": "node scripts/test-teachers-integration.mjs",
     "test:integration:otp": "node scripts/test-otp-integration.mjs",
