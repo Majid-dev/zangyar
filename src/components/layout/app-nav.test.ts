@@ -18,20 +18,22 @@ describe("navigationForRole", () => {
     expect(labels(adminSections)).toContain("ساختار آموزشی");
   });
 
-  it("hides School Admin only routes from Teachers but keeps attendance", () => {
+  it("hides School Admin only routes from Teachers but keeps attendance and activities", () => {
     const teacherLabels = labels(teacherSections);
     expect(teacherLabels).not.toContain("دانش‌آموزان");
     expect(teacherLabels).not.toContain("کلاس‌ها");
     expect(teacherLabels).not.toContain("ساختار آموزشی");
     expect(teacherLabels).not.toContain("برنامه هفتگی");
     expect(teacherLabels).toContain("حضور و غیاب");
+    expect(teacherLabels).toContain("فعالیت‌های کلاسی");
     expect(teacherLabels).toContain("داشبورد");
   });
 
   it("keeps disabled placeholders instead of dropping items when role is unknown", () => {
     const unknown = labels(navigationForRole(null));
-    expect(unknown).toContain("فعالیت‌های کلاسی");
+    expect(unknown).toContain("اطلاع‌رسانی");
     expect(unknown).not.toContain("دانش‌آموزان");
+    expect(unknown).not.toContain("فعالیت‌های کلاسی");
   });
 
   it("never leaves an empty section", () => {
@@ -61,7 +63,9 @@ describe("activeHref", () => {
     expect(activeHref("/students-archive", adminSections)).toBeNull();
   });
 
-  it("ignores disabled placeholders", () => {
-    expect(activeHref("/activities", adminSections)).toBeNull();
+  it("both highlights the activities route and ignores disabled placeholders", () => {
+    expect(activeHref("/activities", adminSections)).toBe("/activities");
+    expect(activeHref("/activities/abc", adminSections)).toBe("/activities");
+    expect(activeHref("/notifications", adminSections)).toBeNull();
   });
 });

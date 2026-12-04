@@ -105,8 +105,8 @@ erDiagram
 |---|---|---|
 | `attendance_sessions` | School, classroom, and period | One session per classroom period per business date, so a class has one register for each period it meets. Names the responsible teacher directly — for a split period, the teacher the week's rotation gives it to — and stores the submission deadline it was created under. |
 | `attendance_records` | School and session/enrollment | One status per enrollment in a session; corrections update the record and create audit history. |
-| `class_activities` | School and classroom | Classroom event with date/category/description; may be archived. |
-| `activity_records` | School and activity/enrollment | One student outcome per activity/enrollment. |
+| `class_activities` | School and classroom | Classroom event with date/category/description; archived softly with the time and the membership that archived it, and restorable. Never physically deleted. |
+| `activity_records` | School and activity/enrollment | One student outcome per activity/enrollment, with an optional note; corrected in place with the first recorder preserved and the last editor stamped. Removed only by an explicit correction, which is audited. |
 
 ### Notifications and auditing
 
@@ -148,7 +148,9 @@ This table is deliberately not Better Auth's `verification`: that table has no p
 
 ### `school_settings` notification policy
 
-Store the school-level attendance notification policy in the one-to-one school settings record. The initial policy should expose one admin-configurable boolean per attendance status: `notifyOnPresent`, `notifyOnAbsent`, `notifyOnLate`, and `notifyOnExcused`. Attendance submission reads this policy and snapshots the selected decision into each outbox item. Activity notifications are not included in the initial policy.
+Store the school-level attendance notification policy in the one-to-one school settings record. The initial policy should expose one admin-configurable boolean per attendance status: `notifyOnPresent`, `notifyOnAbsent`, `notifyOnLate`, and `notifyOnExcused`. Attendance submission reads this policy and snapshots the selected decision into each outbox item.
+
+Activity notifications are a separate school-wide switch, `notifyOnActivity`, one boolean for the whole school and never per category. Activity recording never reads the four attendance columns, and attendance submission never reads `notifyOnActivity`; enabling one cannot turn the other on, and recording an activity sends no message on its own. The switch only gates the outbox intent a later outcome workflow will write.
 
 ### `school_academic_years`
 
@@ -236,7 +238,17 @@ References school, session, enrollment, and classroom. Recommended unique `(scho
 
 ### `class_activities` and `activity_records`
 
-Activities reference school, classroom, academic year, date, category, and creator. Activity records reference the same-school activity and enrollment. Recommended unique `(schoolId, classActivityId, enrollmentId)`.
+Activities reference school, classroom, academic year, date, category, title, description, and creator. Activity records reference the same-school activity and enrollment. Recommended unique `(schoolId, classActivityId, enrollmentId)`.
+
+`category` and `outcome` are plain `varchar` columns holding **codes** from a fixed product vocabulary (`src/features/activities/policy.ts`): six categories (`PARTICIPATION`, `CLASSWORK`, `HOMEWORK`, `BEHAVIOR`, `ASSESSMENT`, `OTHER`) and six outcomes (`PARTICIPATED`, `ANSWERED_QUESTION`, `HOMEWORK_DONE`, `HOMEWORK_MISSING`, `POSITIVE_PERFORMANCE`, `NEEDS_ATTENTION`). Persian labels live in that module and are never stored, so a wording change never rewrites history. The vocabulary is closed at the schema boundary — a client cannot send a value outside it — but the columns are not database-enumerated, so a future school-managed catalog can replace the list without migrating stored rows.
+
+An activity's academic year is derived from its classroom (the composite foreign key already pins the pair), never accepted from the client; nor are the school or the creator. Its date must fall inside the year's frozen `[originalStartDate, originalEndDate)` term and must not be in the future relative to the school's business date — there is no same-day-only rule, because an activity has no bell or submission window.
+
+Archiving is soft: `status` is `ACTIVE` or `ARCHIVED`, and `archived_at`/`archived_by_membership_id` are written together on archive and cleared together on restore, held to `status` by `class_activities_archive_pair_check`. An archived activity leaves the operational lists, refuses edits and new outcomes, keeps every record, and may be restored. `updated_by_membership_id` names the last editor of the activity's own fields, separately from `created_by_membership_id`; outcomes carry their own `recorded_by_membership_id`.
+
+An outcome is written against the **enrollment**, not the student, exactly as attendance is: it names the student's registration in this classroom, so a transfer keeps the marking with the enrollment it happened under. Uniqueness is `(schoolId, classActivityId, enrollmentId)`, and the service upserts on that key, so a second save over the same student is a correction and two concurrent submissions converge on one row. `recorded_by_membership_id` is written once and never overwritten — it answers "who marked this student" — while `updated_by_membership_id` is stamped on creation and every correction, so the row itself shows it has moved since first written. The ordered history of each change, including the previous outcome and note, lives in `audit_logs`.
+
+An outcome's eligibility is date-effective: the enrollment must satisfy `startDate <= activityDate < endDate` (or have no end), which is the same rule the roster read uses. The enrollment's own `ACTIVE`/`CLOSED` status is deliberately not filtered — a student who has since left was present on the activity's date, and their history must stay markable. Every row of a bulk submission is validated before the first write, so an ineligible student refuses the whole save rather than leaving a partial one.
 
 ### `notification_outbox`
 
@@ -327,6 +339,7 @@ attendance_sessions(school_id, status, submission_deadline_at)
 attendance_records(school_id, attendance_session_id)
 attendance_records(school_id, enrollment_id)
 class_activities(school_id, classroom_id, activity_date)
+class_activities(school_id, academic_year_id, status, activity_date) -- list order
 activity_records(school_id, class_activity_id)
 activity_records(school_id, enrollment_id)
 notification_outbox(school_id, status, next_attempt_at)

@@ -55,6 +55,25 @@ Arabic digits).
   local default only; it is never surfaced by an application route, printed by
   the seed, or written to production configuration.
 
+## Classroom activities
+
+`/activities` is available to both School Admins and Teachers. A School Admin sees and
+manages every activity in the school; a Teacher sees the activities of the classes their
+timetable reaches and may edit or archive only the ones they created. For a local walk
+through, a teacher needs at least one timetable hour in a class
+(`/academics/timetable`), because that hour is what grants the class.
+
+An activity's detail page (`/activities/<id>`) carries the outcome grid: the class roster as it
+was on the activity's date, with a picker and an optional note per student. Only rows whose
+outcome or note changed are sent, and the button labels the count. A student who was not yet
+enrolled on that date does not appear, because the grid and the service both read the same
+date-effective roster. Archiving freezes the grid read-only; restoring brings the same outcomes
+back unchanged.
+
+The activity-notification switch at `/activities/settings` is a single school-wide boolean.
+It records the school's decision and sends nothing yet; the four attendance notification
+flags are separate and governed by Phase 8.
+
 ## Platform Admin in local development
 
 The demo seed deliberately creates no `platform_admins` row, so the demo account

@@ -197,6 +197,20 @@
       "when": 1797200000021,
       "tag": "0027_platform_admin_school_separation",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797200000022,
+      "tag": "0028_phase7_activity_archive",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797200000023,
+      "tag": "0029_phase7_activity_outcome_editor",
+      "breakpoints": true
     }
   ]
 }

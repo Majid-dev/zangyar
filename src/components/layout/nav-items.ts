@@ -52,7 +52,7 @@ const SCHOOL_NAV_SECTIONS: readonly NavSection[] = [
     label: "عملیات روزانه",
     items: [
       { href: "/attendance", label: "حضور و غیاب", icon: "attendance", roles: ["SCHOOL_ADMIN", "TEACHER"], attention: true },
-      { href: "#activities", label: "فعالیت‌های کلاسی", icon: "activities", disabled: true },
+      { href: "/activities", label: "فعالیت‌های کلاسی", icon: "activities", roles: ["SCHOOL_ADMIN", "TEACHER"] },
       { href: "#notifications", label: "اطلاع‌رسانی", icon: "notifications", disabled: true },
     ],
   },

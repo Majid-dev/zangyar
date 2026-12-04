@@ -99,9 +99,15 @@ A school-owned contact record associated with one or more students. A guardian m
 ### Classroom activities
 
 - Create classroom activities with a date, category, title, and description.
-- Record student-level outcomes for an activity.
-- Support examples such as participation, answered a question, completed homework, did not complete homework, and positive classroom performance.
-- Keep activity notification behavior configurable and separate from attendance logic.
+- Offer a fixed product vocabulary of categories — participation, classwork, homework, behavior, assessment, and other — rather than a school-managed catalog.
+- Record one outcome per student per activity, drawn from the fixed vocabulary, with an optional note; correcting a saved outcome updates it rather than adding another.
+- Mark only students whose enrollment in the activity's classroom was effective on the activity's date.
+- Remove a mis-marked student's outcome as an audited correction.
+- Support outcomes such as participated, answered a question, completed homework, did not complete homework, positive performance, and needs attention.
+- Date an activity today or earlier inside the academic year; refuse a future date.
+- Let a teacher record activities only in classrooms they teach, and edit or archive only their own; let a School Admin manage any of the school's activities.
+- Archive softly and reversibly: keep every record, hide archived activities from the active list, and refuse edits while archived.
+- Keep activity notification behavior configurable through one school-wide switch, separate from and independent of attendance notifications, and never send a message merely because an activity was recorded.
 
 ### Notifications
 

@@ -1,0 +1,313 @@
+import "server-only";
+
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, type SQL } from "drizzle-orm";
+
+import { type ActiveSchoolMembership } from "@/lib/auth/authorization";
+import { getDb } from "@/lib/db";
+import {
+  activityRecords,
+  classActivities,
+  classrooms,
+  enrollments,
+  grades,
+  schoolAcademicYears,
+  schoolMemberships,
+  schoolSettings,
+  students,
+  users,
+} from "@/lib/db/schema";
+import { teacherClassroomAccessCondition } from "@/features/scheduling/policy";
+import { isOperationalSchool } from "@/features/schools/policy";
+
+import { requireActivityReadAccess, resolveActivityForContext } from "./policy.server";
+import { activityListFilterSchema, type ActivityListFilter } from "./schema";
+
+/**
+ * The classes an activity may be filed under, as the reader may reach them.
+ *
+ * A School Admin sees the school's operative classes; a teacher sees only the classes
+ * their timetable reaches, through the same condition that grants them the roster and the
+ * register. Keeping the rule in `teacherClassroomAccessCondition` rather than restating it
+ * is what stops the activity picker from offering a class whose save the service would
+ * refuse.
+ *
+ * Classes of a closed year are excluded: activities are operational records, and a closed
+ * year's classes stay readable through the class's own page but are not where new work is
+ * filed. A not-yet-activated year is *included*, because its classes exist and a school
+ * builds next year's structure before it begins — the same rule the classroom list uses.
+ */
+export async function listActivityClassroomsForContext(context: ActiveSchoolMembership) {
+  const conditions = and(
+    eq(classrooms.schoolId, context.schoolId),
+    eq(classrooms.status, "ACTIVE"),
+    or(
+      eq(schoolAcademicYears.status, "NOT_ACTIVATED"),
+      eq(schoolAcademicYears.status, "ACTIVE"),
+    ),
+    context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+  );
+
+  return getDb().select({
+    id: classrooms.id,
+    name: classrooms.name,
+    code: classrooms.code,
+    academicYearId: classrooms.academicYearId,
+    gradeName: grades.name,
+    // The year's frozen term start, so the form can bound its date picker by the same
+    // rule the service enforces without a second read.
+    yearStartDate: schoolAcademicYears.originalStartDate,
+  }).from(classrooms)
+    .innerJoin(schoolAcademicYears, and(
+      eq(schoolAcademicYears.id, classrooms.academicYearId),
+      eq(schoolAcademicYears.schoolId, context.schoolId),
+    ))
+    .innerJoin(grades, and(eq(grades.id, classrooms.gradeId), eq(grades.schoolId, context.schoolId)))
+    .where(conditions)
+    .orderBy(asc(grades.sortOrder), asc(classrooms.name));
+}
+
+export type ActivityListRow = {
+  id: string;
+  activityDate: string;
+  category: string;
+  title: string;
+  description: string | null;
+  status: "ACTIVE" | "ARCHIVED";
+  classroomId: string;
+  classroomName: string;
+  gradeName: string;
+  academicYearId: string;
+  academicYearName: string;
+  createdByMembershipId: string;
+  creatorName: string;
+  updatedByMembershipId: string | null;
+  archivedAt: string | null;
+  /** Whether the asking membership may edit or archive this row. Decided server-side. */
+  canManage: boolean;
+};
+
+/**
+ * The activity list, narrowed by the filters and by the reader's scope.
+ *
+ * The scope is applied in SQL and cannot be widened by a parameter: a teacher's read joins
+ * the timetable-access condition, so a class id from another teacher, another school, or
+ * another year simply matches nothing. An administrator's read is the whole school, still
+ * narrowed by `schoolId`.
+ *
+ * The year filter is optional. Absent one, the list spans the school's years so a reader
+ * who has not chosen one sees history rather than an empty page; the page resolves a
+ * default year only for the *creation* form, where a class must be picked. The archived
+ * flag is a widening, not a switch: active activities are always in scope, and archived
+ * ones join them only when asked for — which is what makes "normal active activity lists"
+ * the default rather than a filter each caller must remember to apply.
+ */
+export async function listActivitiesForContext(
+  context: ActiveSchoolMembership,
+  rawFilter: Partial<ActivityListFilter> = {},
+): Promise<ActivityListRow[]> {
+  const filter = activityListFilterSchema.parse(rawFilter);
+  const conditions: (SQL | undefined)[] = [
+    eq(classActivities.schoolId, context.schoolId),
+    // A year id from another school matches nothing: the row's own year is pinned to this
+    // school by a composite foreign key, so the filter cannot widen the tenant.
+    filter.academicYearId ? eq(classActivities.academicYearId, filter.academicYearId) : undefined,
+    filter.classroomId ? eq(classActivities.classroomId, filter.classroomId) : undefined,
+    filter.category ? eq(classActivities.category, filter.category) : undefined,
+    filter.fromDate ? gte(classActivities.activityDate, filter.fromDate) : undefined,
+    filter.toDate ? lte(classActivities.activityDate, filter.toDate) : undefined,
+    filter.includeArchived ? undefined : eq(classActivities.status, "ACTIVE"),
+    context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+  ];
+
+  const rows = await getDb().select({
+    activity: classActivities,
+    classroomName: classrooms.name,
+    gradeName: grades.name,
+    academicYearName: schoolAcademicYears.name,
+    creatorName: users.name,
+  }).from(classActivities)
+    .innerJoin(classrooms, and(
+      eq(classrooms.id, classActivities.classroomId),
+      eq(classrooms.schoolId, context.schoolId),
+    ))
+    .innerJoin(grades, and(eq(grades.id, classrooms.gradeId), eq(grades.schoolId, context.schoolId)))
+    .innerJoin(schoolAcademicYears, and(
+      eq(schoolAcademicYears.id, classActivities.academicYearId),
+      eq(schoolAcademicYears.schoolId, context.schoolId),
+    ))
+    .innerJoin(schoolMemberships, and(
+      eq(schoolMemberships.id, classActivities.createdByMembershipId),
+      eq(schoolMemberships.schoolId, context.schoolId),
+    ))
+    .innerJoin(users, eq(users.id, schoolMemberships.userId))
+    .where(and(...conditions))
+    // The school's own day is the natural reading order: newest lesson first, and within
+    // one day the most recently written.
+    .orderBy(desc(classActivities.activityDate), desc(classActivities.createdAt));
+
+  return rows.map(({ activity, classroomName, gradeName, academicYearName, creatorName }) => ({
+    id: activity.id,
+    activityDate: activity.activityDate,
+    category: activity.category,
+    title: activity.title,
+    description: activity.description,
+    status: activity.status,
+    classroomId: activity.classroomId,
+    classroomName,
+    gradeName,
+    academicYearId: activity.academicYearId,
+    academicYearName,
+    createdByMembershipId: activity.createdByMembershipId,
+    creatorName,
+    updatedByMembershipId: activity.updatedByMembershipId,
+    archivedAt: activity.archivedAt?.toISOString() ?? null,
+    // The same rule the service refuses with, read for the row so the interface can hide a
+    // control it would only be refused for. Presentation only: the service is the guard.
+    canManage: context.role === "SCHOOL_ADMIN" || activity.createdByMembershipId === context.membershipId,
+  }));
+}
+
+/**
+ * One activity, for the detail page and the edit form.
+ *
+ * Read through the same tenant and timetable scope as the list, so a guessed id from
+ * another school or an untaught class throws rather than rendering. The row is returned
+ * with its classroom and year names because the page names them, and with the creator's
+ * name because "who recorded this" is part of the record.
+ */
+export async function getActivityForContext(context: ActiveSchoolMembership, classActivityId: string) {
+  const rows = await getDb().select({
+    activity: classActivities,
+    classroomName: classrooms.name,
+    gradeName: grades.name,
+    academicYearName: schoolAcademicYears.name,
+    yearStartDate: schoolAcademicYears.originalStartDate,
+    yearEndDate: schoolAcademicYears.originalEndDate,
+    creatorName: users.name,
+  }).from(classActivities)
+    .innerJoin(classrooms, and(
+      eq(classrooms.id, classActivities.classroomId),
+      eq(classrooms.schoolId, context.schoolId),
+    ))
+    .innerJoin(grades, and(eq(grades.id, classrooms.gradeId), eq(grades.schoolId, context.schoolId)))
+    .innerJoin(schoolAcademicYears, and(
+      eq(schoolAcademicYears.id, classActivities.academicYearId),
+      eq(schoolAcademicYears.schoolId, context.schoolId),
+    ))
+    .innerJoin(schoolMemberships, and(
+      eq(schoolMemberships.id, classActivities.createdByMembershipId),
+      eq(schoolMemberships.schoolId, context.schoolId),
+    ))
+    .innerJoin(users, eq(users.id, schoolMemberships.userId))
+    .where(and(
+      eq(classActivities.id, classActivityId),
+      eq(classActivities.schoolId, context.schoolId),
+      context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+    ))
+    .limit(1);
+
+  const row = rows[0];
+  if (!row) throw new Error("Activity not found.");
+  return {
+    ...row.activity,
+    classroomName: row.classroomName,
+    gradeName: row.gradeName,
+    academicYearName: row.academicYearName,
+    yearStartDate: row.yearStartDate,
+    yearEndDate: row.yearEndDate,
+    creatorName: row.creatorName,
+    canManage: context.role === "SCHOOL_ADMIN" || row.activity.createdByMembershipId === context.membershipId,
+  };
+}
+
+/**
+ * The activity's roster for its own date, with whatever is already marked.
+ *
+ * The roster is the *effective* enrollment list on the activity's date, which is the same
+ * read the register uses: a student who joined the class after the lesson, or left before
+ * it, was not there to participate. That is why this is a date-scoped read rather than the
+ * class's current roster — the activity's date is what decides who could have been marked.
+ *
+ * Existing outcomes are joined rather than fetched separately, so "recorded" and
+ * "unrecorded" come from one read and cannot disagree. The list stays readable on an
+ * archived activity, where the grid renders read-only and still shows what was recorded.
+ */
+export async function listActivityOutcomeStudentsForContext(
+  context: ActiveSchoolMembership,
+  classActivityId: string,
+) {
+  const { activity, classroom } = await resolveActivityForContext(context, classActivityId);
+
+  const rows = await getDb().select({
+    student: students,
+    enrollment: enrollments,
+    record: activityRecords,
+  }).from(enrollments)
+    .innerJoin(students, eq(students.id, enrollments.studentId))
+    .leftJoin(activityRecords, and(
+      eq(activityRecords.schoolId, context.schoolId),
+      eq(activityRecords.classActivityId, activity.id),
+      eq(activityRecords.enrollmentId, enrollments.id),
+    ))
+    .where(and(
+      eq(enrollments.schoolId, context.schoolId),
+      eq(enrollments.classroomId, classroom.id),
+      lte(enrollments.startDate, activity.activityDate),
+      or(isNull(enrollments.endDate), gt(enrollments.endDate, activity.activityDate)),
+    ))
+    .orderBy(asc(students.lastName), asc(students.firstName), asc(enrollments.admissionNumber));
+
+  const names = await resolveMembershipNames(
+    context,
+    [...new Set(rows.flatMap((row) => [row.record?.recordedByMembershipId, row.record?.updatedByMembershipId]).filter((id): id is string => Boolean(id)))],
+  );
+
+  return {
+    archived: activity.status === "ARCHIVED",
+    writable: activity.status === "ACTIVE" && isOperationalSchool(context.school.status),
+    students: rows.map(({ student, enrollment, record }) => ({
+      studentId: student.id,
+      enrollmentId: enrollment.id,
+      name: `${student.firstName} ${student.lastName}`,
+      code: enrollment.admissionNumber,
+      outcome: record?.outcome ?? null,
+      note: record?.note ?? null,
+      recordedByName: record ? names.get(record.recordedByMembershipId) ?? null : null,
+      updatedByName: record?.updatedByMembershipId ? names.get(record.updatedByMembershipId) ?? null : null,
+    })),
+  };
+}
+
+/**
+ * Display names for school memberships.
+ *
+ * Read under the school, so a membership id that somehow names another tenant resolves to
+ * nothing rather than to a name — the same rule the attendance page's name lookup follows.
+ */
+async function resolveMembershipNames(context: ActiveSchoolMembership, membershipIds: readonly string[]) {
+  if (membershipIds.length === 0) return new Map<string, string>();
+  const rows = await getDb().select({ id: schoolMemberships.id, name: users.name }).from(schoolMemberships)
+    .innerJoin(users, eq(users.id, schoolMemberships.userId))
+    .where(and(eq(schoolMemberships.schoolId, context.schoolId), inArray(schoolMemberships.id, [...membershipIds])));
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+/**
+ * Whether this school has turned activity notifications on.
+ *
+ * Read separately from the list because it is a school-level fact, not a property of any
+ * activity. A school with no settings row has not enabled anything, which is the same
+ * answer a false column gives; the read therefore does not create a row.
+ */
+export async function getActivityNotificationSettingForContext(context: ActiveSchoolMembership) {
+  const [row] = await getDb().select({ notifyOnActivity: schoolSettings.notifyOnActivity })
+    .from(schoolSettings)
+    .where(eq(schoolSettings.schoolId, context.schoolId))
+    .limit(1);
+  return row?.notifyOnActivity ?? false;
+}
+
+export async function listActivities(options: { headers: Headers; filter?: Partial<ActivityListFilter> }) {
+  const context = await requireActivityReadAccess(options.headers);
+  return listActivitiesForContext(context, options.filter);
+}

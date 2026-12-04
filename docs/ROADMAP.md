@@ -154,13 +154,14 @@ Migration and persisted test commands: `corepack pnpm db:test-clean` and `corepa
 
 ## Phase 7 — Classroom activities and reports
 
-**Status:** Planned
+**Status:** In progress
 
-- Implement activity categories and classroom activities.
-- Record student-level activity outcomes.
+**Completed — activity categories and classroom activities:** a fixed product vocabulary of six categories and six outcomes (`src/features/activities/policy.ts`), stored as codes in the existing `category`/`outcome` columns with Persian labels kept in code. Activities are created, edited, read, archived, and restored; the school, academic year, and creator are derived from the verified context and the classroom row, never accepted from the client. A teacher may write only in classrooms their timetable reaches (the same rule the roster and register use) and may manage only their own activities, while a School Admin manages any in their school. The date must fall inside the year's frozen term and not in the future. Archiving is soft and reversible, is a dated fact (`archived_at`, `archived_by_membership_id`, with a pair check) and freezes edits. One school-wide `notifyOnActivity` switch is recorded, independent of the four attendance toggles and wired to nothing — activity recording sends no message. Migration `0028_phase7_activity_archive` is additive. Coverage: `activities.integration.test.ts` (14 tests) via `test:integration:phase7`, plus unit tests for the vocabulary and date rule.
+
+**Completed — student-level activity outcomes:** an activity marked per student on the enrollment effective on the activity's date, using the fixed outcome vocabulary. A bulk grid saves only the rows the teacher changed, validates every row before the first write, and names the students who are ineligible. One outcome per student per activity, enforced by the unique key and an upsert, so a second save is a correction and concurrent saves converge. The original recorder is preserved, the last editor is stamped, and every genuine change writes an `ACTIVITY_OUTCOME_CORRECTED` event carrying the previous value and note; a no-op re-save writes nothing. Removal is an audited correction. Archived activities refuse writes and keep their outcomes; restoring duplicates nothing. Outcomes queue no notification and touch no attendance behavior. Migration `0029_phase7_activity_outcome_editor` is additive.
+
 - Add daily and monthly attendance reports.
 - Add basic classroom and student summaries.
-- Keep notification behavior independently configurable.
 
 **Exit criteria:** Teachers can record activities for assigned classrooms and School Admins can access tenant-scoped reports.
 
