@@ -77,8 +77,10 @@ describe("isActivityEditable", () => {
 });
 
 describe("canManageActivity", () => {
-  it("lets a School Admin manage any activity", () => {
-    expect(canManageActivity({ role: "SCHOOL_ADMIN", membershipId: "admin", createdByMembershipId: "someone-else" })).toBe(true);
+  it("refuses a School Admin any activity, because administration is read-only", () => {
+    // ADR-077: an administrator reads every activity in the school and writes none.
+    expect(canManageActivity({ role: "SCHOOL_ADMIN", membershipId: "admin", createdByMembershipId: "someone-else" })).toBe(false);
+    expect(canManageActivity({ role: "SCHOOL_ADMIN", membershipId: "admin", createdByMembershipId: "admin" })).toBe(false);
   });
 
   it("lets a teacher manage the activity they created", () => {
@@ -98,8 +100,8 @@ describe("acceptsActivityOutcomes", () => {
 });
 
 describe("canRecordActivityOutcomes", () => {
-  it("lets both school roles mark, because the class is what grants the work", () => {
-    expect(canRecordActivityOutcomes({ role: "SCHOOL_ADMIN" })).toBe(true);
+  it("lets a teacher mark and refuses a School Admin, who reads only", () => {
+    expect(canRecordActivityOutcomes({ role: "SCHOOL_ADMIN" })).toBe(false);
     expect(canRecordActivityOutcomes({ role: "TEACHER" })).toBe(true);
   });
 

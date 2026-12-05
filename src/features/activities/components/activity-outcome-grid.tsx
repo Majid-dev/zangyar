@@ -8,10 +8,20 @@ import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Panel, SectionHeading } from "@/components/ui/panel";
-import { SearchPicker } from "@/components/ui/search-picker";
 import type { ActionState } from "@/lib/actions/result";
 import { recordActivityOutcomesAction, removeActivityOutcomeAction } from "@/features/activities/actions";
-import { ACTIVITY_OUTCOME_CODES, ACTIVITY_OUTCOME_LABELS, type ActivityOutcome } from "@/features/activities/policy";
+import {
+  ACTIVITY_OUTCOME_LABELS,
+  SCORE_MAX,
+  SCORE_MIN,
+  SCORE_STEP,
+  formatScore,
+  outcomeCodesFor,
+  resultShapeFor,
+  scoreBand,
+  type ActivityCategory,
+  type ActivityOutcome,
+} from "@/features/activities/policy";
 import { toPersianDigits } from "@/lib/jalali";
 
 export type OutcomeStudent = {
@@ -20,47 +30,59 @@ export type OutcomeStudent = {
   name: string;
   code: string;
   outcome: string | null;
+  score: string | null;
   note: string | null;
   recordedByName: string | null;
   updatedByName: string | null;
 };
 
-type Draft = { outcome: ActivityOutcome | ""; note: string };
+type Draft = { outcome: ActivityOutcome | ""; score: string; note: string };
 
 /**
- * The outcome grid: one row per student, saved together.
+ * The result grid: one row per student, saved together.
  *
- * The workflow is the register's, because it is the same kind of work — a teacher sits with
- * a class list and marks it once. Each row carries a picker and an optional note; a row
- * left untouched is not sent, so a save writes only what the teacher decided and cannot
- * overwrite a colleague's marking of a student they skipped. The count above the button is
- * the number of rows that will actually be written, which is what makes a partial save
- * legible rather than mysterious.
+ * The control a row offers is decided by the activity's category, because the three
+ * categories ask three different questions:
  *
- * Recorded and unrecorded students are told apart by their badge and by the row's tone, not
- * by the picker alone: a teacher scanning the class needs to see at a glance who is still
- * unmarked, and the note field on a recorded row shows what was written before.
+ * - **Group work** is a two-way status. Two buttons, one click, no menu — a teacher
+ *   sweeping a class list should never open a dropdown to answer "did they take part".
+ * - **Homework** is a five-point judgement. The same one-click buttons, five of them.
+ * - **An exam** is a number from 0 to 20. A slider, because the amendment asks for score
+ *   entry without typing and a thumb is the fastest way to land on a value on a phone; the
+ *   chosen number is echoed beside it in large type so a mis-drag is visible before saving.
  *
- * Rows are removed individually rather than by clearing the picker, because "no outcome"
- * and "an outcome I have not chosen yet" are different statements and a blank save must not
- * be able to delete anything.
+ * All three share the register's save model: a row left untouched is not sent, so a save
+ * writes only what the teacher decided and cannot overwrite a colleague's marking of a
+ * student they skipped. The count on the button is the number of rows that will actually be
+ * written.
+ *
+ * The note stays for every category — it is the one place a teacher can explain a status or
+ * a score — but it is never part of the SMS, which carries only the approved fields.
  */
 export function ActivityOutcomeGrid({
   classActivityId,
+  category,
   students,
   writable,
   archived,
 }: {
   classActivityId: string;
+  category: ActivityCategory;
   students: readonly OutcomeStudent[];
   writable: boolean;
   archived: boolean;
 }) {
+  const shape = resultShapeFor(category);
+  const codes = outcomeCodesFor(category);
   const [rows, setRows] = useState(() => students.map((student) => ({ ...student })));
   const [draft, setDraft] = useState<Record<string, Draft>>(() =>
     Object.fromEntries(students.map((student) => [
       student.enrollmentId,
-      { outcome: (student.outcome as ActivityOutcome | null) ?? "", note: student.note ?? "" },
+      {
+        outcome: (student.outcome as ActivityOutcome | null) ?? "",
+        score: student.score === null ? "" : String(Number(student.score)),
+        note: student.note ?? "",
+      },
     ])),
   );
   const [query, setQuery] = useState("");
@@ -73,21 +95,37 @@ export function ActivityOutcomeGrid({
     [rows, query],
   );
 
-  const recordedCount = rows.filter((row) => row.outcome !== null).length;
-  const pendingCount = rows.filter((row) => row.outcome === null).length;
+  const hasResult = (row: OutcomeStudent) => row.outcome !== null || row.score !== null;
+  const recordedCount = rows.filter(hasResult).length;
+  const pendingCount = rows.length - recordedCount;
 
-  /** Rows whose draft differs from what is on record, and that have an outcome chosen. */
+  /** Rows whose draft differs from what is on record, and that carry a result. */
   const changed = rows.filter((row) => {
     const current = draft[row.enrollmentId];
-    if (!current?.outcome) return false;
-    return current.outcome !== row.outcome || (current.note.trim() || null) !== row.note;
+    if (!current) return false;
+    const noteDiffers = (current.note.trim() || null) !== row.note;
+    if (shape === "SCORE") {
+      if (current.score === "") return false;
+      const currentScore = Number(current.score).toFixed(2);
+      return currentScore !== (row.score ?? "") || noteDiffers;
+    }
+    if (!current.outcome) return false;
+    return current.outcome !== row.outcome || noteDiffers;
   });
 
   function setOutcome(enrollmentId: string, outcome: string) {
     setActionState(null);
     setDraft((current) => ({
       ...current,
-      [enrollmentId]: { outcome: outcome as ActivityOutcome | "", note: current[enrollmentId]?.note ?? "" },
+      [enrollmentId]: { ...current[enrollmentId], outcome: outcome as ActivityOutcome | "" },
+    }));
+  }
+
+  function setScore(enrollmentId: string, score: string) {
+    setActionState(null);
+    setDraft((current) => ({
+      ...current,
+      [enrollmentId]: { ...current[enrollmentId], score },
     }));
   }
 
@@ -95,7 +133,7 @@ export function ActivityOutcomeGrid({
     setActionState(null);
     setDraft((current) => ({
       ...current,
-      [enrollmentId]: { outcome: current[enrollmentId]?.outcome ?? "", note },
+      [enrollmentId]: { ...current[enrollmentId], note },
     }));
   }
 
@@ -105,22 +143,27 @@ export function ActivityOutcomeGrid({
     startTransition(async () => {
       const formData = new FormData();
       formData.set("classActivityId", classActivityId);
-      formData.set("records", JSON.stringify(changed.map((row) => ({
-        enrollmentId: row.enrollmentId,
-        outcome: draft[row.enrollmentId].outcome,
-        note: draft[row.enrollmentId].note.trim() || null,
-      }))));
+      formData.set("records", JSON.stringify(changed.map((row) => {
+        const current = draft[row.enrollmentId];
+        const note = current.note.trim() || null;
+        return shape === "SCORE"
+          ? { enrollmentId: row.enrollmentId, score: Number(current.score), note }
+          : { enrollmentId: row.enrollmentId, outcome: current.outcome, note };
+      })));
       const result = await recordActivityOutcomesAction(formData);
       setActionState(result);
       if (result.ok) {
         // Folding the server's answer back into the rows turns "changed" into "recorded"
-        // immediately, so a second save is visibly a no-op rather than a resubmission. The
-        // refresh then brings in what only the server knows — who recorded each row — which
-        // is why the recorder line appears after a save rather than being guessed here.
+        // immediately, so a second save is visibly a no-op rather than a resubmission.
         setRows((current) => current.map((row) => {
+          if (!changed.some((candidate) => candidate.enrollmentId === row.enrollmentId)) return row;
           const next = draft[row.enrollmentId];
-          if (!changed.some((candidate) => candidate.enrollmentId === row.enrollmentId) || !next?.outcome) return row;
-          return { ...row, outcome: next.outcome, note: next.note.trim() || null };
+          return {
+            ...row,
+            outcome: shape === "SCORE" ? null : (next.outcome || null),
+            score: shape === "SCORE" ? Number(next.score).toFixed(2) : null,
+            note: next.note.trim() || null,
+          };
         }));
         router.refresh();
       }
@@ -136,12 +179,20 @@ export function ActivityOutcomeGrid({
       const result = await removeActivityOutcomeAction(formData);
       setActionState(result);
       if (result.ok) {
-        setRows((current) => current.map((row) => (row.enrollmentId === enrollmentId ? { ...row, outcome: null, note: null, recordedByName: null, updatedByName: null } : row)));
-        setDraft((current) => ({ ...current, [enrollmentId]: { outcome: "", note: "" } }));
+        setRows((current) => current.map((row) => (row.enrollmentId === enrollmentId
+          ? { ...row, outcome: null, score: null, note: null, recordedByName: null, updatedByName: null }
+          : row)));
+        setDraft((current) => ({ ...current, [enrollmentId]: { outcome: "", score: "", note: "" } }));
         router.refresh();
       }
     });
   }
+
+  const description = shape === "SCORE"
+    ? "نمره‌ی هر دانش‌آموز را با لغزنده از ۰ تا ۲۰ انتخاب کنید؛ نیم‌نمره هم ممکن است. ردیف‌های دست‌نخورده فرستاده نمی‌شوند."
+    : shape === "PARTICIPATION"
+      ? "برای هر دانش‌آموز یکی از دو وضعیت را با یک کلیک انتخاب کنید؛ ردیف‌های دست‌نخورده فرستاده نمی‌شوند."
+      : "برای هر دانش‌آموز یکی از پنج نتیجه را با یک کلیک انتخاب کنید؛ ردیف‌های دست‌نخورده فرستاده نمی‌شوند.";
 
   return (
     <Panel>
@@ -149,8 +200,12 @@ export function ActivityOutcomeGrid({
         eyebrow={`${toPersianDigits(recordedCount)} از ${toPersianDigits(rows.length)} دانش‌آموز ثبت شده`}
         title="نتیجه‌ی دانش‌آموزان"
         description={writable
-          ? "نتیجه‌ی هر دانش‌آموز را انتخاب کنید و یک‌جا ذخیره کنید؛ ردیف‌های دست‌نخورده فرستاده نمی‌شوند."
-          : "این فهرست فقط برای مشاهده است؛ نتایج ثبت‌شده در تاریخ فعالیت این دانش‌آموزان حفظ شده‌اند."}
+          ? description
+          : archived
+            // Why it is read-only matters: an archived activity is frozen history, while an
+            // administrator's view is permanent by role.
+            ? "این فعالیت بایگانی شده است؛ نتایج ثبت‌شده حفظ می‌شوند و تغییر تازه‌ای ممکن نیست."
+            : "ثبت و ویرایش نتیجه با دبیران است. شما همه‌ی نتایج این فعالیت را می‌بینید."}
         action={pendingCount > 0 ? <Badge tone="warning">{toPersianDigits(pendingCount)} بدون نتیجه</Badge> : <Badge tone="success">همه ثبت شده‌اند</Badge>}
       />
 
@@ -180,43 +235,20 @@ export function ActivityOutcomeGrid({
               const current = draft[row.enrollmentId];
               const isChanged = changed.some((candidate) => candidate.enrollmentId === row.enrollmentId);
               return (
-                <li key={row.enrollmentId} className={`grid gap-3 py-3 sm:grid-cols-[minmax(0,1fr)_13rem_minmax(0,1fr)] sm:items-start ${isChanged ? "rounded-xl bg-secondary/5 px-3" : ""}`}>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-bold text-primary">{row.name}</span>
-                      {row.outcome ? (
-                        <Badge tone="success">{labelFor(row.outcome)}</Badge>
-                      ) : (
-                        <Badge tone="neutral">بدون نتیجه</Badge>
-                      )}
+                <li key={row.enrollmentId} className={`py-4 ${isChanged ? "rounded-xl bg-secondary/5 px-3" : ""}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-bold text-primary">{row.name}</span>
+                        <Badge tone={hasResult(row) ? "success" : "neutral"}>{resultLabel(row, shape)}</Badge>
+                      </div>
+                      <p className="mt-1 text-xs text-muted">
+                        {row.code}
+                        {row.recordedByName ? <> · ثبت: {row.recordedByName}</> : null}
+                        {row.updatedByName && row.updatedByName !== row.recordedByName ? <> · آخرین ویرایش: {row.updatedByName}</> : null}
+                      </p>
                     </div>
-                    <p className="mt-1 text-xs text-muted">
-                      {row.code}
-                      {row.recordedByName ? <> · ثبت: {row.recordedByName}</> : null}
-                      {row.updatedByName && row.updatedByName !== row.recordedByName ? <> · آخرین ویرایش: {row.updatedByName}</> : null}
-                    </p>
-                  </div>
-
-                  <SearchPicker
-                    label={`نتیجه‌ی ${row.name}`}
-                    value={current?.outcome ?? ""}
-                    onChange={(value) => setOutcome(row.enrollmentId, value)}
-                    disabled={!writable}
-                    allLabel="بدون نتیجه"
-                    options={ACTIVITY_OUTCOME_CODES.map((code) => ({ value: code, label: ACTIVITY_OUTCOME_LABELS[code] }))}
-                  />
-
-                  <div className="flex items-start gap-2">
-                    <Input
-                      value={current?.note ?? ""}
-                      onChange={(event) => setNote(row.enrollmentId, event.target.value)}
-                      placeholder="یادداشت (اختیاری)"
-                      aria-label={`یادداشت ${row.name}`}
-                      disabled={!writable}
-                      maxLength={500}
-                      className="min-h-9 text-xs"
-                    />
-                    {writable && row.outcome ? (
+                    {writable && hasResult(row) ? (
                       <button
                         type="button"
                         onClick={() => remove(row.enrollmentId)}
@@ -226,6 +258,49 @@ export function ActivityOutcomeGrid({
                         حذف
                       </button>
                     ) : null}
+                  </div>
+
+                  {shape === "SCORE" ? (
+                    <ScoreControl
+                      value={current?.score ?? ""}
+                      disabled={!writable}
+                      onChange={(value) => setScore(row.enrollmentId, value)}
+                      studentName={row.name}
+                    />
+                  ) : (
+                    <div role="group" aria-label={`نتیجه‌ی ${row.name}`} className="mt-3 grid gap-2" style={{ gridTemplateColumns: `repeat(${codes.length}, minmax(0, 1fr))` }}>
+                      {codes.map((code) => {
+                        const selected = current?.outcome === code;
+                        return (
+                          <button
+                            key={code}
+                            type="button"
+                            disabled={!writable}
+                            aria-pressed={selected}
+                            onClick={() => setOutcome(row.enrollmentId, code)}
+                            className={`min-h-11 rounded-xl border px-2 text-xs font-bold transition-colors ${
+                              selected
+                                ? "border-primary bg-primary text-white"
+                                : "border-border bg-surface text-primary hover:border-secondary hover:text-secondary"
+                            } disabled:opacity-50`}
+                          >
+                            {ACTIVITY_OUTCOME_LABELS[code]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="mt-3">
+                    <Input
+                      value={current?.note ?? ""}
+                      onChange={(event) => setNote(row.enrollmentId, event.target.value)}
+                      placeholder="یادداشت (اختیاری)"
+                      aria-label={`یادداشت ${row.name}`}
+                      disabled={!writable}
+                      maxLength={500}
+                      className="min-h-9 text-xs"
+                    />
                   </div>
                 </li>
               );
@@ -253,6 +328,63 @@ export function ActivityOutcomeGrid({
   );
 }
 
-function labelFor(code: string) {
-  return ACTIVITY_OUTCOME_LABELS[code as ActivityOutcome] ?? code;
+/**
+ * A 0–20 score, chosen with a slider.
+ *
+ * A range input rather than a number field, because the amendment asks for score entry
+ * without typing and this is the control a thumb can use on a phone. It is deliberately
+ * sized tall (`h-11`) so the touch target meets the same 44px floor the rest of the
+ * interface uses, and the chosen value is echoed in large type beside it so a mis-drag is
+ * visible without reading the thumb position.
+ *
+ * Half points come free: the slider's own `step` produces them, and the number beside it
+ * shows the value exactly as it will be stored.
+ */
+function ScoreControl({
+  value,
+  disabled,
+  onChange,
+  studentName,
+}: {
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+  studentName: string;
+}) {
+  const numeric = value === "" ? null : Number(value);
+  const band = numeric === null ? null : scoreBand(numeric);
+  return (
+    <div className="mt-3 flex items-center gap-3">
+      <input
+        type="range"
+        min={SCORE_MIN}
+        max={SCORE_MAX}
+        step={SCORE_STEP}
+        value={value === "" ? SCORE_MIN : value}
+        disabled={disabled}
+        aria-label={`نمره‌ی ${studentName}`}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-11 w-full flex-1 accent-[color:var(--color-secondary)] disabled:opacity-50"
+      />
+      <span
+        className={`min-w-12 shrink-0 rounded-xl border px-2 py-1 text-center text-base font-black tabular-nums ${
+          numeric === null
+            ? "border-border text-muted"
+            : band === "low"
+              ? "border-danger/30 bg-danger/10 text-danger"
+              : band === "middle"
+                ? "border-warning/30 bg-warning/10 text-[#8b5a08]"
+                : "border-success/30 bg-success/10 text-success"
+        }`}
+      >
+        {numeric === null ? "—" : toPersianDigits(formatScore(numeric))}
+      </span>
+    </div>
+  );
+}
+
+function resultLabel(row: OutcomeStudent, shape: "PARTICIPATION" | "QUALITY" | "SCORE") {
+  if (row.score !== null) return `نمره ${toPersianDigits(formatScore(Number(row.score)))}`;
+  if (row.outcome) return ACTIVITY_OUTCOME_LABELS[row.outcome as ActivityOutcome] ?? row.outcome;
+  return shape === "SCORE" ? "بدون نمره" : "بدون نتیجه";
 }

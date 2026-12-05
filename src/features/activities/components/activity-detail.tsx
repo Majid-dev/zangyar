@@ -122,7 +122,7 @@ export function ActivityDetail({
               </p>
             ) : null}
             {!activity.canManage ? (
-              <p className="mt-4 text-xs leading-6 text-muted">این فعالیت را دبیر دیگری ثبت کرده است؛ ویرایش و بایگانی آن با ثبت‌کننده یا مدیر مدرسه است.</p>
+              <p className="mt-4 text-xs leading-6 text-muted">ثبت و ویرایش فعالیت با دبیر است؛ ویرایش و بایگانی این فعالیت فقط با ثبت‌کننده‌ی آن ممکن است.</p>
             ) : null}
           </>
         ) : (

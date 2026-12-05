@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, avg, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 
 import { type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
@@ -35,11 +35,12 @@ type Db = ReturnType<typeof getDb>;
  * percentage its own way would eventually disagree with `/reports`, and neither figure
  * would be wrong in a way anyone could see.
  *
- * Activity figures are counts only. The outcome vocabulary records *what happened* — marked,
- * answered, homework missing — and nothing in it is a grade, so this module counts
- * activities and records and deliberately produces no score, average, or performance
- * percentage. Turning "marked" into a number would be the product inventing a grading rule
- * it does not have.
+ * Activity figures are counts and, where the category is scored, the score's own average.
+ * The outcome vocabulary is still categorical — "شرکت کرد", "ضعیف" — and this module does
+ * not turn those into a performance figure. An exam is different in kind: the teacher
+ * already chose a number, so averaging exam scores reports their decision rather than
+ * inventing one. Participation and homework therefore contribute counts only, and the
+ * average is labelled as an exam average everywhere it appears.
  */
 
 export type ClassroomActivitySummary = {
@@ -51,8 +52,11 @@ export type ClassroomActivitySummary = {
   outcomeCount: number;
   /** Distinct activities in the range that hold at least one outcome. */
   activitiesWithOutcomes: number;
-  /** Outcome codes with their counts, most frequent first. */
+  /** Outcome codes with their counts, most frequent first. An exam stores no code. */
   outcomesByValue: { code: string; count: number }[];
+  /** Exam results recorded in the range, and the average of those scores. */
+  scoredCount: number;
+  scoreAverage: number | null;
 };
 
 /**
@@ -76,7 +80,7 @@ export async function countClassroomActivities(
     lt(classActivities.activityDate, input.endExclusive),
   );
 
-  const [statusRows, outcomeTotals, outcomeValues] = await Promise.all([
+  const [statusRows, outcomeTotals, outcomeValues, scoreRows] = await Promise.all([
     db.select({ status: classActivities.status, value: count() }).from(classActivities)
       .where(activityConditions)
       .groupBy(classActivities.status),
@@ -94,8 +98,15 @@ export async function countClassroomActivities(
         eq(classActivities.id, activityRecords.classActivityId),
         eq(classActivities.schoolId, context.schoolId),
       ))
-      .where(activityConditions)
+      // A scored row has no code; grouping on the null would produce a nameless bucket.
+      .where(and(activityConditions, isNotNull(activityRecords.outcome)))
       .groupBy(activityRecords.outcome),
+    db.select({ value: count(), average: avg(activityRecords.score) }).from(activityRecords)
+      .innerJoin(classActivities, and(
+        eq(classActivities.id, activityRecords.classActivityId),
+        eq(classActivities.schoolId, context.schoolId),
+      ))
+      .where(and(activityConditions, isNotNull(activityRecords.score))),
   ]);
 
   const active = Number(statusRows.find((row) => row.status === "ACTIVE")?.value ?? 0);
@@ -106,8 +117,14 @@ export async function countClassroomActivities(
     outcomeCount: Number(outcomeTotals[0]?.value ?? 0),
     activitiesWithOutcomes: Number(outcomeTotals[0]?.activities ?? 0),
     outcomesByValue: outcomeValues
-      .map((row) => ({ code: row.code, count: Number(row.value) }))
+      .flatMap((row) => row.code === null ? [] : [{ code: row.code, count: Number(row.value) }])
       .sort((left, right) => right.count - left.count || left.code.localeCompare(right.code)),
+    scoredCount: Number(scoreRows[0]?.value ?? 0),
+    // `avg` returns a numeric string from the driver; one decimal is what the interface
+    // shows and what a school means by an average.
+    scoreAverage: scoreRows[0]?.average === null || scoreRows[0]?.average === undefined
+      ? null
+      : Math.round(Number(scoreRows[0].average) * 10) / 10,
   };
 }
 
@@ -320,6 +337,8 @@ export type StudentSummary = {
     category: string;
     classroomName: string;
     outcome: string | null;
+    /** An exam's score, as stored; null for the two categorical categories. */
+    score: string | null;
     note: string | null;
   }[];
 };
@@ -502,6 +521,7 @@ async function listRecentStudentActivities(
     category: classActivities.category,
     classroomName: classrooms.name,
     outcome: activityRecords.outcome,
+    score: activityRecords.score,
     note: activityRecords.note,
   }).from(classActivities)
     .innerJoin(enrollments, and(

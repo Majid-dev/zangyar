@@ -157,7 +157,7 @@ async function enrollStudents(fixture: Awaited<ReturnType<typeof buildSchool>>) 
 
 /** A create payload with the fields the form supplies; nothing about school, year, or author. */
 function activityInput(classroomId: string, activityDate: string, title = "تمرین کلاسی"): CreateClassActivityInput {
-  return { classroomId, activityDate, category: "CLASSWORK", title };
+  return { classroomId, activityDate, category: "CLASSROOM_HOMEWORK", title };
 }
 
 describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
@@ -169,22 +169,22 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
   });
 
   it("derives the school, year, and creator from the classroom and context", async () => {
-    const created = await createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-11-21"), NOW);
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-21"), NOW);
     expect(created.schoolId).toBe(fixture.school.id);
     expect(created.academicYearId).toBe(fixture.year.id);
-    expect(created.createdByMembershipId).toBe(fixture.adminMembershipId);
+    expect(created.createdByMembershipId).toBe(fixture.teacherMembershipId);
     expect(created.status).toBe("ACTIVE");
   });
 
   it("refuses a future date, and accepts an earlier one inside the year", async () => {
-    await expect(createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-12-20"), NOW))
+    await expect(createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-12-20"), NOW))
       .rejects.toThrow(/آینده/);
-    const past = await createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-10-01"), NOW);
+    const past = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-10-01"), NOW);
     expect(past.activityDate).toBe("2026-10-01");
   });
 
   it("refuses a date outside the academic year's frozen term", async () => {
-    await expect(createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-09-01"), NOW))
+    await expect(createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-09-01"), NOW))
       .rejects.toThrow(/سال تحصیلی/);
   });
 
@@ -208,13 +208,13 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
 
   it("does not read another school's activity", async () => {
     const other = await buildSchool();
-    const created = await createClassActivityForContext(other.admin, activityInput(other.classroom.id, "2026-11-21"), NOW);
+    const created = await createClassActivityForContext(other.teacher, activityInput(other.classroom.id, "2026-11-21"), NOW);
     await expect(getActivityForContext(fixture.admin, created.id)).rejects.toThrow(/Activity not found/);
   });
 
   it("records the previous values when an activity is edited", async () => {
-    const created = await createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-11-23"), NOW);
-    const updated = await updateClassActivityForContext(fixture.admin, {
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-23"), NOW);
+    const updated = await updateClassActivityForContext(fixture.teacher, {
       ...activityInput(fixture.classroom.id, "2026-11-23"),
       classActivityId: created.id,
       title: "عنوان اصلاح‌شده",
@@ -228,35 +228,65 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
     expect(log.metadata).toMatchObject({ previous: { title: created.title } });
   });
 
-  it("refuses a teacher editing another teacher's activity", async () => {
-    const created = await createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-11-24"), NOW);
+  it("refuses a colleague editing a teacher's activity", async () => {
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-24"), NOW);
     await expect(updateClassActivityForContext(fixture.teacher, {
       ...activityInput(fixture.classroom.id, "2026-11-24"),
       classActivityId: created.id,
+      title: "ویرایش",
+    }, NOW)).resolves.toMatchObject({ title: "ویرایش" });
+
+    // A second teacher who shares no hour with this class cannot reach it at all; the
+    // creator rule is what refuses one who could.
+    await expect(updateClassActivityForContext(fixture.otherTeacher, {
+      ...activityInput(fixture.classroom.id, "2026-11-24"),
+      classActivityId: created.id,
       title: "دستکاری",
-    }, NOW)).rejects.toThrow(/creator/);
+    }, NOW)).rejects.toThrow();
+  });
+
+  it("refuses a School Admin creating, editing, archiving, or marking", async () => {
+    // ADR-077: administration is read-only over activities. Every write path is refused at
+    // the service, so hiding the buttons is not what enforces it.
+    const existing = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-29"), NOW);
+
+    await expect(createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-11-30"), NOW))
+      .rejects.toThrow();
+    await expect(updateClassActivityForContext(fixture.admin, {
+      ...activityInput(fixture.classroom.id, "2026-11-29"),
+      classActivityId: existing.id,
+      title: "دستکاری مدیر",
+    }, NOW)).rejects.toThrow();
+    await expect(setClassActivityArchivedForContext(fixture.admin, { classActivityId: existing.id, archived: true }))
+      .rejects.toThrow();
+    // The outcome refusal is the role rule, not a missing roster: any enrollment id reaches
+    // the same gate first.
+    await expect(recordActivityOutcomesForContext(fixture.admin, {
+      classActivityId: existing.id,
+      records: [{ enrollmentId: "55555555-5555-4555-8555-555555555555", outcome: "GOOD" }],
+    })).rejects.toThrow();
   });
 
   it("archives softly, hides it from the active list, and restores it", async () => {
-    const created = await createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-11-25"), NOW);
-    const archived = await setClassActivityArchivedForContext(fixture.admin, { classActivityId: created.id, archived: true });
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-25"), NOW);
+    const archived = await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: created.id, archived: true });
     expect(archived.status).toBe("ARCHIVED");
     expect(archived.archivedAt).not.toBeNull();
-    expect(archived.archivedByMembershipId).toBe(fixture.adminMembershipId);
+    expect(archived.archivedByMembershipId).toBe(fixture.teacherMembershipId);
 
     expect((await listActivitiesForContext(fixture.admin)).some((row) => row.id === created.id)).toBe(false);
     expect((await listActivitiesForContext(fixture.admin, { includeArchived: true })).some((row) => row.id === created.id)).toBe(true);
 
-    const restored = await setClassActivityArchivedForContext(fixture.admin, { classActivityId: created.id, archived: false });
+    const restored = await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: created.id, archived: false });
     expect(restored.status).toBe("ACTIVE");
     expect(restored.archivedAt).toBeNull();
     expect(restored.archivedByMembershipId).toBeNull();
   });
 
   it("refuses an edit to an archived activity", async () => {
-    const created = await createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-11-26"), NOW);
-    await setClassActivityArchivedForContext(fixture.admin, { classActivityId: created.id, archived: true });
-    await expect(updateClassActivityForContext(fixture.admin, {
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-26"), NOW);
+    await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: created.id, archived: true });
+    await expect(updateClassActivityForContext(fixture.teacher, {
       ...activityInput(fixture.classroom.id, "2026-11-26"),
       classActivityId: created.id,
       title: "ویرایش بایگانی",
@@ -264,9 +294,9 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
   });
 
   it("makes a repeated archive request a no-op", async () => {
-    const created = await createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-11-27"), NOW);
-    await setClassActivityArchivedForContext(fixture.admin, { classActivityId: created.id, archived: true });
-    const again = await setClassActivityArchivedForContext(fixture.admin, { classActivityId: created.id, archived: true });
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-27"), NOW);
+    await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: created.id, archived: true });
+    const again = await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: created.id, archived: true });
     expect(again.status).toBe("ARCHIVED");
   });
 
@@ -287,7 +317,7 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
     expect(settings?.notifyOnExcused).toBe(false);
 
     // Recording an activity changes nothing about the attendance policy either.
-    await createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-11-28"), NOW);
+    await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-28"), NOW);
     const [after] = await fixture.db.select().from(schoolSettings).where(eq(schoolSettings.schoolId, fixture.school.id));
     expect(after?.notifyOnPresent).toBe(false);
     expect(after?.notifyOnLate).toBe(false);
@@ -306,54 +336,56 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
 
   /** An active activity on a date both students' enrollment ranges can be tested against. */
   async function anActivity(activityDate = "2026-11-21") {
-    return createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, activityDate), NOW);
+    return createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, activityDate), NOW);
   }
 
   it("records an outcome for an eligible student and lists it on the roster", async () => {
     const activity = await anActivity();
-    const result = await recordActivityOutcomesForContext(fixture.admin, {
+    const result = await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED", note: "مشارکت فعال" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD", note: "مشارکت فعال" }],
     });
     expect(result.saved).toHaveLength(1);
 
     const roster = await listActivityOutcomeStudentsForContext(fixture.admin, activity.id);
     const row = roster.students.find((student) => student.enrollmentId === students.earlyEnrollmentId);
-    expect(row).toMatchObject({ outcome: "PARTICIPATED", note: "مشارکت فعال" });
+    expect(row).toMatchObject({ outcome: "GOOD", note: "مشارکت فعال" });
     expect(row?.recordedByName).toBeTruthy();
-    expect(roster.writable).toBe(true);
+    // An administrator reads the roster and may not write it.
+    expect(roster.writable).toBe(false);
+    expect((await listActivityOutcomeStudentsForContext(fixture.teacher, activity.id)).writable).toBe(true);
   });
 
   it("updates an existing outcome instead of creating a second one", async () => {
     const activity = await anActivity();
-    await recordActivityOutcomesForContext(fixture.admin, {
+    await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "HOMEWORK_MISSING" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "WEAK" }],
     });
-    await recordActivityOutcomesForContext(fixture.admin, {
+    await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "HOMEWORK_DONE" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
     });
     const rows = await fixture.db.select().from(activityRecords).where(and(
       eq(activityRecords.schoolId, fixture.school.id),
       eq(activityRecords.classActivityId, activity.id),
     ));
     expect(rows).toHaveLength(1);
-    expect(rows[0].outcome).toBe("HOMEWORK_DONE");
+    expect(rows[0].outcome).toBe("GOOD");
     // The original recorder survives a correction, and the editor is stamped.
-    expect(rows[0].recordedByMembershipId).toBe(fixture.adminMembershipId);
-    expect(rows[0].updatedByMembershipId).toBe(fixture.adminMembershipId);
+    expect(rows[0].recordedByMembershipId).toBe(fixture.teacherMembershipId);
+    expect(rows[0].updatedByMembershipId).toBe(fixture.teacherMembershipId);
   });
 
   it("writes a correction event carrying the previous value", async () => {
     const activity = await anActivity();
-    await recordActivityOutcomesForContext(fixture.admin, {
+    await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
     });
-    await recordActivityOutcomesForContext(fixture.admin, {
+    await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "NEEDS_ATTENTION", note: "نیازمند پیگیری" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "WEAK", note: "نیازمند پیگیری" }],
     });
     const logs = await fixture.db.select().from(auditLogs).where(and(
       eq(auditLogs.schoolId, fixture.school.id),
@@ -362,15 +394,15 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
     ));
     const log = logs[logs.length - 1];
     expect(log).toBeTruthy();
-    expect(log.metadata).toMatchObject({ previousOutcome: "PARTICIPATED", outcome: "NEEDS_ATTENTION" });
-    expect(log.actorMembershipId).toBe(fixture.adminMembershipId);
+    expect(log.metadata).toMatchObject({ previousOutcome: "GOOD", outcome: "WEAK" });
+    expect(log.actorMembershipId).toBe(fixture.teacherMembershipId);
   });
 
   it("refuses a student who was not yet enrolled in the class on the activity's date", async () => {
     const activity = await anActivity();
-    await expect(recordActivityOutcomesForContext(fixture.admin, {
+    await expect(recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.lateEnrollmentId, outcome: "PARTICIPATED" }],
+      records: [{ enrollmentId: students.lateEnrollmentId, outcome: "GOOD" }],
     })).rejects.toThrow(/not enrolled/);
     // Nothing was written for the eligible student either: the whole save was refused.
     const rows = await fixture.db.select().from(activityRecords).where(eq(activityRecords.classActivityId, activity.id));
@@ -381,9 +413,9 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
     const other = await buildSchool();
     const otherStudents = await enrollStudents(other);
     const activity = await anActivity();
-    await expect(recordActivityOutcomesForContext(fixture.admin, {
+    await expect(recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: otherStudents.earlyEnrollmentId, outcome: "PARTICIPATED" }],
+      records: [{ enrollmentId: otherStudents.earlyEnrollmentId, outcome: "GOOD" }],
     })).rejects.toThrow(/not enrolled/);
   });
 
@@ -391,7 +423,7 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
     const activity = await anActivity();
     await expect(recordActivityOutcomesForContext(fixture.otherTeacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
     })).rejects.toThrow();
   });
 
@@ -399,7 +431,7 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
     const activity = await anActivity();
     await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "ANSWERED_QUESTION" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
     });
     const [row] = await fixture.db.select().from(activityRecords).where(eq(activityRecords.classActivityId, activity.id));
     expect(row.recordedByMembershipId).toBe(fixture.teacherMembershipId);
@@ -407,47 +439,96 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
 
   it("refuses new and corrected outcomes on an archived activity, and keeps what was recorded", async () => {
     const activity = await anActivity();
-    await recordActivityOutcomesForContext(fixture.admin, {
+    await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
     });
-    await setClassActivityArchivedForContext(fixture.admin, { classActivityId: activity.id, archived: true });
+    await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: activity.id, archived: true });
 
-    await expect(recordActivityOutcomesForContext(fixture.admin, {
+    await expect(recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "NEEDS_ATTENTION" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "WEAK" }],
     })).rejects.toThrow(/Archived/);
 
     const roster = await listActivityOutcomeStudentsForContext(fixture.admin, activity.id);
     expect(roster.archived).toBe(true);
     expect(roster.writable).toBe(false);
-    expect(roster.students.find((student) => student.enrollmentId === students.earlyEnrollmentId)?.outcome).toBe("PARTICIPATED");
+    expect(roster.students.find((student) => student.enrollmentId === students.earlyEnrollmentId)?.outcome).toBe("GOOD");
   });
 
   it("restores an activity without duplicating or losing its outcomes", async () => {
     const activity = await anActivity();
-    await recordActivityOutcomesForContext(fixture.admin, {
+    await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "POSITIVE_PERFORMANCE" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "EXCELLENT" }],
     });
-    await setClassActivityArchivedForContext(fixture.admin, { classActivityId: activity.id, archived: true });
-    await setClassActivityArchivedForContext(fixture.admin, { classActivityId: activity.id, archived: false });
+    await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: activity.id, archived: true });
+    await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: activity.id, archived: false });
 
     const rows = await fixture.db.select().from(activityRecords).where(eq(activityRecords.classActivityId, activity.id));
     expect(rows).toHaveLength(1);
-    expect(rows[0].outcome).toBe("POSITIVE_PERFORMANCE");
+    expect(rows[0].outcome).toBe("EXCELLENT");
     const roster = await listActivityOutcomeStudentsForContext(fixture.admin, activity.id);
-    expect(roster.writable).toBe(true);
+    expect(roster.writable).toBe(false);
+  });
+
+  it("records an exam score and refuses an outcome code on the same activity", async () => {
+    const exam = await createClassActivityForContext(fixture.teacher, {
+      classroomId: fixture.classroom.id, activityDate: "2026-11-30", category: "CLASSROOM_EXAM", title: "آزمون ریاضی",
+    }, NOW);
+
+    const saved = await recordActivityOutcomesForContext(fixture.teacher, {
+      classActivityId: exam.id,
+      records: [{ enrollmentId: students.earlyEnrollmentId, score: 17.5 }],
+    });
+    expect(saved.saved[0].score).toBe("17.50");
+    expect(saved.saved[0].outcome).toBeNull();
+
+    // The stored value is the half point that was chosen, not a rounded integer.
+    const [row] = await fixture.db.select().from(activityRecords).where(eq(activityRecords.classActivityId, exam.id));
+    expect(row.score).toBe("17.50");
+    expect(row.outcome).toBeNull();
+
+    // An outcome code is refused on a scored activity, and a missing score is refused too.
+    await expect(recordActivityOutcomesForContext(fixture.teacher, {
+      classActivityId: exam.id,
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
+    })).rejects.toThrow(/نمره/);
+    await expect(recordActivityOutcomesForContext(fixture.teacher, {
+      classActivityId: exam.id,
+      records: [{ enrollmentId: students.earlyEnrollmentId }],
+    })).rejects.toThrow(/نمره/);
+  });
+
+  it("refuses a score off the half-point grid or outside 0–20", async () => {
+    const exam = await createClassActivityForContext(fixture.teacher, {
+      classroomId: fixture.classroom.id, activityDate: "2026-12-01", category: "CLASSROOM_EXAM", title: "آزمون دوم",
+    }, NOW);
+    for (const score of [-0.5, 20.5, 17.3]) {
+      await expect(recordActivityOutcomesForContext(fixture.teacher, {
+        classActivityId: exam.id,
+        records: [{ enrollmentId: students.earlyEnrollmentId, score }],
+      })).rejects.toThrow();
+    }
+    expect(await fixture.db.select().from(activityRecords).where(eq(activityRecords.classActivityId, exam.id))).toHaveLength(0);
+  });
+
+  it("refuses an outcome from another category's shape", async () => {
+    const homework = await anActivity();
+    await expect(recordActivityOutcomesForContext(fixture.teacher, {
+      classActivityId: homework.id,
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "NOT_PARTICIPATED" }],
+    })).rejects.toThrow(/هم‌خوان/);
   });
 
   it("removes one outcome and audits the value that was removed", async () => {
     const activity = await anActivity();
-    await recordActivityOutcomesForContext(fixture.admin, {
+    await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED", note: "یادداشت" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD", note: "یادداشت" }],
     });
     const [saved] = await fixture.db.select().from(activityRecords).where(eq(activityRecords.classActivityId, activity.id));
-    await removeActivityOutcomeForContext(fixture.admin, {
+    await removeActivityOutcomeForContext(fixture.teacher, {
       classActivityId: activity.id,
       enrollmentId: students.earlyEnrollmentId,
     });
@@ -460,17 +541,17 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
       eq(auditLogs.entityId, saved.id),
     ));
     expect(logs).toHaveLength(1);
-    expect(logs[0].metadata).toMatchObject({ previousOutcome: "PARTICIPATED" });
+    expect(logs[0].metadata).toMatchObject({ previousOutcome: "GOOD" });
   });
 
   it("refuses removing an outcome on an archived activity", async () => {
     const activity = await anActivity();
-    await recordActivityOutcomesForContext(fixture.admin, {
+    await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
     });
-    await setClassActivityArchivedForContext(fixture.admin, { classActivityId: activity.id, archived: true });
-    await expect(removeActivityOutcomeForContext(fixture.admin, {
+    await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: activity.id, archived: true });
+    await expect(removeActivityOutcomeForContext(fixture.teacher, {
       classActivityId: activity.id,
       enrollmentId: students.earlyEnrollmentId,
     })).rejects.toThrow(/Archived/);
@@ -478,22 +559,22 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
 
   it("refuses the same student twice in one request", async () => {
     const activity = await anActivity();
-    await expect(recordActivityOutcomesForContext(fixture.admin, {
+    await expect(recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
       records: [
-        { enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED" },
-        { enrollmentId: students.earlyEnrollmentId, outcome: "NEEDS_ATTENTION" },
+        { enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" },
+        { enrollmentId: students.earlyEnrollmentId, outcome: "WEAK" },
       ],
     })).rejects.toThrow();
   });
 
   it("writes nothing when any row of a mixed submission is ineligible", async () => {
     const activity = await anActivity();
-    await expect(recordActivityOutcomesForContext(fixture.admin, {
+    await expect(recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
       records: [
-        { enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED" },
-        { enrollmentId: students.lateEnrollmentId, outcome: "PARTICIPATED" },
+        { enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" },
+        { enrollmentId: students.lateEnrollmentId, outcome: "GOOD" },
       ],
     })).rejects.toThrow();
     const rows = await fixture.db.select().from(activityRecords).where(eq(activityRecords.classActivityId, activity.id));
@@ -503,13 +584,13 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
   it("converges two concurrent writes for the same student on one row", async () => {
     const activity = await anActivity();
     const attempts = await Promise.allSettled([
-      recordActivityOutcomesForContext(fixture.admin, {
+      recordActivityOutcomesForContext(fixture.teacher, {
         classActivityId: activity.id,
-        records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED" }],
+        records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
       }),
       recordActivityOutcomesForContext(fixture.teacher, {
         classActivityId: activity.id,
-        records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "ANSWERED_QUESTION" }],
+        records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
       }),
     ]);
     // Both may succeed (the second is a correction); the rule is that one row exists.
@@ -521,9 +602,9 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
   it("queues no outbox item when an outcome is recorded", async () => {
     const activity = await anActivity();
     const before = await countOutbox(fixture.school.id);
-    await recordActivityOutcomesForContext(fixture.admin, {
+    await recordActivityOutcomesForContext(fixture.teacher, {
       classActivityId: activity.id,
-      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "PARTICIPATED" }],
+      records: [{ enrollmentId: students.earlyEnrollmentId, outcome: "GOOD" }],
     });
     expect(await countOutbox(fixture.school.id)).toBe(before);
   });

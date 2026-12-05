@@ -4,7 +4,7 @@ import { AppPage } from "@/components/layout/app-shell";
 import { BackLink, PageHeader } from "@/components/layout/page-header";
 import { requirePageAccess } from "@/features/shell/route-access";
 import { requireActivityReadAccess } from "@/features/activities/policy.server";
-import { listActivitiesForContext, listActivityClassroomsForContext, getActivityNotificationSettingForContext } from "@/features/activities/queries";
+import { listActivitiesForContext, listActivityClassroomsForContext } from "@/features/activities/queries";
 import { ActivityCount, ActivityFilters, ActivityList } from "@/features/activities/components/activity-list";
 import { NewActivityPanel } from "@/features/activities/components/new-activity-panel";
 import { Panel, SectionHeading } from "@/components/ui/panel";
@@ -43,10 +43,9 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
   });
   const filter = parsed.success ? parsed.data : {};
 
-  const [activities, classroomOptions, notifyEnabled] = await Promise.all([
+  const [activities, classroomOptions] = await Promise.all([
     listActivitiesForContext(access.context, filter),
     listActivityClassroomsForContext(access.context),
-    getActivityNotificationSettingForContext(access.context),
   ]);
 
   // The window the form offers ends today, in the school's own timezone. The lower bound is
@@ -72,8 +71,12 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
       <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start">
         <div className="space-y-4">
           <Panel>
-            <SectionHeading title="بازه و دسته" description="فیلترها در نشانی صفحه می‌مانند و قابل اشتراک‌اند." />
-            <div className="mt-4">
+            {/* The disclosure row already names this panel on a phone, so the heading is a
+                desktop-only affordance rather than a second title. */}
+            <div className="hidden lg:block">
+              <SectionHeading title="بازه و دسته" description="فیلترها در نشانی صفحه می‌مانند و قابل اشتراک‌اند." />
+            </div>
+            <div className="mt-4 lg:mt-4">
               <ActivityFilters
                 classroomOptions={classroomOptions}
                 values={{
@@ -94,24 +97,27 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
         </div>
 
         <aside className="space-y-4 lg:sticky lg:top-6">
-          {access.context.role === "SCHOOL_ADMIN" ? (
+          {/* Only a teacher writes an activity (ADR-077), so the create panel is drawn only
+              for one. An administrator reads the class's record and administers the school;
+              they do not author lessons. */}
+          {access.context.role === "TEACHER" ? (
+            <NewActivityPanel
+              classroomOptions={classroomOptions}
+              defaultDate={businessDate}
+              minDate={minDate ?? businessDate}
+              maxDate={businessDate}
+            />
+          ) : (
             <Panel>
               <SectionHeading
-                title="اطلاع‌رسانی فعالیت‌ها"
-                description="این تنظیم مستقل از اطلاع‌رسانی حضور و غیاب است و فعلاً پیامی ارسال نمی‌کند."
+                title="فقط مطالعه"
+                description="شما همه‌ی فعالیت‌های مدرسه را می‌بینید. ثبت و ویرایش فعالیت و نتیجه با دبیران است."
               />
-              <p className="mt-3 text-sm">
-                وضعیت: <span className="font-bold text-primary">{notifyEnabled ? "فعال" : "غیرفعال"}</span>
+              <p className="mt-3 text-xs leading-6 text-muted">
+                تنظیمات اطلاع‌رسانی در صفحه‌ی <Link href="/notifications" className="font-bold text-secondary hover:underline">اطلاع‌رسانی</Link> است.
               </p>
-              <Link href="/activities/settings" className="mt-2 inline-block text-xs font-bold text-secondary hover:underline">تنظیمات اطلاع‌رسانی</Link>
             </Panel>
-          ) : null}
-          <NewActivityPanel
-            classroomOptions={classroomOptions}
-            defaultDate={businessDate}
-            minDate={minDate ?? businessDate}
-            maxDate={businessDate}
-          />
+          )}
         </aside>
       </div>
     </AppPage>

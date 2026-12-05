@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Panel, SectionHeading } from "@/components/ui/panel";
 import { ATTENDANCE_REPORT_STATUS_LABELS, type AttendanceStatusCounts } from "@/features/reports/attendance-policy";
 import type { ClassroomSummary, StudentSummary } from "@/features/reports/summary-queries";
-import { ACTIVITY_CATEGORY_LABELS, ACTIVITY_OUTCOME_LABELS, type ActivityCategory, type ActivityOutcome } from "@/features/activities/policy";
+import { ACTIVITY_CATEGORY_LABELS, ACTIVITY_OUTCOME_LABELS, formatScore, type ActivityCategory, type ActivityOutcome } from "@/features/activities/policy";
 import { formatPersianDate } from "@/lib/date";
 import { toPersianDigits } from "@/lib/jalali";
 
@@ -126,6 +126,23 @@ export function ClassroomSummaryView({
             <p className="mt-1 text-xl font-black tabular-nums text-secondary">{toPersianDigits(activities.outcomeCount)}</p>
           </div>
         </div>
+        {/* An exam already carries a number the teacher chose, so averaging it reports their
+            decision; the two categorical shapes contribute counts only and are never scored. */}
+        {activities.scoredCount > 0 ? (
+          <div className="mt-4 flex flex-wrap items-baseline gap-x-6 gap-y-2 border-t border-border pt-4">
+            <div className="flex items-baseline gap-2">
+              <span className="text-xs text-muted">میانگین نمره‌های آزمون</span>
+              <span className="tabular-nums text-lg font-black text-primary">
+                {activities.scoreAverage === null ? "—" : toPersianDigits(activities.scoreAverage.toFixed(1))}
+              </span>
+              <span className="text-xs text-muted">از ۲۰</span>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-xs text-muted">نمره‌های ثبت‌شده</span>
+              <span className="tabular-nums font-bold text-primary">{toPersianDigits(activities.scoredCount)}</span>
+            </div>
+          </div>
+        ) : null}
         {activities.outcomeCount > 0 ? (
           <dl className="mt-5 flex flex-wrap gap-x-6 gap-y-2 border-t border-border pt-4 text-sm">
             {activities.outcomesByValue.map((outcome) => (
@@ -301,7 +318,9 @@ export function StudentSummaryView({
                   </p>
                   {activity.note ? <p className="mt-1 text-xs leading-6 text-foreground/80">{activity.note}</p> : null}
                 </div>
-                {activity.outcome ? (
+                {activity.score !== null ? (
+                  <Badge tone="info">نمره {toPersianDigits(formatScore(Number(activity.score)))}</Badge>
+                ) : activity.outcome ? (
                   <Badge tone="info">{ACTIVITY_OUTCOME_LABELS[activity.outcome as ActivityOutcome] ?? activity.outcome}</Badge>
                 ) : (
                   <Badge tone="neutral">بدون نتیجه</Badge>

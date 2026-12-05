@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
+import type { ActivityOutcomeRecordInput } from "./schema";
 import {
   activityListFilterSchema,
   activityOutcomeSchema,
   activityTargetSchema,
   createClassActivitySchema,
+  activityScoreSchema,
   recordActivityOutcomesSchema,
   removeActivityOutcomeSchema,
+  resultShapeIssue,
 } from "./schema";
 
 const CLASSROOM = "11111111-1111-4111-8111-111111111111";
@@ -19,7 +22,7 @@ describe("createClassActivitySchema", () => {
     const parsed = createClassActivitySchema.parse({
       classroomId: CLASSROOM,
       activityDate: "2026-12-04",
-      category: "HOMEWORK",
+      category: "CLASSROOM_HOMEWORK",
       title: "  تکلیف ریاضی  ",
     });
     expect(parsed.title).toBe("تکلیف ریاضی");
@@ -39,7 +42,7 @@ describe("createClassActivitySchema", () => {
     expect(() => createClassActivitySchema.parse({
       classroomId: CLASSROOM,
       activityDate: "2026-12-04",
-      category: "OTHER",
+      category: "GROUP_WORK",
       title: "   ",
     })).toThrow();
   });
@@ -48,7 +51,7 @@ describe("createClassActivitySchema", () => {
     expect(() => createClassActivitySchema.parse({
       classroomId: CLASSROOM,
       activityDate: "۱۴۰۵/۰۹/۱۳",
-      category: "OTHER",
+      category: "GROUP_WORK",
       title: "فعالیت",
     })).toThrow();
   });
@@ -57,7 +60,7 @@ describe("createClassActivitySchema", () => {
     const parsed = createClassActivitySchema.parse({
       classroomId: CLASSROOM,
       activityDate: "2026-12-04",
-      category: "OTHER",
+      category: "GROUP_WORK",
       title: "فعالیت",
       schoolId: "99999999-9999-4999-8999-999999999999",
       academicYearId: "99999999-9999-4999-8999-999999999999",
@@ -74,8 +77,8 @@ describe("recordActivityOutcomesSchema", () => {
     const parsed = recordActivityOutcomesSchema.parse({
       classActivityId: ACTIVITY,
       records: [
-        { enrollmentId: ENROLLMENT_A, outcome: "HOMEWORK_DONE" },
-        { enrollmentId: ENROLLMENT_B, outcome: "HOMEWORK_MISSING", note: "بدون دفتر" },
+        { enrollmentId: ENROLLMENT_A, outcome: "GOOD" },
+        { enrollmentId: ENROLLMENT_B, outcome: "WEAK", note: "بدون دفتر" },
       ],
     });
     expect(parsed.records).toHaveLength(2);
@@ -90,8 +93,8 @@ describe("recordActivityOutcomesSchema", () => {
     expect(() => recordActivityOutcomesSchema.parse({
       classActivityId: ACTIVITY,
       records: [
-        { enrollmentId: ENROLLMENT_A, outcome: "HOMEWORK_DONE" },
-        { enrollmentId: ENROLLMENT_A, outcome: "NEEDS_ATTENTION" },
+        { enrollmentId: ENROLLMENT_A, outcome: "GOOD" },
+        { enrollmentId: ENROLLMENT_A, outcome: "NOT_PARTICIPATED" },
       ],
     })).toThrow();
   });
@@ -99,21 +102,71 @@ describe("recordActivityOutcomesSchema", () => {
   it("refuses an unknown outcome", () => {
     expect(() => recordActivityOutcomesSchema.parse({
       classActivityId: ACTIVITY,
-      records: [{ enrollmentId: ENROLLMENT_A, outcome: "EXCELLENT" }],
+      records: [{ enrollmentId: ENROLLMENT_A, outcome: "ANSWERED_QUESTION" }],
     })).toThrow();
+  });
+
+  it("carries a score for a scored category without rejecting the shape", () => {
+    const parsed = recordActivityOutcomesSchema.parse({
+      classActivityId: ACTIVITY,
+      records: [{ enrollmentId: ENROLLMENT_A, score: 17.5 }],
+    });
+    expect(parsed.records[0].score).toBe(17.5);
   });
 });
 
 describe("activityOutcomeSchema", () => {
-  it("covers exactly the six product outcomes", () => {
+  it("covers the two participation and five quality outcomes", () => {
     expect(activityOutcomeSchema.options).toEqual([
       "PARTICIPATED",
-      "ANSWERED_QUESTION",
-      "HOMEWORK_DONE",
-      "HOMEWORK_MISSING",
-      "POSITIVE_PERFORMANCE",
-      "NEEDS_ATTENTION",
+      "NOT_PARTICIPATED",
+      "EXCELLENT",
+      "GOOD",
+      "AVERAGE",
+      "WEAK",
+      "ZERO",
     ]);
+  });
+});
+
+describe("resultShapeIssue", () => {
+  // The probes deliberately include values the type forbids, because refusing them is what
+  // is under test: `resultShapeIssue` is the runtime guard behind a hand-edited request.
+  const row = (value: { outcome?: string; score?: number }) => ({ enrollmentId: ENROLLMENT_A, ...value }) as ActivityOutcomeRecordInput;
+
+  it("accepts a participation outcome on group work and a quality outcome on homework", () => {
+    expect(resultShapeIssue("GROUP_WORK", [row({ outcome: "PARTICIPATED" })])).toBeNull();
+    expect(resultShapeIssue("CLASSROOM_HOMEWORK", [row({ outcome: "WEAK" })])).toBeNull();
+  });
+
+  it("accepts a score on an exam and nothing else", () => {
+    expect(resultShapeIssue("CLASSROOM_EXAM", [row({ score: 12.5 })])).toBeNull();
+    expect(resultShapeIssue("CLASSROOM_EXAM", [row({ outcome: "GOOD" })])).toMatch(/نمره/);
+    expect(resultShapeIssue("CLASSROOM_EXAM", [row({})])).toMatch(/نمره/);
+  });
+
+  it("refuses a code that belongs to another category's shape", () => {
+    expect(resultShapeIssue("GROUP_WORK", [row({ outcome: "WEAK" })])).toMatch(/هم‌خوان/);
+    expect(resultShapeIssue("CLASSROOM_HOMEWORK", [row({ outcome: "PARTICIPATED" })])).toMatch(/هم‌خوان/);
+  });
+
+  it("refuses a score on a categorical activity, and a row with neither value", () => {
+    expect(resultShapeIssue("GROUP_WORK", [row({ score: 10 })])).toMatch(/نمره/);
+    expect(resultShapeIssue("GROUP_WORK", [row({})])).toMatch(/نتیجه/);
+  });
+});
+
+describe("activityScoreSchema", () => {
+  it("accepts every half point from 0 to 20", () => {
+    for (let score = 0; score <= 20; score += 0.5) {
+      expect(activityScoreSchema.safeParse(score).success).toBe(true);
+    }
+  });
+
+  it("refuses a value outside the range or off the step", () => {
+    expect(activityScoreSchema.safeParse(-0.5).success).toBe(false);
+    expect(activityScoreSchema.safeParse(20.5).success).toBe(false);
+    expect(activityScoreSchema.safeParse(17.3).success).toBe(false);
   });
 });
 
@@ -133,7 +186,7 @@ describe("activityListFilterSchema", () => {
       academicYearId: CLASSROOM,
       fromDate: "2026-09-23",
       toDate: "2026-12-04",
-      category: "CLASSWORK",
+      category: "CLASSROOM_HOMEWORK",
       includeArchived: true,
     });
     expect(parsed.includeArchived).toBe(true);

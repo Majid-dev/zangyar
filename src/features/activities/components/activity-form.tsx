@@ -28,6 +28,11 @@ export type ActivityClassroomOption = { id: string; name: string; code: string; 
  * The date window is the year's start through today, passed in from the server — the
  * picker enforces it for the operator, and the service enforces it again, because a
  * browser is never the boundary.
+ *
+ * The date sits above the category, each on its own full-width row. A Jalali date is a
+ * `۱۴۰۵/۰۹/۱۴` segment plus a calendar popover, and sharing a row with a second control on
+ * a phone clipped it; the order also follows the form's own logic, because the date is what
+ * bounds the choice of category's year.
  */
 export function ActivityForm({
   mode,
@@ -84,26 +89,25 @@ export function ActivityForm({
         </Field>
       ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="تاریخ فعالیت" name="activityDate" hint="امروز یا پیش‌تر">
-          <JalaliDatePicker
-            name="activityDate"
-            defaultValue={activity?.activityDate ?? defaultDate}
-            min={pickerMin}
-            max={maxDate}
-            required
-          />
-        </Field>
-        <Field label="دسته" name="category">
-          <SearchPicker
-            label="دسته فعالیت"
-            name="category"
-            defaultValue={activity?.category ?? "PARTICIPATION"}
-            required
-            options={categoryOptions}
-          />
-        </Field>
-      </div>
+      <Field label="تاریخ فعالیت" name="activityDate" hint="امروز یا پیش‌تر">
+        <JalaliDatePicker
+          name="activityDate"
+          defaultValue={activity?.activityDate ?? defaultDate}
+          min={pickerMin}
+          max={maxDate}
+          required
+        />
+      </Field>
+
+      <Field label="دسته" name="category" hint="نحوه‌ی ثبت نتیجه را تعیین می‌کند">
+        <SearchPicker
+          label="دسته فعالیت"
+          name="category"
+          defaultValue={activity?.category ?? "GROUP_WORK"}
+          required
+          options={categoryOptions}
+        />
+      </Field>
 
       <Field label="عنوان" name="title">
         <Input name="title" defaultValue={activity?.title ?? ""} maxLength={160} required placeholder="مثلاً تمرین صفحه ۴۲" />

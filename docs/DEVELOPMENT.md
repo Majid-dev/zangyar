@@ -89,9 +89,36 @@ rather than an error. The student tab is reached by clicking a student in the mo
 in a classroom summary's roster, and it lists the student's recent activities with their
 outcome.
 
-The activity-notification switch at `/activities/settings` is a single school-wide boolean.
-It records the school's decision and sends nothing yet; the four attendance notification
-flags are separate and governed by Phase 8.
+### Result entry
+
+The activity's category decides how a result is entered on its detail page:
+group work offers two one-click buttons per student, homework offers five, and an exam
+offers a 0–20 slider in half points whose value is echoed in large digits beside it. All
+three share one save model: untouched rows are not sent, and the button says how many rows
+it will write. A row whose shape does not match the category is refused by the service, so
+a hand-edited request cannot store a participation code on a homework activity.
+
+## Activity notifications
+
+The notification settings live at `/notifications`, beside the school's other decisions about
+what it tells families. The activity-notification switch is a single school-wide boolean,
+reachable by a School Admin and refused to a teacher. When it is on, recording an outcome of
+`NOT_PARTICIPATED`, `WEAK`, or `ZERO` for a student for the first time queues one SMS per
+SMS-eligible guardian in `notification_outbox` (`eventType = 'ACTIVITY'`), inside the same
+transaction that writes the outcome. The message is `زنگ‌یار: {student} — {activity}
+({category})، {Jalali date}: {outcome label}`; the teacher's note and the activity
+description are deliberately excluded.
+
+What does *not* queue a message: a correction or re-save of an existing result, the positive
+and neutral outcomes, any exam score, an archived activity, and a school with the switch off. Enabling
+the switch does not re-notify outcomes already stored. Removing an outcome withdraws its
+pending intent; if the intent was already attempted the removal is refused, because the
+message cannot be unsent.
+
+Nothing is delivered yet. The outbox item stays `PENDING` until the Phase 8 processor
+exists, so a missing or failing SMS provider cannot affect an outcome save — the write has
+already committed. The four attendance notification flags are separate, are read only by
+attendance submission, and are not touched by anything on this path.
 
 ## Platform Admin in local development
 

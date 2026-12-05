@@ -99,15 +99,17 @@ A school-owned contact record associated with one or more students. A guardian m
 ### Classroom activities
 
 - Create classroom activities with a date, category, title, and description.
-- Offer a fixed product vocabulary of categories — participation, classwork, homework, behavior, assessment, and other — rather than a school-managed catalog.
+- Offer a fixed product vocabulary of three categories — group work, classroom homework, and classroom exam — rather than a school-managed catalog.
+- Match each category to its own result entry: a one-click «شرکت کرد / شرکت نکرد» for group work, a one-click «عالی / خوب / متوسط / ضعیف / صفر» for homework, and a 0–20 slider in half points for an exam. No dropdowns or multi-step pickers for a class roster.
 - Record one outcome per student per activity, drawn from the fixed vocabulary, with an optional note; correcting a saved outcome updates it rather than adding another.
 - Mark only students whose enrollment in the activity's classroom was effective on the activity's date.
 - Remove a mis-marked student's outcome as an audited correction.
 - Support outcomes such as participated, answered a question, completed homework, did not complete homework, positive performance, and needs attention.
 - Date an activity today or earlier inside the academic year; refuse a future date.
-- Let a teacher record activities only in classrooms they teach, and edit or archive only their own; let a School Admin manage any of the school's activities.
+- Let a teacher record activities only in classrooms they teach, and edit or archive only their own. A School Admin reads every activity in the school and creates, archives, or marks none — enforced in the services, not only by hiding controls.
 - Archive softly and reversibly: keep every record, hide archived activities from the active list, and refuse edits while archived.
 - Keep activity notification behavior configurable through one school-wide switch, separate from and independent of attendance notifications, and never send a message merely because an activity was recorded.
+- Notify guardians when an attention-worthy result is first recorded — «شرکت نکرد», «ضعیف», or «صفر» — one message per eligible guardian, composed from the student, activity, category, date, and outcome, and never repeated for a later correction. Positive and neutral outcomes send nothing.
 
 ### Notifications
 
@@ -220,6 +222,6 @@ A school-owned contact record associated with one or more students. A guardian m
 
 The following items are intentionally deferred and do not block the initial schema:
 
-- Whether activity events should later be added to the configurable notification policy; the initial policy covers attendance events only.
+- Whether activity outcomes should later gain per-outcome or per-category notification settings; the initial policy is one school-wide switch with a fixed alerting outcome set (ADR-076).
 - Formal guardian-consent workflow and detailed regulatory retention requirements.
 - Whether the attendance correction policy should later add a finalization or historical correction window.

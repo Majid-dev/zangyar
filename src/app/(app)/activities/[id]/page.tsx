@@ -8,6 +8,7 @@ import { getActivityForContext, listActivityOutcomeStudentsForContext } from "@/
 import { getSchoolBusinessDate } from "@/lib/date";
 import { ActivityDetail } from "@/features/activities/components/activity-detail";
 import { ActivityOutcomeGrid } from "@/features/activities/components/activity-outcome-grid";
+import type { ActivityCategory } from "@/features/activities/policy";
 
 /**
  * One activity.
@@ -63,6 +64,7 @@ export default async function ActivityDetailPage({ params }: { params: Promise<{
 
         <ActivityOutcomeGrid
           classActivityId={activity.id}
+          category={activity.category as ActivityCategory}
           students={outcomes.students}
           writable={outcomes.writable}
           archived={outcomes.archived}

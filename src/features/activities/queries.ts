@@ -19,6 +19,7 @@ import {
 import { teacherClassroomAccessCondition } from "@/features/scheduling/policy";
 import { isOperationalSchool } from "@/features/schools/policy";
 
+import { canManageActivity, canRecordActivityOutcomes } from "./policy";
 import { requireActivityReadAccess, resolveActivityForContext } from "./policy.server";
 import { activityListFilterSchema, type ActivityListFilter } from "./schema";
 
@@ -163,7 +164,7 @@ export async function listActivitiesForContext(
     archivedAt: activity.archivedAt?.toISOString() ?? null,
     // The same rule the service refuses with, read for the row so the interface can hide a
     // control it would only be refused for. Presentation only: the service is the guard.
-    canManage: context.role === "SCHOOL_ADMIN" || activity.createdByMembershipId === context.membershipId,
+    canManage: canManageActivity({ role: context.role, membershipId: context.membershipId, createdByMembershipId: activity.createdByMembershipId }),
   }));
 }
 
@@ -216,7 +217,7 @@ export async function getActivityForContext(context: ActiveSchoolMembership, cla
     yearStartDate: row.yearStartDate,
     yearEndDate: row.yearEndDate,
     creatorName: row.creatorName,
-    canManage: context.role === "SCHOOL_ADMIN" || row.activity.createdByMembershipId === context.membershipId,
+    canManage: canManageActivity({ role: context.role, membershipId: context.membershipId, createdByMembershipId: row.activity.createdByMembershipId }),
   };
 }
 
@@ -264,13 +265,19 @@ export async function listActivityOutcomeStudentsForContext(
 
   return {
     archived: activity.status === "ARCHIVED",
-    writable: activity.status === "ACTIVE" && isOperationalSchool(context.school.status),
+    // Writing a result is a teacher's work (ADR-077), so an administrator reading the same
+    // page gets a read-only grid rather than buttons the service would refuse.
+    writable: activity.status === "ACTIVE"
+      && isOperationalSchool(context.school.status)
+      && canRecordActivityOutcomes({ role: context.role }),
+    category: activity.category,
     students: rows.map(({ student, enrollment, record }) => ({
       studentId: student.id,
       enrollmentId: enrollment.id,
       name: `${student.firstName} ${student.lastName}`,
       code: enrollment.admissionNumber,
       outcome: record?.outcome ?? null,
+      score: record?.score ?? null,
       note: record?.note ?? null,
       recordedByName: record ? names.get(record.recordedByMembershipId) ?? null : null,
       updatedByName: record?.updatedByMembershipId ? names.get(record.updatedByMembershipId) ?? null : null,

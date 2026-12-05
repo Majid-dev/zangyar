@@ -16,7 +16,15 @@ import type { ActivityListRow } from "@/features/activities/queries";
 import { formatPersianDateShort } from "@/lib/date";
 import { toPersianDigits } from "@/lib/jalali";
 
-/** The filter bar: class, category, and a date range, all held in the URL. */
+/**
+ * The filter bar: class, category, and a date range, all held in the URL.
+ *
+ * On a phone the panel is collapsed by default and opens from one control, because five
+ * fields above a list push the list itself off the screen — the thing the reader came for.
+ * Desktop is unchanged: the fields are always visible, and the disclosure control is hidden
+ * there. The collapsed state is presentation only; the URL still carries any applied filter,
+ * so a shared link renders the narrowed list whether or not the panel is open.
+ */
 export function ActivityFilters({
   classroomOptions,
   values,
@@ -34,6 +42,9 @@ export function ActivityFilters({
   const [includeArchived, setIncludeArchived] = useState(Boolean(values.includeArchived));
 
   const anySet = Boolean(classroomId || category || fromDate || toDate || includeArchived);
+  // Closed on a phone by default. `lg` and up ignores this entirely, so a desktop reader
+  // never has to open a panel that is already open.
+  const [openOnMobile, setOpenOnMobile] = useState(false);
 
   function apply() {
     const next = new URLSearchParams(searchParams.toString());
@@ -62,7 +73,27 @@ export function ActivityFilters({
   }
 
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+    <div>
+      <div className="flex items-center justify-between gap-3 lg:hidden">
+        <p className="text-xs font-bold text-primary">
+          جستجو و فیلتر
+          {anySet ? <span className="ms-2 font-normal text-muted">({toPersianDigits(
+            [classroomId, category, fromDate, toDate].filter(Boolean).length + (includeArchived ? 1 : 0),
+          )} فیلتر فعال)</span> : null}
+        </p>
+        <button
+          type="button"
+          onClick={() => setOpenOnMobile((value) => !value)}
+          aria-expanded={openOnMobile}
+          aria-controls="activity-filters"
+          className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-border px-3 text-xs font-bold text-primary"
+        >
+          {openOnMobile ? "بستن" : "نمایش"}
+          <span aria-hidden="true" className={`transition-transform ${openOnMobile ? "rotate-180" : ""}`}>▾</span>
+        </button>
+      </div>
+
+      <div id="activity-filters" className={`${openOnMobile ? "mt-3 grid" : "hidden"} gap-3 sm:grid-cols-2 lg:mt-0 lg:grid lg:grid-cols-5 lg:items-end`}>
       <Field label="کلاس">
         <SearchPicker
           label="کلاس"
@@ -110,6 +141,7 @@ export function ActivityFilters({
         />
         نمایش فعالیت‌های بایگانی‌شده
       </label>
+      </div>
     </div>
   );
 }

@@ -9,7 +9,7 @@ import { getSchoolBusinessDate } from "@/lib/date";
 import { classActivities, schoolSettings } from "@/lib/db/schema";
 import { isOperationalSchool } from "@/features/schools/policy";
 
-import { activityDateBlocker, isActivityEditable } from "./policy";
+import { activityDateBlocker, canRecordActivityOutcomes, isActivityEditable } from "./policy";
 import {
   activityTargetSchema,
   createClassActivitySchema,
@@ -38,6 +38,20 @@ type ActivityTransaction = Parameters<Parameters<ReturnType<typeof getDb>["trans
  * beginning up to and including today. Recording yesterday's lesson this morning is the
  * ordinary case, not an exception.
  */
+/**
+ * Whether this actor may author an activity.
+ *
+ * Teachers only (ADR-077). A School Admin administers the school — people, classes,
+ * calendar, settings — and reads every activity in it, but authoring a lesson record is the
+ * teacher's own work. Stated as a refusal rather than a boolean so the service cannot
+ * silently proceed.
+ */
+function assertCanAuthorActivity(context: ActiveSchoolMembership) {
+  if (!canRecordActivityOutcomes({ role: context.role })) {
+    throw new Error("Only a teacher may create an activity.");
+  }
+}
+
 function assertActivityDateAllowed(
   context: ActiveSchoolMembership,
   input: { activityDate: string; yearStartDate: string; yearEndDate: string },
@@ -87,6 +101,7 @@ export async function createClassActivityForContext(
 ) {
   const input = createClassActivitySchema.parse(rawInput);
   const now = nowOption ?? new Date();
+  assertCanAuthorActivity(context);
   if (!isOperationalSchool(context.school.status)) throw new Error("School is not operational.");
 
   return getDb().transaction(async (tx) => {

@@ -7,6 +7,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -1077,7 +1078,15 @@ export const activityRecords = pgTable("activity_records", {
   classActivityId: uuid("class_activity_id").notNull(),
   enrollmentId: uuid("enrollment_id").notNull(),
   classroomId: uuid("classroom_id").notNull(),
-  outcome: varchar("outcome", { length: 64 }).notNull(),
+  // The result. A participation or quality activity stores its outcome code here; an exam
+  // stores `score` and leaves this null. The pair is held to the activity's own category by
+  // the service, because the category lives on the parent row and a check constraint cannot
+  // read across tables — so the columns are nullable and the rule is stated in one function.
+  outcome: varchar("outcome", { length: 64 }),
+  // An exam score, 0 to 20 in half points. `numeric(4,2)` holds every value the slider can
+  // produce exactly (20.00 is four digits), and the scale leaves room for a finer step later
+  // without a type change.
+  score: numeric("score", { precision: 4, scale: 2 }),
   note: text("note"),
   // Who recorded this outcome first. A later correction does not overwrite it, for the
   // same reason attendance keeps its first recorder: "who marked this" and "who last
@@ -1114,6 +1123,10 @@ export const activityRecords = pgTable("activity_records", {
     foreignColumns: [schoolMemberships.schoolId, schoolMemberships.id],
     name: "activity_records_school_editor_membership_fk",
   }).onDelete("restrict"),
+  // The score's own bound. The pairing of a result with its category is deliberately *not*
+  // stated here: the category lives on `class_activities`, and a table check cannot read
+  // across tables — `resultShapeIssue` holds that rule under the tenant instead.
+  check("activity_records_score_range_check", sql`${table.score} is null or (${table.score} >= 0 and ${table.score} <= 20)`),
   index("activity_records_school_activity_idx").on(table.schoolId, table.classActivityId),
   index("activity_records_school_enrollment_idx").on(table.schoolId, table.enrollmentId),
 ]);

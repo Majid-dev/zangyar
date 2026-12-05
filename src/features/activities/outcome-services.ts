@@ -1,18 +1,20 @@
 import "server-only";
 
-import { and, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lte, ne, or } from "drizzle-orm";
 
 import { writeAuditEvent } from "@/lib/audit";
 import { type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
-import { activityRecords, enrollments, students } from "@/lib/db/schema";
+import { activityRecords, enrollments, notificationOutbox, students } from "@/lib/db/schema";
 import { isOperationalSchool } from "@/features/schools/policy";
 
-import { acceptsActivityOutcomes, canRecordActivityOutcomes } from "./policy";
+import { acceptsActivityOutcomes, canRecordActivityOutcomes, type ActivityCategory, type ActivityOutcome } from "./policy";
+import { activityOutcomeStudentName, queueActivityOutcomeNotification } from "./notification-services";
 import { resolveActivityForContext, requireActivityWriteAccess } from "./policy.server";
 import {
   recordActivityOutcomesSchema,
   removeActivityOutcomeSchema,
+  resultShapeIssue,
   type RecordActivityOutcomesInput,
 } from "./schema";
 
@@ -28,7 +30,7 @@ type OutcomeTransaction = Parameters<Parameters<ReturnType<typeof getDb>["transa
  */
 function assertCanMark(context: ActiveSchoolMembership) {
   if (!isOperationalSchool(context.school.status)) throw new Error("School is not operational.");
-  if (!canRecordActivityOutcomes({ role: context.role })) throw new Error("Only a school member may record activity outcomes.");
+  if (!canRecordActivityOutcomes({ role: context.role })) throw new Error("Only a teacher may record or correct activity results.");
 }
 
 /**
@@ -72,6 +74,11 @@ export async function recordActivityOutcomesForContext(
     // Archiving freezes the marking. Checked before the roster so an archived activity is
     // refused with a sentence about the archive rather than about a student.
     if (!acceptsActivityOutcomes(activity.status)) throw new Error("Archived activities cannot be changed.");
+    // The category decides whether a row carries an outcome code or a score, so it is
+    // checked against the activity that was just read under the tenant rather than against
+    // anything the request supplied.
+    const shapeIssue = resultShapeIssue(activity.category as ActivityCategory, input.records);
+    if (shapeIssue) throw new Error(shapeIssue);
 
     const requestedEnrollmentIds = input.records.map((record) => record.enrollmentId);
     const eligible = await listEligibleEnrollments(tx, context, {
@@ -103,14 +110,22 @@ export async function recordActivityOutcomesForContext(
     for (const record of input.records) {
       const previous = existingByEnrollment.get(record.enrollmentId);
       const note = record.note ?? null;
-      const changed = !previous || previous.outcome !== record.outcome || (previous.note ?? null) !== note;
+      const outcome = record.outcome ?? null;
+      // Numeric columns come back as strings from the driver, so the comparison is made on
+      // the normalized decimal rather than on whatever representation arrived.
+      const score = record.score === null || record.score === undefined ? null : record.score.toFixed(2);
+      const changed = !previous
+        || (previous.outcome ?? null) !== outcome
+        || (previous.score ?? null) !== score
+        || (previous.note ?? null) !== note;
 
       const [savedRecord] = await tx.insert(activityRecords).values({
         schoolId: context.schoolId,
         classActivityId: activity.id,
         enrollmentId: record.enrollmentId,
         classroomId: classroom.id,
-        outcome: record.outcome,
+        outcome,
+        score,
         note,
         recordedByMembershipId: context.membershipId,
         updatedByMembershipId: context.membershipId,
@@ -119,14 +134,34 @@ export async function recordActivityOutcomesForContext(
         // `recordedByMembershipId` is absent on purpose: it names whoever marked the
         // student first, and a correction — by a colleague or an administrator — must not
         // erase that. The editor is stamped so the row itself shows it has moved.
-        set: { outcome: record.outcome, note, updatedByMembershipId: context.membershipId, updatedAt: new Date() },
+        set: { outcome, score, note, updatedByMembershipId: context.membershipId, updatedAt: new Date() },
       }).returning();
 
       saved.push({
         enrollmentId: savedRecord.enrollmentId,
         outcome: savedRecord.outcome,
+        score: savedRecord.score,
         note: savedRecord.note,
       });
+
+      // Queued before the audit event, and only for a first record. The policy decides
+      // whether this particular first result is worth a message — a scored record never is
+      // — and is silent when the answer is no. Outside the `changed` branch on purpose: a
+      // first record is always `changed`, but stating the condition separately keeps
+      // "should this notify" in the policy module rather than folded into the audit rule.
+      if (!previous) {
+        const studentName = nameByEnrollment.get(record.enrollmentId) ?? (await activityOutcomeStudentName(tx, context, record.enrollmentId));
+        if (studentName) {
+          await queueActivityOutcomeNotification(tx, context, {
+            activityRecordId: savedRecord.id,
+            outcome: (savedRecord.outcome as ActivityOutcome | null) ?? null,
+            previousOutcome: null,
+            previousScore: null,
+            activity,
+            studentName,
+          });
+        }
+      }
 
       if (changed) {
         await writeAuditEvent(tx, {
@@ -144,8 +179,10 @@ export async function recordActivityOutcomesForContext(
             // Present on a correction, absent on a first record, so the log can tell the
             // two apart without reading a null as "no change".
             previousOutcome: previous?.outcome ?? null,
+            previousScore: previous?.score ?? null,
             previousNote: previous?.note ?? null,
-            outcome: record.outcome,
+            outcome,
+            score,
             note,
             recordedByMembershipId: previous?.recordedByMembershipId ?? context.membershipId,
           },
@@ -165,7 +202,9 @@ export async function recordActivityOutcomesForContext(
  *
  * Refused on an archived activity for the same reason a write is, and refused for an
  * enrollment that is not in the activity's classroom, so the operation cannot reach a
- * student who was never on the activity by guessing an id.
+ * student who was never on the activity by guessing an id. A pending notification intent
+ * for the outcome is withdrawn with it; one that has already been attempted refuses the
+ * removal, because a message a family received cannot be unsent by deleting a row.
  */
 export async function removeActivityOutcome(options: {
   headers: Headers;
@@ -193,6 +232,32 @@ export async function removeActivityOutcomeForContext(
     });
     if (!eligible.has(input.enrollmentId)) throw new Error("Student is not in the activity's classroom on its date.");
 
+    const [existing] = await tx.select({ id: activityRecords.id }).from(activityRecords).where(and(
+      eq(activityRecords.schoolId, context.schoolId),
+      eq(activityRecords.classActivityId, activity.id),
+      eq(activityRecords.enrollmentId, input.enrollmentId),
+    )).limit(1);
+    if (!existing) throw new Error("Activity outcome not found.");
+
+    // A notification intent points at the record by foreign key, so the record cannot be
+    // deleted while one exists. An undelivered intent is withdrawn instead of blocking the
+    // correction — nothing was sent, so there is no delivery history to keep — while an
+    // intent that has already been attempted stays put and refuses the removal, because
+    // retracting a message a family received is not something deleting a row can do.
+    const [delivered] = await tx.select({ id: notificationOutbox.id }).from(notificationOutbox).where(and(
+      eq(notificationOutbox.schoolId, context.schoolId),
+      eq(notificationOutbox.activityRecordId, existing.id),
+      ne(notificationOutbox.status, "PENDING"),
+    )).limit(1);
+    if (delivered) {
+      throw new Error("This student's family has already been notified about this outcome; it cannot be removed.");
+    }
+    await tx.delete(notificationOutbox).where(and(
+      eq(notificationOutbox.schoolId, context.schoolId),
+      eq(notificationOutbox.activityRecordId, existing.id),
+      eq(notificationOutbox.status, "PENDING"),
+    ));
+
     const [removed] = await tx.delete(activityRecords).where(and(
       eq(activityRecords.schoolId, context.schoolId),
       eq(activityRecords.classActivityId, activity.id),
@@ -214,6 +279,7 @@ export async function removeActivityOutcomeForContext(
         enrollmentId: input.enrollmentId,
         studentName: name,
         previousOutcome: removed.outcome,
+        previousScore: removed.score,
         previousNote: removed.note,
         recordedByMembershipId: removed.recordedByMembershipId,
       },
@@ -264,4 +330,4 @@ async function enrollmentNames(
 }
 
 /** What the client learns about a save: the rows it actually stored, and nothing else. */
-export type ActivityOutcomeSavedRow = { enrollmentId: string; outcome: string; note: string | null };
+export type ActivityOutcomeSavedRow = { enrollmentId: string; outcome: string | null; score: string | null; note: string | null };

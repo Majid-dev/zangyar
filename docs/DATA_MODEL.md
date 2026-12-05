@@ -150,7 +150,7 @@ This table is deliberately not Better Auth's `verification`: that table has no p
 
 Store the school-level attendance notification policy in the one-to-one school settings record. The initial policy should expose one admin-configurable boolean per attendance status: `notifyOnPresent`, `notifyOnAbsent`, `notifyOnLate`, and `notifyOnExcused`. Attendance submission reads this policy and snapshots the selected decision into each outbox item.
 
-Activity notifications are a separate school-wide switch, `notifyOnActivity`, one boolean for the whole school and never per category. Activity recording never reads the four attendance columns, and attendance submission never reads `notifyOnActivity`; enabling one cannot turn the other on, and recording an activity sends no message on its own. The switch only gates the outbox intent a later outcome workflow will write.
+Activity notifications are a separate school-wide switch, `notifyOnActivity`, one boolean for the whole school and never per category. Activity recording never reads the four attendance columns, and attendance submission never reads `notifyOnActivity`; enabling one cannot turn the other on, and recording an activity — as opposed to an outcome — sends no message at all. The switch gates the outbox intent a first record of an attention-worthy outcome writes: `HOMEWORK_MISSING` and `NEEDS_ATTENTION` queue one `ACTIVITY` item per SMS-eligible guardian, keyed `activity:{activityRecordId}:{guardianId}`, with `policy_decision` snapshotted. A correction or re-save queues nothing, and removing an outcome withdraws its pending item while an already-attempted item refuses the removal. Nothing is delivered here; claiming, retries, and `notification_logs` are Phase 8 (ADR-076).
 
 ### `school_academic_years`
 
@@ -240,6 +240,8 @@ References school, session, enrollment, and classroom. Recommended unique `(scho
 
 Activities reference school, classroom, academic year, date, category, title, description, and creator. Activity records reference the same-school activity and enrollment. Recommended unique `(schoolId, classActivityId, enrollmentId)`.
 
+There are three categories and each has its own result shape. `GROUP_WORK` stores `PARTICIPATED` or `NOT_PARTICIPATED`; `CLASSROOM_HOMEWORK` stores `EXCELLENT`, `GOOD`, `AVERAGE`, `WEAK`, or `ZERO`; `CLASSROOM_EXAM` stores `score numeric(4,2)` — 0 to 20 in half points — and no outcome code. `activity_records.outcome` is therefore nullable and `score` sits beside it; the pairing is checked by the service against the activity's category, because the category lives on the parent row and a table check cannot read across tables.
+
 `category` and `outcome` are plain `varchar` columns holding **codes** from a fixed product vocabulary (`src/features/activities/policy.ts`): six categories (`PARTICIPATION`, `CLASSWORK`, `HOMEWORK`, `BEHAVIOR`, `ASSESSMENT`, `OTHER`) and six outcomes (`PARTICIPATED`, `ANSWERED_QUESTION`, `HOMEWORK_DONE`, `HOMEWORK_MISSING`, `POSITIVE_PERFORMANCE`, `NEEDS_ATTENTION`). Persian labels live in that module and are never stored, so a wording change never rewrites history. The vocabulary is closed at the schema boundary — a client cannot send a value outside it — but the columns are not database-enumerated, so a future school-managed catalog can replace the list without migrating stored rows.
 
 An activity's academic year is derived from its classroom (the composite foreign key already pins the pair), never accepted from the client; nor are the school or the creator. Its date must fall inside the year's frozen `[originalStartDate, originalEndDate)` term and must not be in the future relative to the school's business date — there is no same-day-only rule, because an activity has no bell or submission window.
@@ -252,7 +254,7 @@ An outcome's eligibility is date-effective: the enrollment must satisfy `startDa
 
 ### `notification_outbox`
 
-Include school, event type, source attendance/activity reference, guardian reference, recipient mobile snapshot, message snapshot, notification-policy decision/snapshot, idempotency key, status, attempt count, next-attempt timestamp, error details, and processing timestamps. Phase 6 creates one pending attendance intent per eligible active SMS guardian in the same transaction as the attendance record; disabled policy statuses and ineligible guardians create no row. Same-status resubmission uses a deterministic key scoped to school, attendance record, guardian, and resulting status. School Admins configure attendance event triggers in school settings. For the MVP, prefer concrete source foreign keys for attendance notifications over a generic polymorphic reference. Unique `(schoolId, idempotencyKey)`.
+Include school, event type, source attendance/activity reference, guardian reference, recipient mobile snapshot, message snapshot, notification-policy decision/snapshot, idempotency key, status, attempt count, next-attempt timestamp, error details, and processing timestamps. Phase 6 creates one pending attendance intent per eligible active SMS guardian in the same transaction as the attendance record; disabled policy statuses and ineligible guardians create no row. Phase 7.5 creates one `ACTIVITY` intent per eligible active SMS guardian in the same transaction as a *first* outcome of `NOT_PARTICIPATED`, `WEAK`, or `ZERO` (a scored exam record never notifies), keyed `activity:{activityRecordId}:{guardianId}` and holding `activity_record_id` with `attendance_record_id` null (the `notification_outbox_source_check` enforces the pair); a correction creates no row (ADR-076). Same-status resubmission uses a deterministic key scoped to school, attendance record, guardian, and resulting status. School Admins configure attendance event triggers in school settings. For the MVP, prefer concrete source foreign keys for attendance notifications over a generic polymorphic reference. Unique `(schoolId, idempotencyKey)`.
 
 ### `notification_logs`
 
@@ -374,7 +376,7 @@ audit_logs(actor_user_id, occurred_at)
 - A school participates in a global year through `school_academic_years`, which is the row every school-owned academic foreign key references and which carries the school's own lifecycle (`NOT_ACTIVATED`/`ACTIVE`/`REGISTRATION_CLOSED`/`CLOSED`) and an immutable snapshot of its original dates.
 - A school membership has exactly one role: `SCHOOL_ADMIN` or `TEACHER`.
 - Classroom transfers are supported through non-overlapping effective-dated enrollments.
-- School Admins configure attendance SMS triggers in the admin panel; activity notifications are not part of the initial policy.
+- School Admins configure attendance SMS triggers in the admin panel and one separate school-wide activity-notification switch; the activity switch has no per-outcome settings and gates a fixed alerting outcome set (ADR-076).
 - Non-null normalized guardian mobile numbers are unique within a school.
 - Teachers may correct same-day attendance for assigned classrooms; School Admins may correct any school date; all corrections are audited.
 - National ID is mandatory, normalized, checksum-validated, and unique platform-wide; the student number is mandatory, 8–11 digits, and unique platform-wide (see `students` above).
@@ -398,4 +400,4 @@ audit_logs(actor_user_id, occurred_at)
 
 ## Deferred design questions
 
-These do not block initial schema implementation (also listed in `docs/PRODUCT_SPEC.md`): whether activity events join the notification policy; whether a formal attendance finalization workflow is introduced; detailed guardian-consent and regulatory retention requirements.
+These do not block initial schema implementation (also listed in `docs/PRODUCT_SPEC.md`): whether activity outcomes gain per-outcome or per-category notification settings beyond the fixed alerting set and single school-wide switch (ADR-076); whether a formal attendance finalization workflow is introduced; detailed guardian-consent and regulatory retention requirements.

@@ -2,19 +2,36 @@ import { z } from "zod";
 
 import { isoDateSchema } from "@/lib/date-schema";
 
-import { ACTIVITY_CATEGORY_CODES, ACTIVITY_OUTCOME_CODES } from "./policy";
+import { ACTIVITY_CATEGORY_CODES, ACTIVITY_OUTCOME_CODES, SCORE_MAX, SCORE_MIN, SCORE_STEP, acceptsOutcomeForCategory, isValidScore, type ActivityCategory } from "./policy";
 
 const uuid = z.string().uuid();
 
 /**
- * A category or an outcome, as one of the fixed product vocabulary.
+ * A category or a result code, as one of the fixed product vocabulary.
  *
  * The stored value is the ASCII code; the label is the interface's. Parsing here is what
  * makes the vocabulary real — the columns are plain `varchar(64)`, so without this a
  * service could write any string and the only way back to a label would be a guess.
+ *
+ * A category and a result are separate enums, and which results a category accepts is
+ * decided against the category (see `recordsForCategorySchema`), because that rule is
+ * about the pair rather than about either value alone.
  */
 export const activityCategorySchema = z.enum(ACTIVITY_CATEGORY_CODES);
 export const activityOutcomeSchema = z.enum(ACTIVITY_OUTCOME_CODES);
+
+/**
+ * An exam score.
+ *
+ * Bounded and stepped here as well as by the slider, because the control is a convenience
+ * and the request is the boundary. A score of 17.3 is refused rather than rounded: the
+ * product offers half points, and silently storing something the teacher did not choose
+ * would be worse than a refusal.
+ */
+export const activityScoreSchema = z.number()
+  .min(SCORE_MIN, "نمره نمی‌تواند کمتر از صفر باشد.")
+  .max(SCORE_MAX, "نمره نمی‌تواند بیشتر از بیست باشد.")
+  .refine(isValidScore, { message: `نمره باید مضربی از ${SCORE_STEP} باشد.` });
 
 /**
  * Creating a classroom activity.
@@ -40,35 +57,85 @@ export const createClassActivitySchema = z.object({
 export type CreateClassActivityInput = z.infer<typeof createClassActivitySchema>;
 
 /**
- * One student's marking on an activity.
+ * One student's result on an activity.
  *
  * The enrollment is what a record is written against, exactly as attendance is: it names
  * the student's registration in *this* classroom, so a transfer keeps the history with the
  * enrollment it happened under. The service checks the enrollment is effective in the
  * classroom on the activity's date; the schema cannot, because that is a fact about the
  * enrollment's date range rather than about the value typed.
+ *
+ * A result is either an outcome code or a score, never both and never neither — which of
+ * the two a category wants is checked against the category by
+ * `recordsForCategorySchema`. Both fields are optional here so one shape can carry either.
  */
 export const activityOutcomeRecordSchema = z.object({
   enrollmentId: uuid,
-  outcome: activityOutcomeSchema,
+  outcome: activityOutcomeSchema.nullable().optional(),
+  score: activityScoreSchema.nullable().optional(),
   note: z.string().trim().max(500, "یادداشت نمی‌تواند بیشتر از ۵۰۰ نویسه باشد.").nullable().optional(),
 });
 
 export type ActivityOutcomeRecordInput = z.infer<typeof activityOutcomeRecordSchema>;
 
 /**
- * Recording outcomes for an activity.
+ * A submission whose rows are checked against the activity's own category.
+ *
+ * The row list itself is validated by `recordActivityOutcomesSchema`; this refinement is
+ * applied by the service once the activity has been read under the tenant, because the
+ * category is a fact about the activity rather than about a row. Keeping it separate is
+ * what lets one schema serve all three shapes: the list rules (non-empty, bounded, no
+ * repeated student) do not depend on the category, and only the shape of each row does.
+ *
+ * A scored category requires `score` and refuses `outcome`; an outcome category requires
+ * `outcome` and refuses `score`. Refusing the extra field rather than ignoring it means a
+ * request that says both is answered with a sentence instead of a quiet half-write.
+ *
+ * Returns an error message, or null when every row fits the category.
+ */
+export function resultShapeIssue(
+  category: ActivityCategory,
+  records: readonly ActivityOutcomeRecordInput[],
+): string | null {
+  const scored = category === "CLASSROOM_EXAM";
+  for (const record of records) {
+    const hasScore = record.score !== null && record.score !== undefined;
+    const hasOutcome = Boolean(record.outcome);
+    // The value that does not belong to this shape is reported before the missing one, so
+    // a score sent to a categorical activity is answered with "this activity is not scored"
+    // rather than the less specific "choose an outcome".
+    if (scored) {
+      if (hasOutcome) return "آزمون با نمره ثبت می‌شود، نه با نتیجه.";
+      if (!hasScore) return "برای آزمون باید برای هر دانش‌آموز نمره ثبت شود.";
+    } else {
+      if (hasScore) return "این فعالیت با نمره ثبت نمی‌شود.";
+      if (!hasOutcome) return "برای این فعالیت باید برای هر دانش‌آموز نتیجه انتخاب شود.";
+    }
+    // The code must also belong to the category's own two-or-five-value list, so a
+    // homework record cannot carry `PARTICIPATED`.
+    if (hasOutcome && !acceptsOutcomeForCategory(category, record.outcome as string)) {
+      return "نتیجه‌ی انتخاب‌شده با دسته‌ی این فعالیت هم‌خوان نیست.";
+    }
+  }
+  return null;
+}
+
+/**
+ * Recording results for an activity.
  *
  * A partial submission is normal — a teacher marks the students who did something rather
  * than every student on the roster — so the array is the set of students being marked now,
  * not the whole class. Each row upserts on `(activity, enrollment)`, which is what makes a
  * second save a correction of the rows it names rather than a rewrite of the activity.
  *
- * A repeated enrollment is refused before the write: two outcomes for one student in one
+ * A repeated enrollment is refused before the write: two results for one student in one
  * request has no single answer, and letting the upsert pick the last would be a rule the
  * caller never agreed to. The same repetition is also the one error that cannot be
- * attributed to a single row of the database, so it is caught here with a message about
- * the student rather than left to the unique index.
+ * attributed to a single row of the database, so it is caught with a message about the
+ * student rather than left to the unique index.
+ *
+ * The per-category shape check is `resultShapeIssue`, applied by the service once the
+ * activity is known.
  */
 export const recordActivityOutcomesSchema = z.object({
   classActivityId: uuid,

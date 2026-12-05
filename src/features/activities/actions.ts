@@ -138,7 +138,7 @@ export async function setActivityNotificationSettingAction(_previous: unknown, f
   return executeAction(async () => {
     const enabled = String(formData.get("enabled") ?? "") === "true";
     const settings = await setActivityNotificationEnabled({ headers: await headers(), input: { enabled } });
-    revalidatePath("/activities/settings");
+    revalidatePath("/notifications");
     return { enabled: settings.notifyOnActivity };
   }, "تنظیم اطلاع‌رسانی فعالیت‌ها ذخیره شد.");
 }

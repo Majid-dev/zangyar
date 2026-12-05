@@ -252,7 +252,7 @@ export function JalaliDatePicker({
       {error ? (
         <p className="mt-2 text-xs font-normal text-danger" role="alert">{error}</p>
       ) : selectedJalali ? (
-        <p className="mt-2 text-xs font-normal text-muted">برابر میلادی: <span dir="ltr" className="tabular-nums">{selectedIso}</span></p>
+        <p className="mt-2 hidden text-xs font-normal text-muted sm:block">برابر میلادی: <span dir="ltr" className="tabular-nums">{selectedIso}</span></p>
       ) : null}
 
       {open && !disabled ? (

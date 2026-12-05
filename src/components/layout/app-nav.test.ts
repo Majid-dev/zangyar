@@ -30,9 +30,11 @@ describe("navigationForRole", () => {
     expect(teacherLabels).toContain("داشبورد");
   });
 
-  it("keeps disabled placeholders instead of dropping items when role is unknown", () => {
+  it("drops role-scoped items when role is unknown", () => {
+    // Nothing in the school menu is an all-role placeholder any more: every entry names the
+    // roles it is for, so an unknown role sees no school section at all.
     const unknown = labels(navigationForRole(null));
-    expect(unknown).toContain("اطلاع‌رسانی");
+    expect(unknown).not.toContain("اطلاع‌رسانی");
     expect(unknown).not.toContain("دانش‌آموزان");
     expect(unknown).not.toContain("فعالیت‌های کلاسی");
   });
@@ -64,10 +66,10 @@ describe("activeHref", () => {
     expect(activeHref("/students-archive", adminSections)).toBeNull();
   });
 
-  it("both highlights the activities and reports routes and ignores disabled placeholders", () => {
+  it("highlights the activities, reports, and notifications routes", () => {
     expect(activeHref("/activities", adminSections)).toBe("/activities");
     expect(activeHref("/activities/abc", adminSections)).toBe("/activities");
     expect(activeHref("/reports", adminSections)).toBe("/reports");
-    expect(activeHref("/notifications", adminSections)).toBeNull();
+    expect(activeHref("/notifications", adminSections)).toBe("/notifications");
   });
 });

@@ -293,10 +293,26 @@ try {
     where table_schema = 'public' and table_name = 'activity_records'
   `);
   const activityRecordColumnNames = new Set(activityRecordColumns.rows.map((row) => row.column_name));
-  for (const required of ["recorded_by_membership_id", "updated_by_membership_id", "outcome"]) {
+  for (const required of ["recorded_by_membership_id", "updated_by_membership_id", "outcome", "score"]) {
     if (!activityRecordColumnNames.has(required)) {
       throw new Error(`Clean migration omitted activity_records column: ${required}`);
     }
+  }
+  // An exam stores a score and no outcome code, so `outcome` must be nullable and the score
+  // bounded by the 0..20 check the amendment added.
+  const outcomeNullable = await migrated.query(`
+    select is_nullable from information_schema.columns
+    where table_schema = 'public' and table_name = 'activity_records' and column_name = 'outcome'
+  `);
+  if (outcomeNullable.rows[0]?.is_nullable !== 'YES') {
+    throw new Error("activity_records.outcome is not nullable, so an exam result cannot be stored.");
+  }
+  const scoreCheck = await migrated.query(`
+    select conname from pg_constraint
+    where conrelid = 'public.activity_records'::regclass and conname = 'activity_records_score_range_check'
+  `);
+  if (scoreCheck.rows.length !== 1) {
+    throw new Error("Clean migration omitted the activity_records score range check.");
   }
   // One outcome per student per activity is the rule the bulk upsert depends on, so the
   // clean database must carry the unique constraint that enforces it under concurrency.

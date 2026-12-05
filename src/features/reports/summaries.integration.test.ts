@@ -176,7 +176,7 @@ async function seedActivity(
     classroomId: input.classroomId,
     academicYearId: fixture.year.id,
     activityDate: input.activityDate,
-    category: "CLASSWORK",
+    category: "CLASSROOM_HOMEWORK",
     title: input.title,
     createdByMembershipId: fixture.teacherAId,
     status: input.status ?? "ACTIVE",
@@ -337,7 +337,10 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom and student summaries", ()
     const summary = await countClassroomActivities(fixture.adminContext, {
       classroomId: fixture.classA.id, academicYearId: fixture.year.id, start: "2027-01-01", endExclusive: "2027-02-01",
     });
-    expect(summary).toEqual({ activityCount: 0, archivedCount: 0, outcomeCount: 0, activitiesWithOutcomes: 0, outcomesByValue: [] });
+    expect(summary).toEqual({
+      activityCount: 0, archivedCount: 0, outcomeCount: 0, activitiesWithOutcomes: 0,
+      outcomesByValue: [], scoredCount: 0, scoreAverage: null,
+    });
   });
 
   it("leaves the stored records untouched", async () => {
