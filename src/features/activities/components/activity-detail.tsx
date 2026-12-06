@@ -9,7 +9,7 @@ import { setActivityArchivedAction } from "@/features/activities/actions";
 import { ACTIVITY_CATEGORY_LABELS } from "@/features/activities/policy";
 import { formatPersianDate } from "@/lib/date";
 
-import { ActivityForm } from "./activity-form";
+import { ActivityForm, type ActivityLessonOption } from "./activity-form";
 
 /**
  * An activity's detail, and the edit form behind a button.
@@ -29,6 +29,10 @@ export function ActivityDetail({
   activity: {
     id: string;
     activityDate: string;
+    subjectId: string | null;
+    lessonName: string | null;
+    /** The lessons the editor's own timetable assigns to this activity's class. */
+    lessonOptions: readonly ActivityLessonOption[];
     category: string;
     title: string;
     description: string | null;
@@ -61,6 +65,7 @@ export function ActivityDetail({
             <div className="flex flex-wrap items-center gap-2">
               {archived ? <Badge tone="neutral">بایگانی‌شده</Badge> : <Badge tone="success">فعال</Badge>}
               <Badge tone="info">{ACTIVITY_CATEGORY_LABELS[activity.category as keyof typeof ACTIVITY_CATEGORY_LABELS] ?? activity.category}</Badge>
+              {activity.lessonName ? <Badge tone="neutral">{activity.lessonName}</Badge> : null}
             </div>
           }
         />
@@ -130,12 +135,14 @@ export function ActivityDetail({
             <ActivityForm
               mode="edit"
               classroomOptions={[]}
+              lessonOptions={activity.lessonOptions}
               defaultDate={activity.activityDate}
               minDate={minDate}
               maxDate={maxDate}
               activity={{
                 id: activity.id,
                 classroomId: activity.classroomId,
+                subjectId: activity.subjectId,
                 activityDate: activity.activityDate,
                 category: activity.category,
                 title: activity.title,

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, avg, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, avg, count, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 
 import { type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
@@ -14,7 +14,9 @@ import {
   grades,
   schoolAcademicYears,
   students,
+  subjects,
 } from "@/lib/db/schema";
+import { buildSubjectPerformance, type StudentPerformanceReportData } from "./performance";
 import { teacherClassroomAccessCondition } from "@/features/scheduling/policy";
 import {
   attendancePercentage,
@@ -330,17 +332,6 @@ export type StudentSummary = {
   counts: AttendanceStatusCounts;
   percentage: number | null;
   activities: { eligible: number; recorded: number };
-  recentActivities: {
-    activityId: string;
-    activityDate: string;
-    title: string;
-    category: string;
-    classroomName: string;
-    outcome: string | null;
-    /** An exam's score, as stored; null for the two categorical categories. */
-    score: string | null;
-    note: string | null;
-  }[];
 };
 
 export async function buildStudentSummary(
@@ -350,7 +341,6 @@ export async function buildStudentSummary(
     year: { id: string; name: string };
     start: string;
     endExclusive: string;
-    activityLimit: number;
   },
 ): Promise<StudentSummary | null> {
   const db = getDb();
@@ -411,19 +401,13 @@ export async function buildStudentSummary(
   }
 
   const enrollmentIds = enrollmentRows.map((row) => row.enrollment.id);
-  const [eligibleActivityCount, recordedActivityCount, recentActivities] = await Promise.all([
+  const [eligibleActivityCount, recordedActivityCount] = await Promise.all([
     countEligibleActivities(context, {
       enrollmentIds,
       start: input.start,
       endExclusive: input.endExclusive,
     }),
     countRecordedOutcomes(context, { enrollmentIds, start: input.start, endExclusive: input.endExclusive }),
-    listRecentStudentActivities(context, {
-      enrollmentIds,
-      start: input.start,
-      endExclusive: input.endExclusive,
-      limit: input.activityLimit,
-    }),
   ]);
 
   return {
@@ -445,7 +429,102 @@ export async function buildStudentSummary(
     counts: totals,
     percentage: attendancePercentage(totals),
     activities: { eligible: eligibleActivityCount, recorded: recordedActivityCount },
-    recentActivities,
+  };
+}
+
+/**
+ * The student performance report: one student's activity results, grouped by subject.
+ *
+ * Tenancy and teacher scope are the same proofs the student summary uses — an enrollment
+ * in this school and year, and for a teacher one their timetable reaches — read before
+ * any result is fetched, so a student id from outside the reader's reach produces no
+ * rows rather than a partial page.
+ *
+ * The subject comes from the activity (`class_activities.subject_id`), which is the
+ * lesson the teacher chose when recording, and is read from `subjects` so a renamed
+ * lesson renames the report row. Archived activities are left out, as they are on the
+ * activity lists: the archive retires them from the term's record.
+ */
+export async function buildStudentPerformanceReport(
+  context: ActiveSchoolMembership,
+  input: {
+    studentId: string;
+    year: { id: string; name: string };
+    start: string;
+    endExclusive: string;
+  },
+): Promise<StudentPerformanceReportData | null> {
+  const db = getDb();
+  const enrollmentRows = await db.select({
+    enrollmentId: enrollments.id,
+    classroomName: classrooms.name,
+    gradeName: grades.name,
+    student: students,
+  }).from(enrollments)
+    .innerJoin(classrooms, and(eq(classrooms.id, enrollments.classroomId), eq(classrooms.schoolId, context.schoolId)))
+    .innerJoin(grades, and(eq(grades.id, classrooms.gradeId), eq(grades.schoolId, context.schoolId)))
+    .innerJoin(students, eq(students.id, enrollments.studentId))
+    .where(and(
+      eq(enrollments.schoolId, context.schoolId),
+      eq(enrollments.academicYearId, input.year.id),
+      eq(enrollments.studentId, input.studentId),
+      context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+    ))
+    .orderBy(asc(enrollments.startDate))
+    .limit(10);
+  const first = enrollmentRows[0];
+  if (!first) return null;
+
+  const rows = await db.select({
+    subjectId: classActivities.subjectId,
+    subjectName: subjects.name,
+    category: classActivities.category,
+    outcome: activityRecords.outcome,
+    score: activityRecords.score,
+  }).from(activityRecords)
+    .innerJoin(classActivities, and(
+      eq(classActivities.id, activityRecords.classActivityId),
+      eq(classActivities.schoolId, context.schoolId),
+    ))
+    .innerJoin(subjects, and(
+      eq(subjects.id, classActivities.subjectId),
+      eq(subjects.schoolId, context.schoolId),
+    ))
+    .where(and(
+      eq(activityRecords.schoolId, context.schoolId),
+      inArray(activityRecords.enrollmentId, enrollmentRows.map((row) => row.enrollmentId)),
+      eq(classActivities.academicYearId, input.year.id),
+      eq(classActivities.status, "ACTIVE"),
+      // Report scope, not activity authorship: a teacher reads the student's results in
+      // the classes they reach, the same set `countRecordedOutcomes` counts beside it.
+      gte(classActivities.activityDate, input.start),
+      lt(classActivities.activityDate, input.endExclusive),
+    ));
+
+  const subjectPerformance = buildSubjectPerformance(rows.flatMap((row) =>
+    row.subjectId === null ? [] : [{
+      subjectId: row.subjectId,
+      subjectName: row.subjectName,
+      category: row.category,
+      outcome: row.outcome,
+      score: row.score,
+    }],
+  ));
+
+  return {
+    student: {
+      id: first.student.id,
+      name: `${first.student.firstName} ${first.student.lastName}`,
+      studentNumber: first.student.studentNumber,
+    },
+    // The latest enrollment is the class the student is in now; a transfer keeps earlier
+    // results in the report but the heading names where they are.
+    classroomName: enrollmentRows[enrollmentRows.length - 1].classroomName,
+    gradeName: enrollmentRows[enrollmentRows.length - 1].gradeName,
+    academicYearName: input.year.name,
+    schoolName: context.school.name,
+    range: { start: input.start, endExclusive: input.endExclusive },
+    subjects: subjectPerformance,
   };
 }
 
@@ -499,58 +578,6 @@ async function countRecordedOutcomes(
       lt(classActivities.activityDate, input.endExclusive),
     ));
   return Number(row?.value ?? 0);
-}
-
-/**
- * The student's recent activities with their outcome, newest first and bounded.
- *
- * A left join rather than an inner one, because an eligible activity the student was never
- * marked on is part of their record — "this happened and you were there" — and hiding it
- * would make the list look complete when marking was never finished. The limit is applied
- * in SQL, so a student with a long history sends a page and not a year.
- */
-async function listRecentStudentActivities(
-  context: ActiveSchoolMembership,
-  input: { enrollmentIds: readonly string[]; start: string; endExclusive: string; limit: number },
-) {
-  if (input.enrollmentIds.length === 0) return [];
-  const rows = await getDb().select({
-    activityId: classActivities.id,
-    activityDate: classActivities.activityDate,
-    title: classActivities.title,
-    category: classActivities.category,
-    classroomName: classrooms.name,
-    outcome: activityRecords.outcome,
-    score: activityRecords.score,
-    note: activityRecords.note,
-  }).from(classActivities)
-    .innerJoin(enrollments, and(
-      inArray(enrollments.id, [...input.enrollmentIds]),
-      eq(enrollments.schoolId, context.schoolId),
-    ))
-    .innerJoin(classrooms, and(eq(classrooms.id, classActivities.classroomId), eq(classrooms.schoolId, context.schoolId)))
-    .leftJoin(activityRecords, and(
-      eq(activityRecords.classActivityId, classActivities.id),
-      eq(activityRecords.schoolId, context.schoolId),
-      eq(activityRecords.enrollmentId, enrollments.id),
-    ))
-    .where(and(
-      eq(classActivities.schoolId, context.schoolId),
-      eq(classActivities.classroomId, enrollments.classroomId),
-      eq(classActivities.academicYearId, enrollments.academicYearId),
-      // The same eligibility rule the count uses: an active activity the student's
-      // enrollment covered on its date. Archived activities are retired from the term's
-      // record and stay readable on the activities page, so this list and the figures beside
-      // it describe one set rather than two.
-      eq(classActivities.status, "ACTIVE"),
-      gte(classActivities.activityDate, input.start),
-      lt(classActivities.activityDate, input.endExclusive),
-      lte(enrollments.startDate, classActivities.activityDate),
-      or(isNull(enrollments.endDate), lt(classActivities.activityDate, enrollments.endDate)),
-    ))
-    .orderBy(desc(classActivities.activityDate), desc(classActivities.createdAt))
-    .limit(input.limit);
-  return rows;
 }
 
 function previousDay(iso: string) {

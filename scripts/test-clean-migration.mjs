@@ -283,10 +283,19 @@ try {
     where table_schema = 'public' and table_name = 'class_activities'
   `);
   const activityColumnNames = new Set(activityColumns.rows.map((row) => row.column_name));
-  for (const required of ["archived_at", "archived_by_membership_id", "updated_by_membership_id"]) {
+  for (const required of ["archived_at", "archived_by_membership_id", "updated_by_membership_id", "subject_id"]) {
     if (!activityColumnNames.has(required)) {
       throw new Error(`Clean migration omitted class_activities column: ${required}`);
     }
+  }
+  // The lesson must be pinned to the same school, so a subject from another tenant cannot
+  // be named as this activity's lesson.
+  const lessonFk = await migrated.query(`
+    select conname from pg_constraint
+    where conrelid = 'public.class_activities'::regclass and conname = 'class_activities_school_subject_fk'
+  `);
+  if (lessonFk.rows.length !== 1) {
+    throw new Error("Clean migration omitted the class_activities lesson foreign key.");
   }
   const activityRecordColumns = await migrated.query(`
     select column_name from information_schema.columns

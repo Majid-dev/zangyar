@@ -4,7 +4,7 @@ import Link from "next/link";
 import { AppPage } from "@/components/layout/app-shell";
 import { BackLink, PageHeader } from "@/components/layout/page-header";
 import { requirePageAccess } from "@/features/shell/route-access";
-import { getActivityForContext, listActivityOutcomeStudentsForContext } from "@/features/activities/queries";
+import { getActivityForContext, listActivityLessonsForContext, listActivityOutcomeStudentsForContext } from "@/features/activities/queries";
 import { getSchoolBusinessDate } from "@/lib/date";
 import { ActivityDetail } from "@/features/activities/components/activity-detail";
 import { ActivityOutcomeGrid } from "@/features/activities/components/activity-outcome-grid";
@@ -25,7 +25,10 @@ export default async function ActivityDetailPage({ params }: { params: Promise<{
 
   const activity = await getActivityForContext(access.context, id).catch(() => null);
   if (!activity) notFound();
-  const outcomes = await listActivityOutcomeStudentsForContext(access.context, activity.id);
+  const [outcomes, lessonOptions] = await Promise.all([
+    listActivityOutcomeStudentsForContext(access.context, activity.id),
+    listActivityLessonsForContext(access.context),
+  ]);
 
   return (
     <AppPage>
@@ -41,6 +44,9 @@ export default async function ActivityDetailPage({ params }: { params: Promise<{
           activity={{
             id: activity.id,
             activityDate: activity.activityDate,
+            subjectId: activity.subjectId,
+            lessonName: activity.lessonName,
+            lessonOptions: lessonOptions.filter((lesson) => lesson.classroomId === activity.classroomId),
             category: activity.category,
             title: activity.title,
             description: activity.description,

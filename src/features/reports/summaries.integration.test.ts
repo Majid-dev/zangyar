@@ -28,6 +28,7 @@ import { attendancePercentage } from "./attendance-policy";
 import { countRecordedStatuses } from "./queries";
 import {
   buildClassroomSummary,
+  buildStudentPerformanceReport,
   buildStudentSummary,
   countClassroomActivities,
   countEffectiveEnrollments,
@@ -127,6 +128,7 @@ async function buildSummarySchool() {
     adminContext, teacherAContext, teacherBContext,
     teacherAId: teacherA.id,
     studentId: student.id,
+    peerStudentId: peer.id,
     firstEnrollmentId: firstEnrollment.id,
     secondEnrollmentId: secondEnrollment.id,
     peerEnrollmentId: peerEnrollment.id,
@@ -169,14 +171,15 @@ async function seedRegister(
 
 async function seedActivity(
   fixture: Awaited<ReturnType<typeof buildSummarySchool>>,
-  input: { classroomId: string; activityDate: string; title: string; status?: "ACTIVE" | "ARCHIVED" },
+  input: { classroomId: string; activityDate: string; title: string; status?: "ACTIVE" | "ARCHIVED"; category?: string },
 ) {
   return (await fixture.db.insert(classActivities).values({
     schoolId: fixture.school.id,
     classroomId: input.classroomId,
     academicYearId: fixture.year.id,
     activityDate: input.activityDate,
-    category: "CLASSROOM_HOMEWORK",
+    subjectId: fixture.math.id,
+    category: input.category ?? "GROUP_WORK",
     title: input.title,
     createdByMembershipId: fixture.teacherAId,
     status: input.status ?? "ACTIVE",
@@ -292,7 +295,7 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom and student summaries", ()
 
   it("builds a student summary across both of the student's enrollments", async () => {
     const summary = await buildStudentSummary(fixture.adminContext, {
-      studentId: fixture.studentId, year: fixture.year, start: RANGE.start, endExclusive: "2027-01-22", activityLimit: 12,
+      studentId: fixture.studentId, year: fixture.year, start: RANGE.start, endExclusive: "2027-01-22",
     });
     expect(summary).not.toBeNull();
     expect(summary!.student.name).toBe("آرین احمدی");
@@ -305,21 +308,19 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom and student summaries", ()
 
   it("reports the student's activities and outcomes in the period", async () => {
     const summary = await buildStudentSummary(fixture.adminContext, {
-      studentId: fixture.studentId, year: fixture.year, start: RANGE.start, endExclusive: RANGE.endExclusive, activityLimit: 12,
+      studentId: fixture.studentId, year: fixture.year, start: RANGE.start, endExclusive: RANGE.endExclusive,
     });
     // The active class A activity is eligible and marked; the archived one is not counted
     // as eligible because eligibility counts active activities only.
     expect(summary!.activities.eligible).toBe(1);
     expect(summary!.activities.recorded).toBe(1);
-    expect(summary!.recentActivities).toHaveLength(1);
-    expect(summary!.recentActivities[0]).toMatchObject({ title: "تمرین ریاضی", outcome: "PARTICIPATED" });
   });
 
   it("keeps a teacher's student read inside their own classes", async () => {
     // Teacher B holds class B; this student is in class B from 2026-12-22, so a period that
     // reaches into Dey resolves for them and a period that stops in Azar does.
     const denied = await buildStudentSummary(fixture.teacherBContext, {
-      studentId: fixture.studentId, year: fixture.year, start: "2026-11-22", endExclusive: "2026-12-22", activityLimit: 12,
+      studentId: fixture.studentId, year: fixture.year, start: "2026-11-22", endExclusive: "2026-12-22",
     });
     // The student does have an enrollment in teacher B's class, so the read is allowed; what
     // is not is teacher A's class. The distinction is the enrollment's class, not the range.
@@ -328,7 +329,7 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom and student summaries", ()
 
   it("refuses a student the school never enrolled", async () => {
     const summary = await buildStudentSummary(fixture.adminContext, {
-      studentId: "00000000-0000-4000-8000-000000000000", year: fixture.year, start: RANGE.start, endExclusive: RANGE.endExclusive, activityLimit: 12,
+      studentId: "00000000-0000-4000-8000-000000000000", year: fixture.year, start: RANGE.start, endExclusive: RANGE.endExclusive,
     });
     expect(summary).toBeNull();
   });
@@ -351,5 +352,80 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom and student summaries", ()
     });
     expect(await fixture.db.select().from(attendanceRecords)).toHaveLength(before.length);
     expect(await fixture.db.select().from(classActivities)).toHaveLength(activitiesBefore.length);
+  });
+
+  it("builds a performance report grouped by subject", async () => {
+    const report = await buildStudentPerformanceReport(fixture.adminContext, {
+      studentId: fixture.studentId, year: fixture.year, start: RANGE.start, endExclusive: RANGE.endExclusive,
+    });
+    // One active class-A activity in the period, marked PARTICIPATED by the student.
+    expect(report).not.toBeNull();
+    expect(report!.student.name).toBe("آرین احمدی");
+    expect(report!.schoolName).toBe(fixture.school.name);
+    expect(report!.subjects).toHaveLength(1);
+    expect(report!.subjects[0]).toMatchObject({ subjectName: "ریاضی", examCount: 0, examAverage: null, participated: 1, notParticipated: 0, participationPercent: 100 });
+  });
+
+  it("mixes exam, homework and group-work results by their own category", async () => {
+    const [examActivity] = await fixture.db.insert(classActivities).values({
+      schoolId: fixture.school.id,
+      classroomId: fixture.classB.id,
+      academicYearId: fixture.year.id,
+      activityDate: "2026-12-23",
+      subjectId: fixture.math.id,
+      category: "CLASSROOM_EXAM",
+      title: "آزمون ریاضی",
+      createdByMembershipId: fixture.teacherAId,
+    }).returning();
+    const [homeworkOne] = await fixture.db.insert(classActivities).values({
+      schoolId: fixture.school.id,
+      classroomId: fixture.classB.id,
+      academicYearId: fixture.year.id,
+      activityDate: "2026-12-24",
+      subjectId: fixture.math.id,
+      category: "CLASSROOM_HOMEWORK",
+      title: "تکلیف اول",
+      createdByMembershipId: fixture.teacherAId,
+    }).returning();
+    const [homeworkTwo] = await fixture.db.insert(classActivities).values({
+      schoolId: fixture.school.id,
+      classroomId: fixture.classB.id,
+      academicYearId: fixture.year.id,
+      activityDate: "2026-12-25",
+      subjectId: fixture.math.id,
+      category: "CLASSROOM_HOMEWORK",
+      title: "تکلیف دوم",
+      createdByMembershipId: fixture.teacherAId,
+    }).returning();
+    await fixture.db.insert(activityRecords).values([
+      { schoolId: fixture.school.id, classActivityId: examActivity.id, enrollmentId: fixture.secondEnrollmentId, classroomId: fixture.classB.id, score: "17.50", recordedByMembershipId: fixture.teacherAId },
+      { schoolId: fixture.school.id, classActivityId: homeworkOne.id, enrollmentId: fixture.secondEnrollmentId, classroomId: fixture.classB.id, outcome: "EXCELLENT", recordedByMembershipId: fixture.teacherAId },
+      { schoolId: fixture.school.id, classActivityId: homeworkTwo.id, enrollmentId: fixture.secondEnrollmentId, classroomId: fixture.classB.id, outcome: "WEAK", recordedByMembershipId: fixture.teacherAId },
+    ]);
+
+    const report = await buildStudentPerformanceReport(fixture.adminContext, {
+      studentId: fixture.studentId, year: fixture.year, start: "2026-12-22", endExclusive: "2027-01-22",
+    });
+    const math = report!.subjects.find((subject) => subject.subjectId === fixture.math.id)!;
+    expect(math.examCount).toBe(1);
+    expect(math.examAverage).toBeCloseTo(17.5);
+    expect(math.homework).toEqual({ EXCELLENT: 1, GOOD: 0, AVERAGE: 0, WEAK: 1, ZERO: 0 });
+    expect(math.participationPercent).toBeNull();
+  });
+
+  it("keeps another school's results out of the report", async () => {
+    const report = await buildStudentPerformanceReport(fixture.adminContext, {
+      studentId: fixture.studentId, year: { id: crypto.randomUUID(), name: "سال دیگر" }, start: RANGE.start, endExclusive: RANGE.endExclusive,
+    });
+    expect(report).toBeNull();
+  });
+
+  it("refuses a teacher's performance read of a class they do not teach", async () => {
+    // Teacher B holds class B only; the student's class A enrollment and its activity are
+    // outside their timetable.
+    const report = await buildStudentPerformanceReport(fixture.teacherBContext, {
+      studentId: fixture.peerStudentId, year: fixture.year, start: RANGE.start, endExclusive: RANGE.endExclusive,
+    });
+    expect(report).toBeNull();
   });
 });

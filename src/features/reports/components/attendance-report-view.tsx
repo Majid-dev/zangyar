@@ -262,7 +262,15 @@ export function AttendanceReportView(props: {
       ) : null}
       {view === "student" ? (
         studentSummary
-          ? <StudentSummaryView summary={studentSummary} monthLabel={monthLabelText} />
+          ? (
+            <StudentSummaryView
+              summary={studentSummary}
+              monthLabel={monthLabelText}
+              // The student and the period travel with the reader: the report opens on the
+              // same window the summary was reading.
+              reportHref={`/reports/performance?${searchParams.toString()}`}
+            />
+          )
           : (
             <Panel>
               <SectionHeading

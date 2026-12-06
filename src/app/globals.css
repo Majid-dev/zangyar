@@ -161,3 +161,32 @@ select option:checked {
   padding-block-end: 0.5rem;
   border-block-end: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
 }
+
+/* Printing.
+
+   The browser's own print dialog is the export path — including «ذخیره به‌صورت PDF» —
+   so the only work here is making the document the page: the shell's navigation goes,
+   the content loses its screen padding, and colour survives, because the homework tags
+   carry their meaning in colour as well as in the label's text.
+
+   Rows are kept whole across a page break, and a table's header repeats on each page a
+   report spans. Nothing else is restyled: the printed report is the report. */
+@media print {
+  @page { size: A4; margin: 12mm; }
+
+  html,
+  body { background: #fff; }
+
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  aside[aria-label="ناوبری اصلی"] { display: none !important; }
+
+  main { max-width: none; padding: 0; }
+
+  thead { display: table-header-group; }
+
+  tr { break-inside: avoid; }
+}

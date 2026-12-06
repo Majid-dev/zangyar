@@ -74,24 +74,25 @@ export function ActivityFilters({
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3 lg:hidden">
-        <p className="text-xs font-bold text-primary">
-          جستجو و فیلتر
-          {anySet ? <span className="ms-2 font-normal text-muted">({toPersianDigits(
-            [classroomId, category, fromDate, toDate].filter(Boolean).length + (includeArchived ? 1 : 0),
-          )} فیلتر فعال)</span> : null}
-        </p>
-        <button
-          type="button"
-          onClick={() => setOpenOnMobile((value) => !value)}
-          aria-expanded={openOnMobile}
-          aria-controls="activity-filters"
-          className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-border px-3 text-xs font-bold text-primary"
-        >
-          {openOnMobile ? "بستن" : "نمایش"}
-          <span aria-hidden="true" className={`transition-transform ${openOnMobile ? "rotate-180" : ""}`}>▾</span>
-        </button>
-      </div>
+      {/* One compact control rather than a label and a separate button: the whole thing is
+          the disclosure, so the phone spends one row on it and every part of it is a target.
+          The arrow turns to point back up when the panel is open, which is the direction the
+          next press moves it. */}
+      <button
+        type="button"
+        onClick={() => setOpenOnMobile((value) => !value)}
+        aria-expanded={openOnMobile}
+        aria-controls="activity-filters"
+        className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-bold text-primary lg:hidden"
+      >
+        <span aria-hidden="true" className={`text-base leading-none transition-transform ${openOnMobile ? "rotate-180" : ""}`}>▾</span>
+        جستجو و فیلتر
+        {anySet ? (
+          <span className="rounded-full bg-secondary/15 px-1.5 py-0.5 text-[0.65rem] font-bold tabular-nums text-secondary">
+            {toPersianDigits([classroomId, category, fromDate, toDate].filter(Boolean).length + (includeArchived ? 1 : 0))}
+          </span>
+        ) : null}
+      </button>
 
       <div id="activity-filters" className={`${openOnMobile ? "mt-3 grid" : "hidden"} gap-3 sm:grid-cols-2 lg:mt-0 lg:grid lg:grid-cols-5 lg:items-end`}>
       <Field label="کلاس">
@@ -180,8 +181,16 @@ export function ActivityList({ activities }: { activities: readonly ActivityList
               <span>{formatPersianDateShort(activity.activityDate)}</span>
               <span aria-hidden="true">·</span>
               <span>{activity.gradeName} · {activity.classroomName}</span>
-              <span aria-hidden="true">·</span>
-              <span>{activity.academicYearName}</span>
+              {/* The lesson is what the card is about; the academic year is the same on
+                  nearly every row of a list and says less than the subject did. An activity
+                  written before the lesson column existed has none, so the slot is skipped
+                  rather than rendered as a stray separator or an empty chip. */}
+              {activity.lessonName ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{activity.lessonName}</span>
+                </>
+              ) : null}
               <span aria-hidden="true">·</span>
               <span>ثبت: {activity.creatorName}</span>
             </p>

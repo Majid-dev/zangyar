@@ -44,10 +44,15 @@ export const activityScoreSchema = z.number()
  *
  * `title` is trimmed and bounded to the column's 160 characters; the description is free
  * text and optional. The date is the shared ISO contract — Jalali lives only in the
- * picker — and the service holds it to the year's term and to "not in the future".
+ * picker — and the service holds it to the year's term and to "not in the future". The
+ * lesson is a subject id, checked against the actor's own timetable for this class.
  */
 export const createClassActivitySchema = z.object({
   classroomId: uuid,
+  // The lesson the activity belongs to. The service checks it is a subject the actor's
+  // timetable assigns to *this* classroom, so a client cannot name a colleague's lesson or
+  // one from another class; the schema only requires that something was chosen.
+  subjectId: uuid,
   activityDate: isoDateSchema,
   category: activityCategorySchema,
   title: z.string().trim().min(1, "عنوان فعالیت الزامی است.").max(160, "عنوان فعالیت نمی‌تواند بیشتر از ۱۶۰ نویسه باشد."),

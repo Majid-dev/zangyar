@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Panel, SectionHeading } from "@/components/ui/panel";
 import { ATTENDANCE_REPORT_STATUS_LABELS, type AttendanceStatusCounts } from "@/features/reports/attendance-policy";
 import type { ClassroomSummary, StudentSummary } from "@/features/reports/summary-queries";
-import { ACTIVITY_CATEGORY_LABELS, ACTIVITY_OUTCOME_LABELS, formatScore, type ActivityCategory, type ActivityOutcome } from "@/features/activities/policy";
+import { ACTIVITY_OUTCOME_LABELS, type ActivityOutcome } from "@/features/activities/policy";
 import { formatPersianDate } from "@/lib/date";
 import { toPersianDigits } from "@/lib/jalali";
 
@@ -225,9 +225,11 @@ export function ClassroomSummaryView({
 export function StudentSummaryView({
   summary,
   monthLabel,
+  reportHref,
 }: {
   summary: StudentSummary;
   monthLabel: string;
+  reportHref: string;
 }) {
   return (
     <div className="space-y-4">
@@ -300,35 +302,18 @@ export function StudentSummaryView({
       </Panel>
 
       <Panel>
-        <SectionHeading title="فعالیت‌های اخیر" description="جدیدترین فعالیت‌ها به ترتیب تاریخ، با نتیجه‌ای که برای این دانش‌آموز ثبت شده است." />
-        {summary.recentActivities.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted">در این دوره فعالیتی برای این دانش‌آموز نیست.</p>
-        ) : (
-          <ul className="mt-2 divide-y divide-border">
-            {summary.recentActivities.map((activity) => (
-              <li key={`${activity.activityId}-${activity.outcome ?? "none"}`} className="flex flex-wrap items-start justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <Link href={`/activities/${activity.activityId}`} className="text-sm font-bold text-primary hover:text-secondary">{activity.title}</Link>
-                  <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                    <span>{formatPersianDate(activity.activityDate)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{activity.classroomName}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{ACTIVITY_CATEGORY_LABELS[activity.category as ActivityCategory] ?? activity.category}</span>
-                  </p>
-                  {activity.note ? <p className="mt-1 text-xs leading-6 text-foreground/80">{activity.note}</p> : null}
-                </div>
-                {activity.score !== null ? (
-                  <Badge tone="info">نمره {toPersianDigits(formatScore(Number(activity.score)))}</Badge>
-                ) : activity.outcome ? (
-                  <Badge tone="info">{ACTIVITY_OUTCOME_LABELS[activity.outcome as ActivityOutcome] ?? activity.outcome}</Badge>
-                ) : (
-                  <Badge tone="neutral">بدون نتیجه</Badge>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+        <SectionHeading
+          title="کارنامه عملکرد"
+          description="نتیجه‌ی فعالیت‌های کلاسی این دانش‌آموز در این دوره، به تفکیک درس."
+          action={(
+            <Link href={reportHref} className="inline-flex min-h-9 items-center rounded-xl bg-primary px-3 text-xs font-bold text-white hover:bg-primary/90">
+              مشاهده کارنامه کلاسی
+            </Link>
+          )}
+        />
+        <p className="mt-4 text-xs leading-6 text-muted">
+          کارنامه، میانگین نمره‌های آزمون، شمار تکالیف در هر نتیجه و درصد مشارکت در کار گروهی را به تفکیک درس نشان می‌دهد.
+        </p>
       </Panel>
     </div>
   );

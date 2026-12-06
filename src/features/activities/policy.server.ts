@@ -102,6 +102,12 @@ export async function resolveActivityForContext(
     .where(and(
       eq(classActivities.id, classActivityId),
       eq(classActivities.schoolId, context.schoolId),
+      // An activity is private to its author. A teacher who teaches the same class still
+      // resolves nothing here, which is what makes the write services refuse a colleague's
+      // record without each of them remembering to check: reaching this row at all is the
+      // permission. An administrator keeps the school-wide read (ADR-077) and is refused
+      // later by the write gate instead.
+      context.role === "TEACHER" ? eq(classActivities.createdByMembershipId, context.membershipId) : undefined,
     ))
     .limit(1);
 

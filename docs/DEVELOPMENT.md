@@ -86,8 +86,19 @@ The same `/reports` page carries «خلاصه‌ی کلاس» and «خلاصه�
 selector and are scoped to the selected academic year. The classroom tab needs a class chosen
 from the filter; a class a teacher does not teach renders the "not selected" explanation
 rather than an error. The student tab is reached by clicking a student in the monthly table or
-in a classroom summary's roster, and it lists the student's recent activities with their
-outcome.
+in a classroom summary's roster.
+
+### Student performance report
+
+«مشاهده کارنامه کلاسی» on the student tab opens `/reports/performance` with the same
+`academicYearId`, `month`, and `studentId`, so the report covers the window the summary was
+showing. It prints one row per subject with the exam-score average, the five homework outcome
+counts, and the group-work participation share. The arithmetic is `performance.ts`; the
+tenant- and timetable-scoped read is `buildStudentPerformanceReport` in `summary-queries.ts`.
+There is no PDF pipeline and no export endpoint: the page carries a «چاپ کارنامه» button that
+calls `window.print()`, and the `@media print` rules in `globals.css` drop the shell's
+navigation and the page's actions while keeping the table's colour and its rows whole. The
+browser's own print dialog offers «ذخیره به‌صورت PDF».
 
 ### Result entry
 

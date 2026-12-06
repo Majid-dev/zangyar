@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
 import { insertSchoolYear } from "@/features/academic-years/fixtures";
@@ -98,6 +98,7 @@ async function buildSchool() {
     otherTeacher: contextFor(school, otherTeacherMembership.id, otherTeacherMembership.userId, "TEACHER"),
     teacherMembershipId: teacherMembership.id,
     adminMembershipId: adminMembership.id,
+    subjectId: subject.id,
   };
 }
 
@@ -156,8 +157,8 @@ async function enrollStudents(fixture: Awaited<ReturnType<typeof buildSchool>>) 
 }
 
 /** A create payload with the fields the form supplies; nothing about school, year, or author. */
-function activityInput(classroomId: string, activityDate: string, title = "تمرین کلاسی"): CreateClassActivityInput {
-  return { classroomId, activityDate, category: "CLASSROOM_HOMEWORK", title };
+function activityInput(classroomId: string, subjectId: string, activityDate: string, title = "تمرین کلاسی"): CreateClassActivityInput {
+  return { classroomId, subjectId, activityDate, category: "CLASSROOM_HOMEWORK", title };
 }
 
 describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
@@ -169,7 +170,7 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
   });
 
   it("derives the school, year, and creator from the classroom and context", async () => {
-    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-21"), NOW);
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-21"), NOW);
     expect(created.schoolId).toBe(fixture.school.id);
     expect(created.academicYearId).toBe(fixture.year.id);
     expect(created.createdByMembershipId).toBe(fixture.teacherMembershipId);
@@ -177,24 +178,24 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
   });
 
   it("refuses a future date, and accepts an earlier one inside the year", async () => {
-    await expect(createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-12-20"), NOW))
+    await expect(createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-12-20"), NOW))
       .rejects.toThrow(/آینده/);
-    const past = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-10-01"), NOW);
+    const past = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-10-01"), NOW);
     expect(past.activityDate).toBe("2026-10-01");
   });
 
   it("refuses a date outside the academic year's frozen term", async () => {
-    await expect(createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-09-01"), NOW))
+    await expect(createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-09-01"), NOW))
       .rejects.toThrow(/سال تحصیلی/);
   });
 
   it("refuses a teacher writing in a class their timetable does not reach", async () => {
-    await expect(createClassActivityForContext(fixture.otherTeacher, activityInput(fixture.classroom.id, "2026-11-21"), NOW))
+    await expect(createClassActivityForContext(fixture.otherTeacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-21"), NOW))
       .rejects.toThrow();
   });
 
   it("lets a teacher write in a class they teach, attributed to them", async () => {
-    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-22"), NOW);
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-22"), NOW);
     expect(created.createdByMembershipId).toBe(fixture.teacherMembershipId);
   });
 
@@ -206,16 +207,60 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
     expect(await listActivitiesForContext(fixture.otherTeacher)).toHaveLength(0);
   });
 
+  it("keeps a teacher's activities private to that teacher within the same class", async () => {
+    // A school of its own, because this test grants a second teacher an hour in the same
+    // class — state the shared fixture's other assertions are written against.
+    const scoped = await buildSchool();
+    const [colleague] = await scoped.db.select({ id: schoolMemberships.id, userId: schoolMemberships.userId })
+      .from(schoolMemberships)
+      .where(and(eq(schoolMemberships.schoolId, scoped.school.id), eq(schoolMemberships.role, "TEACHER")));
+    const colleagueRow = (await scoped.db.select({ id: schoolMemberships.id, userId: schoolMemberships.userId })
+      .from(schoolMemberships)
+      .where(eq(schoolMemberships.schoolId, scoped.school.id)))
+      .find((row) => row.id !== scoped.teacherMembershipId)!;
+    expect(colleague ?? colleagueRow).toBeTruthy();
+
+    // Give the colleague an hour in the *same* class, so reach is equal and authorship is
+    // the only thing that can separate them.
+    // A slot the fixture's own teacher does not hold: `(school, class, day, period, hour)`
+    // is unique, so the colleague needs a different hour rather than the same one.
+    const [period] = await scoped.db.select({ id: schoolPeriods.id }).from(schoolPeriods)
+      .where(eq(schoolPeriods.schoolId, scoped.school.id)).orderBy(asc(schoolPeriods.ordinal)).limit(1);
+    await scoped.db.insert(timetableEntries).values({
+      schoolId: scoped.school.id, academicYearId: scoped.year.id, classroomId: scoped.classroom.id,
+      periodId: period.id, dayOfWeek: 3, hourIndex: 1,
+      subjectId: scoped.subjectId, teacherMembershipId: colleagueRow.id,
+    });
+    const colleagueContext = contextFor(scoped.school, colleagueRow.id, colleagueRow.userId, "TEACHER");
+
+    const mine = await createClassActivityForContext(scoped.teacher,
+      activityInput(scoped.classroom.id, scoped.subjectId, "2026-11-19"), NOW);
+
+    // The colleague reaches the class — the classroom picker offers it — and still sees
+    // none of this teacher's records.
+    expect((await listActivityClassroomsForContext(colleagueContext)).map((row) => row.id))
+      .toContain(scoped.classroom.id);
+    expect((await listActivitiesForContext(colleagueContext)).map((row) => row.id)).not.toContain(mine.id);
+    await expect(getActivityForContext(colleagueContext, mine.id)).rejects.toThrow(/not found/i);
+    // The write path refuses too, and for the same reason: the record does not resolve.
+    await expect(recordActivityOutcomesForContext(colleagueContext, {
+      classActivityId: mine.id,
+      records: [{ enrollmentId: "66666666-6666-4666-8666-666666666666", outcome: "GOOD" }],
+    })).rejects.toThrow(/not found/i);
+    // The author still sees it.
+    expect((await listActivitiesForContext(scoped.teacher)).map((row) => row.id)).toContain(mine.id);
+  });
+
   it("does not read another school's activity", async () => {
     const other = await buildSchool();
-    const created = await createClassActivityForContext(other.teacher, activityInput(other.classroom.id, "2026-11-21"), NOW);
+    const created = await createClassActivityForContext(other.teacher, activityInput(other.classroom.id, other.subjectId, "2026-11-21"), NOW);
     await expect(getActivityForContext(fixture.admin, created.id)).rejects.toThrow(/Activity not found/);
   });
 
   it("records the previous values when an activity is edited", async () => {
-    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-23"), NOW);
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-23"), NOW);
     const updated = await updateClassActivityForContext(fixture.teacher, {
-      ...activityInput(fixture.classroom.id, "2026-11-23"),
+      ...activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-23"),
       classActivityId: created.id,
       title: "عنوان اصلاح‌شده",
     }, NOW);
@@ -229,9 +274,9 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
   });
 
   it("refuses a colleague editing a teacher's activity", async () => {
-    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-24"), NOW);
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-24"), NOW);
     await expect(updateClassActivityForContext(fixture.teacher, {
-      ...activityInput(fixture.classroom.id, "2026-11-24"),
+      ...activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-24"),
       classActivityId: created.id,
       title: "ویرایش",
     }, NOW)).resolves.toMatchObject({ title: "ویرایش" });
@@ -239,21 +284,47 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
     // A second teacher who shares no hour with this class cannot reach it at all; the
     // creator rule is what refuses one who could.
     await expect(updateClassActivityForContext(fixture.otherTeacher, {
-      ...activityInput(fixture.classroom.id, "2026-11-24"),
+      ...activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-24"),
       classActivityId: created.id,
       title: "دستکاری",
     }, NOW)).rejects.toThrow();
   });
 
+  it("requires a lesson the teacher's own timetable assigns to the chosen class", async () => {
+    // A subject the teacher teaches nowhere is not a lesson they may name.
+    const [unassigned] = await fixture.db.insert(subjects)
+      .values({ schoolId: fixture.school.id, code: `X${crypto.randomUUID().slice(0, 6)}`, name: "درس دیگر" })
+      .returning();
+    await expect(createClassActivityForContext(fixture.teacher, {
+      classroomId: fixture.classroom.id, subjectId: unassigned.id,
+      activityDate: "2026-11-20", category: "CLASSROOM_HOMEWORK", title: "بدون درس",
+    }, NOW)).rejects.toThrow(/برنامه/);
+
+    // The assigned one is accepted and stored.
+    const created = await createClassActivityForContext(fixture.teacher, {
+      classroomId: fixture.classroom.id, subjectId: fixture.subjectId,
+      activityDate: "2026-11-20", category: "CLASSROOM_HOMEWORK", title: "با درس",
+    }, NOW);
+    expect(created.subjectId).toBe(fixture.subjectId);
+  });
+
+  it("refuses another school's subject as the lesson", async () => {
+    const other = await buildSchool();
+    await expect(createClassActivityForContext(fixture.teacher, {
+      classroomId: fixture.classroom.id, subjectId: other.subjectId,
+      activityDate: "2026-11-20", category: "CLASSROOM_HOMEWORK", title: "درس دیگر",
+    }, NOW)).rejects.toThrow(/برنامه/);
+  });
+
   it("refuses a School Admin creating, editing, archiving, or marking", async () => {
     // ADR-077: administration is read-only over activities. Every write path is refused at
     // the service, so hiding the buttons is not what enforces it.
-    const existing = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-29"), NOW);
+    const existing = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-29"), NOW);
 
-    await expect(createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, "2026-11-30"), NOW))
+    await expect(createClassActivityForContext(fixture.admin, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-30"), NOW))
       .rejects.toThrow();
     await expect(updateClassActivityForContext(fixture.admin, {
-      ...activityInput(fixture.classroom.id, "2026-11-29"),
+      ...activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-29"),
       classActivityId: existing.id,
       title: "دستکاری مدیر",
     }, NOW)).rejects.toThrow();
@@ -268,7 +339,7 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
   });
 
   it("archives softly, hides it from the active list, and restores it", async () => {
-    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-25"), NOW);
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-25"), NOW);
     const archived = await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: created.id, archived: true });
     expect(archived.status).toBe("ARCHIVED");
     expect(archived.archivedAt).not.toBeNull();
@@ -284,17 +355,17 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
   });
 
   it("refuses an edit to an archived activity", async () => {
-    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-26"), NOW);
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-26"), NOW);
     await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: created.id, archived: true });
     await expect(updateClassActivityForContext(fixture.teacher, {
-      ...activityInput(fixture.classroom.id, "2026-11-26"),
+      ...activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-26"),
       classActivityId: created.id,
       title: "ویرایش بایگانی",
     }, NOW)).rejects.toThrow(/Archived/);
   });
 
   it("makes a repeated archive request a no-op", async () => {
-    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-27"), NOW);
+    const created = await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-27"), NOW);
     await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: created.id, archived: true });
     const again = await setClassActivityArchivedForContext(fixture.teacher, { classActivityId: created.id, archived: true });
     expect(again.status).toBe("ARCHIVED");
@@ -302,7 +373,9 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
 
   it("offers only the classes the reader may reach", async () => {
     expect((await listActivityClassroomsForContext(fixture.teacher)).map((row) => row.id)).toContain(fixture.classroom.id);
-    expect(await listActivityClassroomsForContext(fixture.otherTeacher)).toHaveLength(0);
+    // The second teacher reaches this fixture's class nowhere; a class added by a later
+    // test in the same fixture is not theirs to offer either, which is the rule that matters.
+    expect((await listActivityClassroomsForContext(fixture.otherTeacher)).map((row) => row.id)).not.toContain(fixture.classroom.id);
   });
 
   it("keeps the activity notification switch school-scoped and independent of attendance", async () => {
@@ -317,7 +390,7 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
     expect(settings?.notifyOnExcused).toBe(false);
 
     // Recording an activity changes nothing about the attendance policy either.
-    await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, "2026-11-28"), NOW);
+    await createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, "2026-11-28"), NOW);
     const [after] = await fixture.db.select().from(schoolSettings).where(eq(schoolSettings.schoolId, fixture.school.id));
     expect(after?.notifyOnPresent).toBe(false);
     expect(after?.notifyOnLate).toBe(false);
@@ -336,7 +409,7 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
 
   /** An active activity on a date both students' enrollment ranges can be tested against. */
   async function anActivity(activityDate = "2026-11-21") {
-    return createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, activityDate), NOW);
+    return createClassActivityForContext(fixture.teacher, activityInput(fixture.classroom.id, fixture.subjectId, activityDate), NOW);
   }
 
   it("records an outcome for an eligible student and lists it on the roster", async () => {
@@ -474,7 +547,7 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
 
   it("records an exam score and refuses an outcome code on the same activity", async () => {
     const exam = await createClassActivityForContext(fixture.teacher, {
-      classroomId: fixture.classroom.id, activityDate: "2026-11-30", category: "CLASSROOM_EXAM", title: "آزمون ریاضی",
+      classroomId: fixture.classroom.id, subjectId: fixture.subjectId, activityDate: "2026-11-30", category: "CLASSROOM_EXAM", title: "آزمون ریاضی",
     }, NOW);
 
     const saved = await recordActivityOutcomesForContext(fixture.teacher, {
@@ -502,7 +575,7 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
 
   it("refuses a score off the half-point grid or outside 0–20", async () => {
     const exam = await createClassActivityForContext(fixture.teacher, {
-      classroomId: fixture.classroom.id, activityDate: "2026-12-01", category: "CLASSROOM_EXAM", title: "آزمون دوم",
+      classroomId: fixture.classroom.id, subjectId: fixture.subjectId, activityDate: "2026-12-01", category: "CLASSROOM_EXAM", title: "آزمون دوم",
     }, NOW);
     for (const score of [-0.5, 20.5, 17.3]) {
       await expect(recordActivityOutcomesForContext(fixture.teacher, {

@@ -11,7 +11,8 @@ import {
   type AttendanceStatusCounts,
 } from "./attendance-policy";
 import { clampMonthToYear, jalaliMonthRange, type JalaliMonthRange } from "./month-range";
-import { buildClassroomSummary, buildStudentSummary, type ClassroomSummary, type StudentSummary } from "./summary-queries";
+import type { StudentPerformanceReportData } from "./performance";
+import { buildClassroomSummary, buildStudentPerformanceReport, buildStudentSummary, type ClassroomSummary, type StudentSummary } from "./summary-queries";
 import {
   countRecordedStatuses,
   countTimetableOccurrences,
@@ -355,7 +356,7 @@ export async function buildClassroomTab(
  */
 export async function buildStudentTab(
   context: ActiveSchoolMembership,
-  options: { studentId: string | undefined; year: ReportYear; month: { jy: number; jm: number }; activityLimit?: number },
+  options: { studentId: string | undefined; year: ReportYear; month: { jy: number; jm: number } },
 ): Promise<StudentSummary | null> {
   if (!options.studentId) return null;
   const range = summaryRange(options.year, options.month);
@@ -365,8 +366,27 @@ export async function buildStudentTab(
     year: options.year,
     start: range.start,
     endExclusive: range.endExclusive,
-    activityLimit: options.activityLimit ?? 12,
   });
 }
 
 export { listReportScopeOptions, listReportYears };
+
+/**
+ * The student performance report's data, or null when the student is not the reader's.
+ *
+ * The same year-and-month window the summary tab uses, so "this student's month" keeps
+ * one meaning in both places.
+ */
+export async function buildStudentPerformanceTab(
+  context: ActiveSchoolMembership,
+  options: { studentId: string; year: ReportYear; month: { jy: number; jm: number } },
+): Promise<StudentPerformanceReportData | null> {
+  const range = summaryRange(options.year, options.month);
+  if (range.outsideYear) return null;
+  return buildStudentPerformanceReport(context, {
+    studentId: options.studentId,
+    year: options.year,
+    start: range.start,
+    endExclusive: range.endExclusive,
+  });
+}

@@ -1,10 +1,9 @@
-import Link from "next/link";
 
 import { AppPage } from "@/components/layout/app-shell";
 import { BackLink, PageHeader } from "@/components/layout/page-header";
 import { requirePageAccess } from "@/features/shell/route-access";
 import { requireActivityReadAccess } from "@/features/activities/policy.server";
-import { listActivitiesForContext, listActivityClassroomsForContext } from "@/features/activities/queries";
+import { listActivitiesForContext, listActivityClassroomsForContext, listActivityLessonsForContext } from "@/features/activities/queries";
 import { ActivityCount, ActivityFilters, ActivityList } from "@/features/activities/components/activity-list";
 import { NewActivityPanel } from "@/features/activities/components/new-activity-panel";
 import { Panel, SectionHeading } from "@/components/ui/panel";
@@ -43,9 +42,10 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
   });
   const filter = parsed.success ? parsed.data : {};
 
-  const [activities, classroomOptions] = await Promise.all([
+  const [activities, classroomOptions, lessonOptions] = await Promise.all([
     listActivitiesForContext(access.context, filter),
     listActivityClassroomsForContext(access.context),
+    listActivityLessonsForContext(access.context),
   ]);
 
   // The window the form offers ends today, in the school's own timezone. The lower bound is
@@ -58,6 +58,8 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
   ) ?? businessDate;
 
   const archivedCount = activities.filter((activity) => activity.status === "ARCHIVED").length;
+  // Only a teacher authors an activity (ADR-077); an administrator reads the school's.
+  const canCreate = access.context.role === "TEACHER";
 
   return (
     <AppPage>
@@ -68,7 +70,10 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
         action={<BackLink href="/dashboard">بازگشت به داشبورد</BackLink>}
       />
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start">
+      {/* The two-column rail exists only while there is something to put in it. A teacher
+          gets the create panel beside the list; an administrator writes nothing (ADR-077), so
+          the list takes the whole width rather than leaving a rail of empty space. */}
+      <div className={`mt-6 grid gap-4 lg:items-start ${canCreate ? "lg:grid-cols-[minmax(0,1fr)_19rem]" : ""}`}>
         <div className="space-y-4">
           <Panel>
             {/* The disclosure row already names this panel on a phone, so the heading is a
@@ -96,29 +101,17 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
           <ActivityList activities={activities} />
         </div>
 
-        <aside className="space-y-4 lg:sticky lg:top-6">
-          {/* Only a teacher writes an activity (ADR-077), so the create panel is drawn only
-              for one. An administrator reads the class's record and administers the school;
-              they do not author lessons. */}
-          {access.context.role === "TEACHER" ? (
+        {canCreate ? (
+          <aside className="space-y-4 lg:sticky lg:top-6">
             <NewActivityPanel
               classroomOptions={classroomOptions}
+              lessonOptions={lessonOptions}
               defaultDate={businessDate}
               minDate={minDate ?? businessDate}
               maxDate={businessDate}
             />
-          ) : (
-            <Panel>
-              <SectionHeading
-                title="فقط مطالعه"
-                description="شما همه‌ی فعالیت‌های مدرسه را می‌بینید. ثبت و ویرایش فعالیت و نتیجه با دبیران است."
-              />
-              <p className="mt-3 text-xs leading-6 text-muted">
-                تنظیمات اطلاع‌رسانی در صفحه‌ی <Link href="/notifications" className="font-bold text-secondary hover:underline">اطلاع‌رسانی</Link> است.
-              </p>
-            </Panel>
-          )}
-        </aside>
+          </aside>
+        ) : null}
       </div>
     </AppPage>
   );

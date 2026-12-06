@@ -118,6 +118,7 @@ async function buildNotificationSchool(options: { notifyOnActivity?: boolean } =
     adminContext: contextFor(school, admin.id, admin.userId, "SCHOOL_ADMIN"),
     teacherContext: contextFor(school, teacher.id, teacher.userId, "TEACHER"),
     teacherMembershipId: teacher.id,
+    subjectId: subject.id,
     studentId: student.id,
     enrollmentId: enrollment.id,
     eligibleGuardianId: eligible.id,
@@ -138,6 +139,7 @@ type Fixture = Awaited<ReturnType<typeof buildNotificationSchool>>;
 async function anActivity(fixture: Fixture, activityDate = "2026-11-28", title = "تمرین ریاضی") {
   return createClassActivityForContext(fixture.teacherContext, {
     classroomId: fixture.classroom.id,
+    subjectId: fixture.subjectId,
     activityDate,
     category: "CLASSROOM_HOMEWORK",
     title,
@@ -233,7 +235,7 @@ describe.skipIf(!canRun)("persisted Phase 7 activity notifications", () => {
         ["CLASSROOM_HOMEWORK", "AVERAGE"],
       ] as const) {
         const activity = await createClassActivityForContext(fixture.teacherContext, {
-          classroomId: fixture.classroom.id, activityDate: "2026-11-28", category, title: "فعالیت مثبت",
+          classroomId: fixture.classroom.id, subjectId: fixture.subjectId, activityDate: "2026-11-28", category, title: "فعالیت مثبت",
         }, NOW);
         await recordActivityOutcomesForContext(fixture.teacherContext, {
           classActivityId: activity.id,
@@ -472,7 +474,7 @@ describe.skipIf(!canRun)("persisted Phase 7 activity notifications", () => {
 
     it("refuses to record against another school's activity, so no message is queued there", async () => {
       const betaActivity = await createClassActivityForContext(beta.teacherContext, {
-        classroomId: beta.classroom.id, activityDate: "2026-11-28", category: "CLASSROOM_HOMEWORK", title: "فعالیت دیگر",
+        classroomId: beta.classroom.id, subjectId: beta.subjectId, activityDate: "2026-11-28", category: "CLASSROOM_HOMEWORK", title: "فعالیت دیگر",
       }, NOW);
       // Alpha's teacher, naming Beta's activity.
       await expect(recordActivityOutcomesForContext(alpha.teacherContext, {

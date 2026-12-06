@@ -238,7 +238,7 @@ References school, session, enrollment, and classroom. Recommended unique `(scho
 
 ### `class_activities` and `activity_records`
 
-Activities reference school, classroom, academic year, date, category, title, description, and creator. Activity records reference the same-school activity and enrollment. Recommended unique `(schoolId, classActivityId, enrollmentId)`.
+Activities reference school, classroom, academic year, date, lesson (`subject_id`), category, title, description, and creator. The lesson names the subject the class's timetable assigns; it is nullable only for rows written before the column existed, and the service requires one on every new or edited activity. Activity records reference the same-school activity and enrollment. Recommended unique `(schoolId, classActivityId, enrollmentId)`.
 
 There are three categories and each has its own result shape. `GROUP_WORK` stores `PARTICIPATED` or `NOT_PARTICIPATED`; `CLASSROOM_HOMEWORK` stores `EXCELLENT`, `GOOD`, `AVERAGE`, `WEAK`, or `ZERO`; `CLASSROOM_EXAM` stores `score numeric(4,2)` — 0 to 20 in half points — and no outcome code. `activity_records.outcome` is therefore nullable and `score` sits beside it; the pairing is checked by the service against the activity's category, because the category lives on the parent row and a table check cannot read across tables.
 

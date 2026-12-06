@@ -6,7 +6,7 @@ import { writeAuditEvent } from "@/lib/audit";
 import { requireSchoolRole, type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
 import { getSchoolBusinessDate } from "@/lib/date";
-import { classActivities, schoolSettings } from "@/lib/db/schema";
+import { classActivities, schoolSettings, subjects, timetableEntries } from "@/lib/db/schema";
 import { isOperationalSchool } from "@/features/schools/policy";
 
 import { activityDateBlocker, canRecordActivityOutcomes, isActivityEditable } from "./policy";
@@ -50,6 +50,41 @@ function assertCanAuthorActivity(context: ActiveSchoolMembership) {
   if (!canRecordActivityOutcomes({ role: context.role })) {
     throw new Error("Only a teacher may create an activity.");
   }
+}
+
+/**
+ * Whether this subject is a lesson the actor's own timetable assigns to this classroom.
+ *
+ * The lesson is a client-supplied id, so it is re-read here against the timetable rather
+ * than trusted: a subject from another school, a colleague's lesson, or a subject this
+ * class is not taught resolves to nothing and is refused. This is the same pair
+ * {@link listActivityLessonsForContext} offers, so the picker cannot propose a lesson the
+ * save would reject.
+ *
+ * An administrator never reaches this, because authoring is a teacher's work and
+ * `assertCanAuthorActivity` has already refused them.
+ */
+async function assertLessonAssigned(
+  tx: ActivityTransaction,
+  context: ActiveSchoolMembership,
+  input: { classroomId: string; subjectId: string },
+) {
+  const [row] = await tx.select({ subjectId: timetableEntries.subjectId })
+    .from(timetableEntries)
+    .innerJoin(subjects, and(
+      eq(subjects.id, timetableEntries.subjectId),
+      eq(subjects.schoolId, context.schoolId),
+      eq(subjects.status, "ACTIVE"),
+    ))
+    .where(and(
+      eq(timetableEntries.schoolId, context.schoolId),
+      eq(timetableEntries.classroomId, input.classroomId),
+      eq(timetableEntries.subjectId, input.subjectId),
+      eq(timetableEntries.status, "ACTIVE"),
+      eq(timetableEntries.teacherMembershipId, context.membershipId),
+    ))
+    .limit(1);
+  if (!row) throw new Error("این درس در برنامه‌ی هفتگی شما برای این کلاس نیست.");
 }
 
 function assertActivityDateAllowed(
@@ -106,6 +141,7 @@ export async function createClassActivityForContext(
 
   return getDb().transaction(async (tx) => {
     const { classroom, academicYear } = await resolveActivityClassroom(context, input.classroomId, tx);
+    await assertLessonAssigned(tx, context, { classroomId: classroom.id, subjectId: input.subjectId });
     assertActivityDateAllowed(context, {
       activityDate: input.activityDate,
       yearStartDate: academicYear.originalStartDate,
@@ -120,6 +156,7 @@ export async function createClassActivityForContext(
       // row whose year and class disagree.
       academicYearId: classroom.academicYearId,
       activityDate: input.activityDate,
+      subjectId: input.subjectId,
       category: input.category,
       title: input.title,
       description: input.description ?? null,
@@ -139,6 +176,7 @@ export async function createClassActivityForContext(
         classroomId: classroom.id,
         academicYearId: classroom.academicYearId,
         activityDate: activity.activityDate,
+        subjectId: activity.subjectId,
         category: activity.category,
         title: activity.title,
       },
@@ -185,6 +223,7 @@ export async function updateClassActivityForContext(
     // an edit can only be a correction of this record, so its year and date rules come
     // from the row it already belongs to.
     if (input.classroomId !== activity.classroomId) throw new Error("An activity cannot be moved to another classroom.");
+    await assertLessonAssigned(tx, context, { classroomId: activity.classroomId, subjectId: input.subjectId });
     assertActivityDateAllowed(context, {
       activityDate: input.activityDate,
       yearStartDate: academicYear.originalStartDate,
@@ -193,6 +232,7 @@ export async function updateClassActivityForContext(
 
     const [updated] = await tx.update(classActivities).set({
       activityDate: input.activityDate,
+      subjectId: input.subjectId,
       category: input.category,
       title: input.title,
       description: input.description ?? null,
@@ -217,6 +257,7 @@ export async function updateClassActivityForContext(
         // "what did the correction alter" rather than only "a correction happened".
         previous: {
           activityDate: activity.activityDate,
+          subjectId: activity.subjectId,
           category: activity.category,
           title: activity.title,
           description: activity.description,

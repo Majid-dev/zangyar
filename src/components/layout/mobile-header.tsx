@@ -44,7 +44,7 @@ export function MobileNav({ sections, schoolName, academicYearLabel, profile, ac
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur lg:hidden">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur lg:hidden print:hidden">
         {/* The tagline is dropped here rather than wrapped: at 390px it is the widest
             part of the lockup, and a three-line brand block pushed the account
             control and the menu trigger past the viewport edge — which scrolled the

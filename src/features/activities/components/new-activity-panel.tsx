@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
 
-import { ActivityForm, type ActivityClassroomOption } from "./activity-form";
+import { ActivityForm, type ActivityClassroomOption, type ActivityLessonOption } from "./activity-form";
 
 /**
  * The create form, behind one button.
@@ -22,11 +22,13 @@ import { ActivityForm, type ActivityClassroomOption } from "./activity-form";
  */
 export function NewActivityPanel({
   classroomOptions,
+  lessonOptions,
   defaultDate,
   minDate,
   maxDate,
 }: {
   classroomOptions: readonly ActivityClassroomOption[];
+  lessonOptions: readonly ActivityLessonOption[];
   defaultDate: string;
   minDate: string;
   maxDate: string;
@@ -51,12 +53,16 @@ export function NewActivityPanel({
           <ActivityForm
             mode="create"
             classroomOptions={classroomOptions}
+            lessonOptions={lessonOptions}
             defaultDate={defaultDate}
             minDate={minDate}
             maxDate={maxDate}
             onSuccess={() => setOpen(false)}
+            onClose={() => setOpen(false)}
           />
-          <button type="button" onClick={() => setOpen(false)} className="mt-3 text-xs font-bold text-muted hover:text-primary">
+          {/* The phone's close control is beside the submit button, inside the form; this
+              quiet link is the desktop one, where there is room under the fields. */}
+          <button type="button" onClick={() => setOpen(false)} className="mt-3 hidden text-xs font-bold text-muted hover:text-primary lg:block">
             بستن فرم
           </button>
         </Panel>

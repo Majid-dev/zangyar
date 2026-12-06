@@ -1019,6 +1019,11 @@ export const classActivities = pgTable("class_activities", {
   classroomId: uuid("classroom_id").notNull(),
   academicYearId: uuid("academic_year_id").notNull(),
   activityDate: date("activity_date", { mode: "string" }).notNull(),
+  // The lesson this activity belongs to, named by the subject the timetable assigns the
+  // class. It is a reference to the subject rather than a copy of its name so renaming a
+  // subject renames the lesson, and it is nullable only because activities written before
+  // the field existed have no lesson to name; the service requires one on every new row.
+  subjectId: uuid("subject_id"),
   category: varchar("category", { length: 64 }).notNull(),
   title: varchar("title", { length: 160 }).notNull(),
   description: text("description"),
@@ -1050,6 +1055,13 @@ export const classActivities = pgTable("class_activities", {
     foreignColumns: [classrooms.schoolId, classrooms.id, classrooms.academicYearId],
     name: "class_activities_school_classroom_year_fk",
   }).onDelete("restrict"),
+  // The lesson must belong to the same school, and a subject this school does not own is
+  // not a lesson it can name.
+  foreignKey({
+    columns: [table.schoolId, table.subjectId],
+    foreignColumns: [subjects.schoolId, subjects.id],
+    name: "class_activities_school_subject_fk",
+  }).onDelete("restrict"),
   foreignKey({
     columns: [table.schoolId, table.createdByMembershipId],
     foreignColumns: [schoolMemberships.schoolId, schoolMemberships.id],
@@ -1070,6 +1082,7 @@ export const classActivities = pgTable("class_activities", {
   // year, newest date first; the index puts those rows together rather than scanning
   // every year the school has ever run.
   index("class_activities_school_year_status_date_idx").on(table.schoolId, table.academicYearId, table.status, table.activityDate),
+  index("class_activities_school_subject_idx").on(table.schoolId, table.subjectId),
 ]);
 
 export const activityRecords = pgTable("activity_records", {

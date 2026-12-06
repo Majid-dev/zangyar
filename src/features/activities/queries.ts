@@ -14,6 +14,8 @@ import {
   schoolMemberships,
   schoolSettings,
   students,
+  subjects,
+  timetableEntries,
   users,
 } from "@/lib/db/schema";
 import { teacherClassroomAccessCondition } from "@/features/scheduling/policy";
@@ -67,6 +69,46 @@ export async function listActivityClassroomsForContext(context: ActiveSchoolMemb
     .orderBy(asc(grades.sortOrder), asc(classrooms.name));
 }
 
+/**
+ * The lessons a teacher may attach an activity to, per classroom.
+ *
+ * A lesson is a subject the teacher's own timetable assigns to a class — the same rows
+ * `teacherClassroomAccessCondition` counts, so the picker cannot offer a lesson the write
+ * would refuse. Returned as one flat list carrying its classroom, which lets the form filter
+ * locally when the chosen class changes instead of asking the server again; the service
+ * re-reads the pair under the tenant on every write, so the list is a convenience rather
+ * than the boundary.
+ *
+ * An administrator gets nothing: they do not author activities (ADR-077), so there is no
+ * lesson for them to choose.
+ */
+export async function listActivityLessonsForContext(context: ActiveSchoolMembership) {
+  if (context.role !== "TEACHER") return [];
+  return getDb().select({
+    subjectId: subjects.id,
+    subjectName: subjects.name,
+    classroomId: timetableEntries.classroomId,
+  }).from(timetableEntries)
+    .innerJoin(subjects, and(
+      eq(subjects.id, timetableEntries.subjectId),
+      eq(subjects.schoolId, context.schoolId),
+      eq(subjects.status, "ACTIVE"),
+    ))
+    .innerJoin(classrooms, and(
+      eq(classrooms.id, timetableEntries.classroomId),
+      eq(classrooms.schoolId, context.schoolId),
+    ))
+    .where(and(
+      eq(timetableEntries.schoolId, context.schoolId),
+      eq(timetableEntries.status, "ACTIVE"),
+      eq(timetableEntries.teacherMembershipId, context.membershipId),
+    ))
+    // One row per (class, lesson): a subject taught twice a week is still one lesson to
+    // choose, and offering it twice would be a picker that lies about the choice.
+    .groupBy(subjects.id, subjects.name, timetableEntries.classroomId)
+    .orderBy(asc(subjects.name));
+}
+
 export type ActivityListRow = {
   id: string;
   activityDate: string;
@@ -79,6 +121,8 @@ export type ActivityListRow = {
   gradeName: string;
   academicYearId: string;
   academicYearName: string;
+  subjectId: string | null;
+  lessonName: string | null;
   createdByMembershipId: string;
   creatorName: string;
   updatedByMembershipId: string | null;
@@ -117,7 +161,13 @@ export async function listActivitiesForContext(
     filter.fromDate ? gte(classActivities.activityDate, filter.fromDate) : undefined,
     filter.toDate ? lte(classActivities.activityDate, filter.toDate) : undefined,
     filter.includeArchived ? undefined : eq(classActivities.status, "ACTIVE"),
+    // A teacher's list is their own record of the class, not the class's shared history:
+    // an activity is a teacher's note about a lesson they taught, so a colleague's note is
+    // not theirs to read even when both teach the same class. The classroom condition is
+    // kept beside it because it is what pins the row to a class the teacher still reaches;
+    // the creator condition is what makes the list private.
     context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+    context.role === "TEACHER" ? eq(classActivities.createdByMembershipId, context.membershipId) : undefined,
   ];
 
   const rows = await getDb().select({
@@ -126,6 +176,7 @@ export async function listActivitiesForContext(
     gradeName: grades.name,
     academicYearName: schoolAcademicYears.name,
     creatorName: users.name,
+    lessonName: subjects.name,
   }).from(classActivities)
     .innerJoin(classrooms, and(
       eq(classrooms.id, classActivities.classroomId),
@@ -141,12 +192,15 @@ export async function listActivitiesForContext(
       eq(schoolMemberships.schoolId, context.schoolId),
     ))
     .innerJoin(users, eq(users.id, schoolMemberships.userId))
+    // A left join because an activity written before the lesson column has none; the list
+    // still shows it rather than dropping a real record.
+    .leftJoin(subjects, and(eq(subjects.id, classActivities.subjectId), eq(subjects.schoolId, context.schoolId)))
     .where(and(...conditions))
     // The school's own day is the natural reading order: newest lesson first, and within
     // one day the most recently written.
     .orderBy(desc(classActivities.activityDate), desc(classActivities.createdAt));
 
-  return rows.map(({ activity, classroomName, gradeName, academicYearName, creatorName }) => ({
+  return rows.map(({ activity, classroomName, gradeName, academicYearName, creatorName, lessonName }) => ({
     id: activity.id,
     activityDate: activity.activityDate,
     category: activity.category,
@@ -158,6 +212,8 @@ export async function listActivitiesForContext(
     gradeName,
     academicYearId: activity.academicYearId,
     academicYearName,
+    subjectId: activity.subjectId,
+    lessonName,
     createdByMembershipId: activity.createdByMembershipId,
     creatorName,
     updatedByMembershipId: activity.updatedByMembershipId,
@@ -185,6 +241,7 @@ export async function getActivityForContext(context: ActiveSchoolMembership, cla
     yearStartDate: schoolAcademicYears.originalStartDate,
     yearEndDate: schoolAcademicYears.originalEndDate,
     creatorName: users.name,
+    lessonName: subjects.name,
   }).from(classActivities)
     .innerJoin(classrooms, and(
       eq(classrooms.id, classActivities.classroomId),
@@ -200,10 +257,15 @@ export async function getActivityForContext(context: ActiveSchoolMembership, cla
       eq(schoolMemberships.schoolId, context.schoolId),
     ))
     .innerJoin(users, eq(users.id, schoolMemberships.userId))
+    .leftJoin(subjects, and(eq(subjects.id, classActivities.subjectId), eq(subjects.schoolId, context.schoolId)))
     .where(and(
       eq(classActivities.id, classActivityId),
       eq(classActivities.schoolId, context.schoolId),
       context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+      // Private to its author: a colleague who teaches the same class still cannot open
+      // another teacher's note, which the detail page's "not found" then states without
+      // confirming the id.
+      context.role === "TEACHER" ? eq(classActivities.createdByMembershipId, context.membershipId) : undefined,
     ))
     .limit(1);
 
@@ -217,6 +279,7 @@ export async function getActivityForContext(context: ActiveSchoolMembership, cla
     yearStartDate: row.yearStartDate,
     yearEndDate: row.yearEndDate,
     creatorName: row.creatorName,
+    lessonName: row.lessonName,
     canManage: canManageActivity({ role: context.role, membershipId: context.membershipId, createdByMembershipId: row.activity.createdByMembershipId }),
   };
 }
