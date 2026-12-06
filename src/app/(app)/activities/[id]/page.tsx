@@ -39,7 +39,10 @@ export default async function ActivityDetailPage({ params }: { params: Promise<{
         action={<BackLink href="/activities">بازگشت به فعالیت‌ها</BackLink>}
       />
 
-      <div className="mt-6 max-w-3xl">
+      {/* Full available width: the result row is five things across, and a 48rem column
+          wrapped every student onto three lines. The page had no constraint of its own
+          besides this one; `AppPage` already bounds the reading width on very wide screens. */}
+      <div className="mt-6">
         <ActivityDetail
           activity={{
             id: activity.id,

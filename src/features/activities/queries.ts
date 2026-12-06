@@ -319,7 +319,7 @@ export async function listActivityOutcomeStudentsForContext(
       lte(enrollments.startDate, activity.activityDate),
       or(isNull(enrollments.endDate), gt(enrollments.endDate, activity.activityDate)),
     ))
-    .orderBy(asc(students.lastName), asc(students.firstName), asc(enrollments.admissionNumber));
+    .orderBy(asc(students.lastName), asc(students.firstName), asc(students.studentNumber));
 
   const names = await resolveMembershipNames(
     context,
@@ -338,7 +338,9 @@ export async function listActivityOutcomeStudentsForContext(
       studentId: student.id,
       enrollmentId: enrollment.id,
       name: `${student.firstName} ${student.lastName}`,
-      code: enrollment.admissionNumber,
+      // The student's own number, not the enrollment's admission number: a learner keeps
+      // one number across schools and years, which is what a teacher searches by.
+      studentNumber: student.studentNumber,
       outcome: record?.outcome ?? null,
       score: record?.score ?? null,
       note: record?.note ?? null,

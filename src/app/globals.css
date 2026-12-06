@@ -60,7 +60,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   outline-offset: 2px;
 }
 
-input, select, textarea {
+/* Text-entry controls only. The bare `input` selector also matched checkboxes and radio
+   buttons, which then took the field's full width, padding, and rounded border — a
+   checkbox rendered as a stretched box whose label sat a column away, and the inflated
+   cell pushed whatever followed it. The selector is now what the rule was always meant
+   for; `type` is not a property another rule needs to override. */
+input:not([type="checkbox"]):not([type="radio"]), select, textarea {
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 0.75rem;

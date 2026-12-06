@@ -28,7 +28,8 @@ export type OutcomeStudent = {
   studentId: string;
   enrollmentId: string;
   name: string;
-  code: string;
+  /** The student's own number, not the enrollment's admission number. */
+  studentNumber: string;
   outcome: string | null;
   score: string | null;
   note: string | null;
@@ -91,7 +92,7 @@ export function ActivityOutcomeGrid({
   const router = useRouter();
 
   const filtered = useMemo(
-    () => rows.filter((row) => row.name.includes(query) || row.code.includes(query)),
+    () => rows.filter((row) => row.name.includes(query) || row.studentNumber.includes(query)),
     [rows, query],
   );
 
@@ -231,23 +232,37 @@ export function ActivityOutcomeGrid({
           </div>
 
           <ul className="mt-3 divide-y divide-border">
-            {filtered.map((row) => {
+            {filtered.map((row, index) => {
               const current = draft[row.enrollmentId];
               const isChanged = changed.some((candidate) => candidate.enrollmentId === row.enrollmentId);
               return (
-                <li key={row.enrollmentId} className={`py-4 ${isChanged ? "rounded-xl bg-secondary/5 px-3" : ""}`}>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-sm font-bold text-primary">{row.name}</span>
-                        <Badge tone={hasResult(row) ? "success" : "neutral"}>{resultLabel(row, shape)}</Badge>
-                      </div>
-                      <p className="mt-1 text-xs text-muted">
-                        {row.code}
-                        {row.recordedByName ? <> · ثبت: {row.recordedByName}</> : null}
-                        {row.updatedByName && row.updatedByName !== row.recordedByName ? <> · آخرین ویرایش: {row.updatedByName}</> : null}
-                      </p>
+                // One line per student on a wide screen: number, identity, saved result, the
+                // category's control, and the note. A phone folds the last two under the
+                // identity instead of scrolling them sideways, because five outcome buttons
+                // and a note field cannot share a row with a name at 390px.
+                <li
+                  key={row.enrollmentId}
+                  className={`grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-1.5 sm:grid-cols-[1.5rem_minmax(9rem,1fr)_auto_minmax(10rem,1.4fr)_minmax(8rem,0.9fr)] ${
+                    isChanged ? "rounded-lg bg-secondary/5 px-1.5" : ""
+                  }`}
+                >
+                  <span className="text-xs tabular-nums text-muted" aria-hidden="true">{toPersianDigits(index + 1)}</span>
+
+                  <div className="min-w-0">
+                    <div className="flex items-baseline gap-2">
+                      <span className="truncate text-sm font-bold text-primary">{row.name}</span>
+                      <span className="shrink-0 text-[11px] tabular-nums text-muted">{row.studentNumber}</span>
                     </div>
+                    {row.recordedByName ? (
+                      <p className="truncate text-[11px] leading-4 text-muted">
+                        ثبت: {row.recordedByName}
+                        {row.updatedByName && row.updatedByName !== row.recordedByName ? ` · ویرایش: ${row.updatedByName}` : ""}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Badge tone={hasResult(row) ? "success" : "neutral"}>{resultLabel(row, shape)}</Badge>
                     {writable && hasResult(row) ? (
                       <button
                         type="button"
@@ -261,14 +276,21 @@ export function ActivityOutcomeGrid({
                   </div>
 
                   {shape === "SCORE" ? (
-                    <ScoreControl
-                      value={current?.score ?? ""}
-                      disabled={!writable}
-                      onChange={(value) => setScore(row.enrollmentId, value)}
-                      studentName={row.name}
-                    />
+                    <div className="col-span-3 min-w-0 sm:col-span-1">
+                      <ScoreControl
+                        value={current?.score ?? ""}
+                        disabled={!writable}
+                        onChange={(value) => setScore(row.enrollmentId, value)}
+                        studentName={row.name}
+                      />
+                    </div>
                   ) : (
-                    <div role="group" aria-label={`نتیجه‌ی ${row.name}`} className="mt-3 grid gap-2" style={{ gridTemplateColumns: `repeat(${codes.length}, minmax(0, 1fr))` }}>
+                    <div
+                      role="group"
+                      aria-label={`نتیجه‌ی ${row.name}`}
+                      className="col-span-3 grid min-w-0 gap-1 sm:col-span-1"
+                      style={{ gridTemplateColumns: `repeat(${codes.length}, minmax(0, 1fr))` }}
+                    >
                       {codes.map((code) => {
                         const selected = current?.outcome === code;
                         return (
@@ -278,7 +300,7 @@ export function ActivityOutcomeGrid({
                             disabled={!writable}
                             aria-pressed={selected}
                             onClick={() => setOutcome(row.enrollmentId, code)}
-                            className={`min-h-11 rounded-xl border px-2 text-xs font-bold transition-colors ${
+                            className={`min-h-9 rounded-lg border px-1 text-xs font-bold transition-colors ${
                               selected
                                 ? "border-primary bg-primary text-white"
                                 : "border-border bg-surface text-primary hover:border-secondary hover:text-secondary"
@@ -291,7 +313,7 @@ export function ActivityOutcomeGrid({
                     </div>
                   )}
 
-                  <div className="mt-3">
+                  <div className="col-span-3 min-w-0 sm:col-span-1">
                     <Input
                       value={current?.note ?? ""}
                       onChange={(event) => setNote(row.enrollmentId, event.target.value)}
@@ -332,10 +354,9 @@ export function ActivityOutcomeGrid({
  * A 0–20 score, chosen with a slider.
  *
  * A range input rather than a number field, because the amendment asks for score entry
- * without typing and this is the control a thumb can use on a phone. It is deliberately
- * sized tall (`h-11`) so the touch target meets the same 44px floor the rest of the
- * interface uses, and the chosen value is echoed in large type beside it so a mis-drag is
- * visible without reading the thumb position.
+ * without typing and this is the control a thumb can use on a phone. It keeps a 36px track
+ * so the touch target stays usable inside the compact row, and the chosen value is echoed
+ * beside it so a mis-drag is visible without reading the thumb position.
  *
  * Half points come free: the slider's own `step` produces them, and the number beside it
  * shows the value exactly as it will be stored.
@@ -354,7 +375,7 @@ function ScoreControl({
   const numeric = value === "" ? null : Number(value);
   const band = numeric === null ? null : scoreBand(numeric);
   return (
-    <div className="mt-3 flex items-center gap-3">
+    <div className="flex items-center gap-2">
       <input
         type="range"
         min={SCORE_MIN}
@@ -364,10 +385,10 @@ function ScoreControl({
         disabled={disabled}
         aria-label={`نمره‌ی ${studentName}`}
         onChange={(event) => onChange(event.target.value)}
-        className="h-11 w-full flex-1 accent-[color:var(--color-secondary)] disabled:opacity-50"
+        className="h-9 w-full flex-1 accent-[color:var(--color-secondary)] disabled:opacity-50"
       />
       <span
-        className={`min-w-12 shrink-0 rounded-xl border px-2 py-1 text-center text-base font-black tabular-nums ${
+        className={`min-w-11 shrink-0 rounded-lg border px-1.5 py-0.5 text-center text-sm font-black tabular-nums ${
           numeric === null
             ? "border-border text-muted"
             : band === "low"

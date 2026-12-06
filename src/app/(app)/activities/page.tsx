@@ -6,7 +6,7 @@ import { requireActivityReadAccess } from "@/features/activities/policy.server";
 import { listActivitiesForContext, listActivityClassroomsForContext, listActivityLessonsForContext } from "@/features/activities/queries";
 import { ActivityCount, ActivityFilters, ActivityList } from "@/features/activities/components/activity-list";
 import { NewActivityPanel } from "@/features/activities/components/new-activity-panel";
-import { Panel, SectionHeading } from "@/components/ui/panel";
+import { Panel } from "@/components/ui/panel";
 import { activityListFilterSchema } from "@/features/activities/schema";
 import { getSchoolBusinessDate } from "@/lib/date";
 
@@ -75,24 +75,19 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
           the list takes the whole width rather than leaving a rail of empty space. */}
       <div className={`mt-6 grid gap-4 lg:items-start ${canCreate ? "lg:grid-cols-[minmax(0,1fr)_19rem]" : ""}`}>
         <div className="space-y-4">
-          <Panel>
-            {/* The disclosure row already names this panel on a phone, so the heading is a
-                desktop-only affordance rather than a second title. */}
-            <div className="hidden lg:block">
-              <SectionHeading title="بازه و دسته" description="فیلترها در نشانی صفحه می‌مانند و قابل اشتراک‌اند." />
-            </div>
-            <div className="mt-4 lg:mt-4">
-              <ActivityFilters
-                classroomOptions={classroomOptions}
-                values={{
-                  classroomId: filter.classroomId,
-                  category: filter.category,
-                  fromDate: filter.fromDate,
-                  toDate: filter.toDate,
-                  includeArchived: filter.includeArchived,
-                }}
-              />
-            </div>
+          <Panel className="p-3 sm:p-4">
+            {/* No heading: the controls name themselves, and the disclosure row above already
+                labels this panel on a phone. */}
+            <ActivityFilters
+              classroomOptions={classroomOptions}
+              values={{
+                classroomId: filter.classroomId,
+                category: filter.category,
+                fromDate: filter.fromDate,
+                toDate: filter.toDate,
+                includeArchived: filter.includeArchived,
+              }}
+            />
           </Panel>
 
           <div className="flex items-center justify-between gap-3">

@@ -424,6 +424,9 @@ describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
     const row = roster.students.find((student) => student.enrollmentId === students.earlyEnrollmentId);
     expect(row).toMatchObject({ outcome: "GOOD", note: "مشارکت فعال" });
     expect(row?.recordedByName).toBeTruthy();
+    // The roster carries the student's own number, not the enrollment's admission number.
+    expect(row?.studentNumber).toBeTruthy();
+    expect(row).not.toHaveProperty("code");
     // An administrator reads the roster and may not write it.
     expect(roster.writable).toBe(false);
     expect((await listActivityOutcomeStudentsForContext(fixture.teacher, activity.id)).writable).toBe(true);
