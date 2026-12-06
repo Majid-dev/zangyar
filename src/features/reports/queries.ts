@@ -339,32 +339,75 @@ export async function listStudentAttendanceTallies(
 }
 
 /**
- * One student's attendance inside the scope, day by day.
+ * One student's month, as the calendar needs it: the class they were in on each date, what
+ * that class meets each weekday, and their own period-level records.
  *
- * The drill-down behind a monthly row. Read through the same predicates as the summary, so
- * the detail can never list a day the summary did not count: both are the same records.
+ * The records go through the same `reportConditions` as every other report read, so the
+ * calendar cannot show a record the monthly table did not count, and a student from another
+ * school produces nothing. The schedule is the *current* timetable, the same source the
+ * daily report's scheduled tally uses.
  */
-export async function listStudentAttendanceDetail(
+export async function listStudentCalendarSource(
   context: ActiveSchoolMembership,
-  scope: ReportScope,
-  studentId: string,
+  scope: ReportScope & { studentId: string },
   db: Db = getDb(),
 ) {
-  return db.select({
-    businessDate: attendanceSessions.businessDate,
-    periodOrdinal: schoolPeriods.ordinal,
-    classroomName: classrooms.name,
-    status: attendanceRecords.status,
-    note: attendanceRecords.note,
-  })
-    .from(attendanceRecords)
-    .innerJoin(attendanceSessions, eq(attendanceSessions.id, attendanceRecords.attendanceSessionId))
-    .innerJoin(enrollments, eq(enrollments.id, attendanceRecords.enrollmentId))
-    .innerJoin(classrooms, eq(classrooms.id, attendanceRecords.classroomId))
-    .innerJoin(schoolPeriods, and(eq(schoolPeriods.id, attendanceSessions.periodId), eq(schoolPeriods.schoolId, context.schoolId)))
-    .innerJoin(students, eq(students.id, enrollments.studentId))
-    .where(and(...reportConditions(context, scope), eq(students.id, studentId)))
-    .orderBy(desc(attendanceSessions.businessDate), asc(schoolPeriods.ordinal));
+  const conditions = and(...reportConditions(context, scope));
+
+  const [records, enrollmentRows, timetable, periods, operatingDays] = await Promise.all([
+    db.select({
+      businessDate: attendanceSessions.businessDate,
+      periodId: attendanceSessions.periodId,
+      status: attendanceRecords.status,
+    }).from(attendanceRecords)
+      .innerJoin(attendanceSessions, eq(attendanceSessions.id, attendanceRecords.attendanceSessionId))
+      .innerJoin(enrollments, eq(enrollments.id, attendanceRecords.enrollmentId))
+      .innerJoin(classrooms, eq(classrooms.id, attendanceRecords.classroomId))
+      .where(conditions),
+    db.select({
+      classroomId: enrollments.classroomId,
+      startDate: enrollments.startDate,
+      endDate: enrollments.endDate,
+      firstName: students.firstName,
+      lastName: students.lastName,
+    }).from(enrollments)
+      .innerJoin(students, eq(students.id, enrollments.studentId))
+      .innerJoin(classrooms, eq(classrooms.id, enrollments.classroomId))
+      .where(and(
+        eq(enrollments.schoolId, context.schoolId),
+        eq(enrollments.academicYearId, scope.academicYearId),
+        eq(enrollments.studentId, scope.studentId),
+        context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+      )),
+    db.selectDistinct({
+      classroomId: timetableEntries.classroomId,
+      periodId: timetableEntries.periodId,
+      dayOfWeek: timetableEntries.dayOfWeek,
+    }).from(timetableEntries)
+      .innerJoin(classrooms, eq(classrooms.id, timetableEntries.classroomId))
+      .where(and(
+        eq(timetableEntries.schoolId, context.schoolId),
+        eq(timetableEntries.academicYearId, scope.academicYearId),
+        eq(timetableEntries.status, "ACTIVE"),
+        scope.classroomId ? eq(timetableEntries.classroomId, scope.classroomId) : undefined,
+        context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+      )),
+    db.select({ id: schoolPeriods.id, ordinal: schoolPeriods.ordinal }).from(schoolPeriods)
+      .where(eq(schoolPeriods.schoolId, context.schoolId)),
+    listOperatingDays(context),
+  ]);
+
+  const first = enrollmentRows[0];
+  return {
+    records,
+    enrollments: enrollmentRows,
+    timetable,
+    periods,
+    operatingDays,
+    // Read from the enrollment itself so the calendar names the student even when the
+    // monthly table's page does not hold their row.
+    studentName: first ? `${first.firstName} ${first.lastName}` : null,
+  };
 }
 
 /**

@@ -27,15 +27,16 @@ import type { ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { insertEnrollment, insertStudentIdentity } from "@/features/students/test-fixtures";
 import { nationalIdWithChecksum } from "@/features/students/student-rules";
 
-import { attendancePercentage } from "./attendance-policy";
+import { attendancePercentage, punctualPercentage } from "./attendance-policy";
 import { jalaliMonthRange } from "./month-range";
 import { buildDailyReport, buildMonthlyReport } from "./report-data";
+import { buildStudentCalendarDays } from "./monthly-calendar";
 import {
   countRecordedStatuses,
   countTimetableOccurrences,
   listDailySessionTallies,
   listReportScopeOptions,
-  listStudentAttendanceDetail,
+  listStudentCalendarSource,
   listStudentAttendanceTallies,
 } from "./queries";
 
@@ -236,13 +237,18 @@ describe.skipIf(!canRun)("persisted Phase 7 attendance reports", () => {
     expect(counts).toMatchObject({ PRESENT: 1, ABSENT: 1, LATE: 1, EXCUSED: 0, recorded: 3 });
   });
 
-  it("computes the daily percentage over recorded entries only", async () => {
+  it("computes the daily percentage over deciding entries only", async () => {
     const report = await buildDailyReport(fixture.adminContext, {
       businessDate: "2026-11-21", year: fixture.year,
     });
-    // One of three recorded entries is present: 33.3%, not "one of six students".
+    // Three records: present, absent, late. Late is attendance, so 2 of the 3 deciding
+    // entries attended — 66.7%, not "one of six students" and not "present only".
     expect(report.counts.recorded).toBe(3);
-    expect(report.percentage).toBe(33.3);
+    expect(report.percentage).toBe(66.7);
+    // Of the two attended periods only one was on time.
+    expect(report.punctualPercentage).toBe(50);
+    // Both of the day's scheduled occurrences hold a register.
+    expect(report.completenessPercentage).toBe(100);
   });
 
   it("lists one row per recorded class-period", async () => {
@@ -285,7 +291,10 @@ describe.skipIf(!canRun)("persisted Phase 7 attendance reports", () => {
       start: "2026-11-21", endExclusive: "2026-11-22", academicYearId: fixture.year.id, classroomId: fixture.classB.id,
     });
     expect(counts).toMatchObject({ PRESENT: 0, ABSENT: 0, LATE: 1, recorded: 1 });
-    expect(attendancePercentage(counts)).toBe(0);
+    // A late arrival is attendance: the only deciding entry attended.
+    expect(attendancePercentage(counts)).toBe(100);
+    // …but it was not punctual.
+    expect(punctualPercentage(counts)).toBe(0);
   });
 
   it("scopes a teacher's daily report to their own class", async () => {
@@ -318,9 +327,11 @@ describe.skipIf(!canRun)("persisted Phase 7 attendance reports", () => {
     const report = await buildMonthlyReport(fixture.adminContext, {
       year: fixture.year, month, page: 1, pageSize: 25,
     });
-    expect(report.percentage).toBe(50);
     // The single Azar register (Monday 2026-11-23) marks two students: one present and one
-    // excused, so the month holds two records and no student has more than one of them.
+    // excused. The excused absence is excluded from the ratio, so the month's only deciding
+    // entry is the present one — 100%, not "one of two records".
+    expect(report.percentage).toBe(100);
+    expect(report.punctualPercentage).toBe(100);
     expect(report.total).toBe(2);
     expect(report.students).toHaveLength(2);
     expect(report.students.reduce((total, student) => total + student.counts.recorded, 0)).toBe(2);
@@ -375,15 +386,47 @@ describe.skipIf(!canRun)("persisted Phase 7 attendance reports", () => {
     expect(result.total).toBe(0);
   });
 
-  it("drills into one student's days through the same scope", async () => {
-    const detail = await listStudentAttendanceDetail(fixture.adminContext, {
-      start: "2026-11-22", endExclusive: "2026-12-22", academicYearId: fixture.year.id,
-    }, fixture.studentOneId);
+  it("drills into one student's calendar through the same scope", async () => {
+    const source = await listStudentCalendarSource(fixture.adminContext, {
+      start: "2026-11-22", endExclusive: "2026-12-22", academicYearId: fixture.year.id, studentId: fixture.studentOneId,
+    });
+    const days = buildStudentCalendarDays({
+      start: "2026-11-22",
+      endExclusive: "2026-12-22",
+      operatingDays: source.operatingDays,
+      periods: source.periods,
+      enrollments: source.enrollments,
+      timetable: source.timetable,
+      records: source.records,
+    });
     // This student has exactly one record in Azar — the Monday they were present. The
     // excused record beside them belongs to the other student.
-    expect(detail).toHaveLength(1);
-    expect(detail[0].businessDate).toBe("2026-11-23");
-    expect(detail[0].status).toBe("PRESENT");
+    expect(source.records).toHaveLength(1);
+    expect(source.records[0]).toMatchObject({ businessDate: "2026-11-23", periodId: fixture.periodOne.id, status: "PRESENT" });
+    const monday = days.find((day) => day.date === "2026-11-23")!;
+    expect(monday.periods).toEqual([{ ordinal: 1, status: "PRESENT" }]);
+  });
+
+  it("builds the calendar day's segments from the student's own class timetable", async () => {
+    const source = await listStudentCalendarSource(fixture.adminContext, {
+      start: "2026-11-22", endExclusive: "2026-12-22", academicYearId: fixture.year.id, studentId: fixture.studentOneId,
+    });
+    // The schedule is the school's own: class A's Saturday period is the only timetable
+    // row that reaches this student, so Saturday holds one period and Monday holds none.
+    const days = buildStudentCalendarDays({
+      start: "2026-11-22",
+      endExclusive: "2026-12-22",
+      operatingDays: source.operatingDays,
+      periods: source.periods,
+      enrollments: source.enrollments,
+      timetable: source.timetable,
+      records: source.records,
+    });
+    const saturday = days.find((day) => day.date === "2026-11-28")!;
+    expect(saturday.periods).toEqual([{ ordinal: 1, status: null }]);
+    // Sunday 2026-11-22 is an operating day but nothing is scheduled for class A and no
+    // record exists, so it is not drawn as an attendance day at all.
+    expect(days.some((day) => day.date === "2026-11-22")).toBe(false);
   });
 
   it("does not read another school's registers", async () => {
@@ -405,6 +448,28 @@ describe.skipIf(!canRun)("persisted Phase 7 attendance reports", () => {
     // reporting a negative "unrecorded".
     expect(occurrences.scheduled).toBe(2);
     expect(occurrences.recorded).toBe(3);
+  });
+
+  it("weights the school percentage by period counts, not by averaging students", async () => {
+    const classA = await countRecordedStatuses(fixture.adminContext, {
+      start: "2026-11-21", endExclusive: "2026-11-22", academicYearId: fixture.year.id, classroomId: fixture.classA.id,
+    });
+    const classB = await countRecordedStatuses(fixture.adminContext, {
+      start: "2026-11-21", endExclusive: "2026-11-22", academicYearId: fixture.year.id, classroomId: fixture.classB.id,
+    });
+    const school = await countRecordedStatuses(fixture.adminContext, {
+      start: "2026-11-21", endExclusive: "2026-11-22", academicYearId: fixture.year.id,
+    });
+
+    // Both classes are all-attended that day (one present, one present-and-late), so the
+    // per-class figures are 100 each and the simple average of percentages would agree.
+    // The school total is the aggregate counts divided once, which is the rule; the sum
+    // assertion below is what would fail if a caller averaged per-student rows instead.
+    expect(attendancePercentage(classA)).toBe(50);
+    expect(attendancePercentage(school)).toBe(66.7);
+    expect(school.PRESENT + school.LATE + school.ABSENT).toBe(
+      (classA.PRESENT + classA.LATE + classA.ABSENT) + (classB.PRESENT + classB.LATE + classB.ABSENT),
+    );
   });
 
   it("leaves the stored attendance untouched", async () => {

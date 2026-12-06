@@ -6,7 +6,9 @@ import { JALALI_MONTHS, isoToJalali } from "@/lib/jalali";
 
 import {
   attendancePercentage,
+  dataCompletenessPercentage,
   occurrenceTally,
+  punctualPercentage,
   type AttendanceOccurrenceTally,
   type AttendanceStatusCounts,
 } from "./attendance-policy";
@@ -95,6 +97,10 @@ export type DailyReport = {
   date: string;
   counts: AttendanceStatusCounts;
   percentage: number | null;
+  /** On-time share of the periods that were attended; null when none were. */
+  punctualPercentage: number | null;
+  /** Recorded over scheduled occurrences; null when the timetable schedules nothing. */
+  completenessPercentage: number | null;
   occurrences: AttendanceOccurrenceTally;
   rosterTotal: number;
   unrecordedStudents: number;
@@ -156,6 +162,8 @@ export async function buildDailyReport(
     date: options.businessDate,
     counts,
     percentage: attendancePercentage(counts),
+    punctualPercentage: punctualPercentage(counts),
+    completenessPercentage: dataCompletenessPercentage(timetable.recorded, timetable.scheduled),
     occurrences: occurrenceTally(timetable.scheduled, timetable.recorded),
     rosterTotal,
     unrecordedStudents: Math.max(0, rosterTotal - recordedStudents),
@@ -172,6 +180,10 @@ export type MonthlyReport = {
   operatingDayCount: number;
   counts: AttendanceStatusCounts;
   percentage: number | null;
+  /** On-time share of the periods that were attended; null when none were. */
+  punctualPercentage: number | null;
+  /** Recorded over scheduled occurrences; null when the timetable schedules nothing. */
+  completenessPercentage: number | null;
   occurrences: AttendanceOccurrenceTally;
   students: StudentAttendanceRow[];
   total: number;
@@ -245,6 +257,8 @@ export async function buildMonthlyReport(
     operatingDayCount: countDaysWithin(clamped.start, clamped.endExclusive, operatingDays),
     counts,
     percentage: attendancePercentage(counts),
+    punctualPercentage: punctualPercentage(counts),
+    completenessPercentage: dataCompletenessPercentage(timetable.recorded, timetable.scheduled),
     occurrences: occurrenceTally(timetable.scheduled, timetable.recorded),
     students: studentPage.rows,
     total: studentPage.total,
@@ -267,6 +281,8 @@ async function emptyMonthlyReport(
     operatingDayCount: 0,
     counts: { PRESENT: 0, ABSENT: 0, LATE: 0, EXCUSED: 0, recorded: 0 },
     percentage: null,
+    punctualPercentage: null,
+    completenessPercentage: null,
     occurrences: { scheduled: 0, recorded: 0, unrecorded: 0 },
     students: [],
     total: 0,

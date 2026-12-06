@@ -10,6 +10,7 @@ import { teacherClassroomAccessCondition } from "@/features/scheduling/policy";
 import { getSchoolTimetableSettings } from "@/features/scheduling/queries";
 import { academicWeekNumber, resolveApplicableShift, resolveAttendanceRotationTeacher, resolvePeriodTimes, schoolDayOfWeek } from "@/features/scheduling/week";
 import { getSchoolBusinessDate, addMinutes, schoolLocalDateTimeToInstant } from "@/lib/date";
+import { attendancePercentage, punctualPercentage } from "@/features/reports/attendance-policy";
 import { resolveAttendanceWindow, isAttendancePeriodActive, type AttendanceOccurrenceState } from "./window";
 import type { AttendanceSubmissionStatus } from "./schema";
 
@@ -550,6 +551,15 @@ export type AttendanceSummary = {
   classroomCount: number;
   studentCount: number;
   counts: Record<"PRESENT" | "ABSENT" | "LATE" | "EXCUSED", number>;
+  /**
+   * The day's attendance and punctuality, computed here rather than in the component.
+   *
+   * The same `attendancePercentage` the reports use, over the same four counts: the
+   * dashboard showed `PRESENT / all records` while `/reports` showed a different rule,
+   * which is exactly how one page says ۸۰٪ for a day another says ۷۵٪.
+   */
+  percentage: number | null;
+  punctualPercentage: number | null;
   /** Periods scheduled today that have no session yet. */
   pendingPeriodCount: number;
   periodCount: number;
@@ -583,7 +593,7 @@ export async function getAttendanceSummaryForContext(context: ActiveSchoolMember
   const openPeriodCount = windows.filter((occurrence) => occurrence.state === "OPEN" || occurrence.state === "GRACE").length;
   const overduePeriodCount = windows.filter((occurrence) => occurrence.state === "EXPIRED").length;
   if (classroomIds.length === 0) {
-    return { date, classroomCount: 0, studentCount: 0, counts, pendingPeriodCount: 0, periodCount: 0, openPeriodCount: 0, overduePeriodCount: 0 };
+    return { date, classroomCount: 0, studentCount: 0, counts, percentage: null, punctualPercentage: null, pendingPeriodCount: 0, periodCount: 0, openPeriodCount: 0, overduePeriodCount: 0 };
   }
 
   const rows = await getDb().select({ status: attendanceRecords.status, count: countDistinct(attendanceRecords.id) })
@@ -608,6 +618,8 @@ export async function getAttendanceSummaryForContext(context: ActiveSchoolMember
     classroomCount: classroomIds.length,
     studentCount: Number(studentTotal?.count ?? 0),
     counts,
+    percentage: attendancePercentage({ ...counts, recorded: counts.PRESENT + counts.ABSENT + counts.LATE + counts.EXCUSED }),
+    punctualPercentage: punctualPercentage({ ...counts, recorded: counts.PRESENT + counts.ABSENT + counts.LATE + counts.EXCUSED }),
     pendingPeriodCount,
     periodCount: slots.length,
     openPeriodCount,

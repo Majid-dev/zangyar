@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
 import { Panel, SectionHeading } from "@/components/ui/panel";
-import { ATTENDANCE_REPORT_STATUS_LABELS, type AttendanceStatusCounts } from "@/features/reports/attendance-policy";
+import { ATTENDANCE_REPORT_STATUS_LABELS, attendancePercentage, presentEquivalentCount, type AttendanceStatusCounts } from "@/features/reports/attendance-policy";
 import type { ClassroomSummary, StudentSummary } from "@/features/reports/summary-queries";
 import { ACTIVITY_OUTCOME_LABELS, type ActivityOutcome } from "@/features/activities/policy";
 import { formatPersianDate } from "@/lib/date";
@@ -25,8 +25,12 @@ function StatusLine({ counts }: { counts: AttendanceStatusCounts }) {
           <dd className="tabular-nums font-bold text-primary">{toPersianDigits(counts[status])}</dd>
         </div>
       ))}
+      <div className="flex items-baseline gap-2 border-s border-border ps-4">
+        <dt className="text-xs text-muted">حاضری‌های مؤثر</dt>
+        <dd className="tabular-nums font-bold text-primary">{toPersianDigits(presentEquivalentCount(counts))}</dd>
+      </div>
       <div className="flex items-baseline gap-2">
-        <dt className="text-xs text-muted">کل ثبت‌شده</dt>
+        <dt className="text-xs text-muted">ثبت‌شده</dt>
         <dd className="tabular-nums font-bold text-primary">{toPersianDigits(counts.recorded)}</dd>
       </div>
     </dl>
@@ -66,6 +70,14 @@ export function ClassroomSummaryView({
             <div>
               <p className="text-xs text-muted">درصد حضور</p>
               <p className="mt-1 text-3xl"><Percent value={summary.percentage} /></p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">حضور به‌موقع</p>
+              <p className="mt-1 text-xl"><Percent value={summary.punctualPercentage} /></p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">تکمیل ثبت</p>
+              <p className="mt-1 text-xl"><Percent value={summary.completenessPercentage} /></p>
             </div>
             <div>
               <p className="text-xs text-muted">ثبت‌های ماه</p>
@@ -199,9 +211,7 @@ export function ClassroomSummaryView({
                     <td className="p-3 tabular-nums">{toPersianDigits(student.counts.EXCUSED)}</td>
                     <td className="p-3 tabular-nums text-muted">{toPersianDigits(student.counts.recorded)}</td>
                     <td className="p-3">
-                      {student.counts.recorded === 0 ? <span className="text-muted">—</span> : (
-                        <Percent value={student.counts.PRESENT / student.counts.recorded * 100} />
-                      )}
+                      <Percent value={attendancePercentage(student.counts)} />
                     </td>
                   </tr>
                 ))}
@@ -245,6 +255,10 @@ export function StudentSummaryView({
             <div>
               <p className="text-xs text-muted">درصد حضور</p>
               <p className="mt-1 text-3xl"><Percent value={summary.percentage} /></p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">حضور به‌موقع</p>
+              <p className="mt-1 text-xl"><Percent value={summary.punctualPercentage} /></p>
             </div>
             <div>
               <p className="text-xs text-muted">ثبت‌های دوره</p>
@@ -294,7 +308,7 @@ export function StudentSummaryView({
               <div className="flex items-center gap-3">
                 {enrollment.status === "CLOSED" ? <Badge tone="neutral">بسته‌شده</Badge> : <Badge tone="success">فعال</Badge>}
                 <span className="text-xs text-muted">{toPersianDigits(enrollment.counts.recorded)} ثبت</span>
-                <Percent value={enrollment.counts.recorded === 0 ? null : enrollment.counts.PRESENT / enrollment.counts.recorded * 100} />
+                <Percent value={attendancePercentage(enrollment.counts)} />
               </div>
             </li>
           ))}

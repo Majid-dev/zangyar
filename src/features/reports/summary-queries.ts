@@ -20,7 +20,9 @@ import { buildSubjectPerformance, type StudentPerformanceReportData } from "./pe
 import { teacherClassroomAccessCondition } from "@/features/scheduling/policy";
 import {
   attendancePercentage,
+  dataCompletenessPercentage,
   occurrenceTally,
+  punctualPercentage,
   type AttendanceStatusCounts,
 } from "./attendance-policy";
 import { countRecordedStatuses, countTimetableOccurrences, listOperatingDays, type ReportScope } from "./queries";
@@ -136,6 +138,8 @@ export type ClassroomSummary = {
   enrolledCount: number;
   counts: AttendanceStatusCounts;
   percentage: number | null;
+  punctualPercentage: number | null;
+  completenessPercentage: number | null;
   occurrences: ReturnType<typeof occurrenceTally>;
   operatingDayCount: number;
   activities: ClassroomActivitySummary;
@@ -230,6 +234,8 @@ export async function buildClassroomSummary(
     enrolledCount,
     counts,
     percentage: attendancePercentage(counts),
+    punctualPercentage: punctualPercentage(counts),
+    completenessPercentage: dataCompletenessPercentage(timetable.recorded, timetable.scheduled),
     occurrences: occurrenceTally(timetable.scheduled, timetable.recorded),
     operatingDayCount: countOperatingDaysInRange(input.start, input.endExclusive, operatingDays),
     activities,
@@ -331,6 +337,7 @@ export type StudentSummary = {
   }[];
   counts: AttendanceStatusCounts;
   percentage: number | null;
+  punctualPercentage: number | null;
   activities: { eligible: number; recorded: number };
 };
 
@@ -428,6 +435,7 @@ export async function buildStudentSummary(
     })),
     counts: totals,
     percentage: attendancePercentage(totals),
+    punctualPercentage: punctualPercentage(totals),
     activities: { eligible: eligibleActivityCount, recorded: recordedActivityCount },
   };
 }

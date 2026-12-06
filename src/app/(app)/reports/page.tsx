@@ -1,7 +1,7 @@
 import { AppPage } from "@/components/layout/app-shell";
 import { BackLink, PageHeader } from "@/components/layout/page-header";
 import { requirePageAccess } from "@/features/shell/route-access";
-import { listStudentAttendanceDetail, requireReportAccess } from "@/features/reports/queries";
+import { listStudentCalendarSource, requireReportAccess } from "@/features/reports/queries";
 import {
   buildClassroomTab,
   buildDailyReport,
@@ -17,10 +17,12 @@ import {
   resolveSelectedYear,
 } from "@/features/reports/report-data";
 import { jalaliMonthRange } from "@/features/reports/month-range";
+import { buildStudentCalendarDays } from "@/features/reports/monthly-calendar";
 import type { ReportView } from "@/features/reports/components/attendance-report-view";
 import { AttendanceReportView } from "@/features/reports/components/attendance-report-view";
-import { StudentAttendanceDetail } from "@/features/reports/components/student-attendance-detail";
+import { StudentAttendanceCalendar } from "@/features/reports/components/student-attendance-calendar";
 import { getSchoolBusinessDate } from "@/lib/date";
+import { addJalaliMonths } from "@/lib/jalali";
 
 /**
  * Attendance reports.
@@ -109,22 +111,51 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     ? await buildStudentTab(access.context, { studentId: text(params.studentId), year, month })
     : null;
 
-  // The drill-down behind a monthly row. It is read through the same scope predicates as the
-  // summary, so the detail cannot list a day the summary did not count, and a student id
-  // from outside the reader's reach simply produces no rows.
+  // The drill-down behind a monthly row: the selected student's month as a calendar. The
+  // records come through the same scope predicates as the summary, and the schedule is the
+  // current timetable, so the segment count is the student's actual periods per weekday.
   const studentId = view === "monthly" ? text(params.studentId) : undefined;
-  const detail = studentId && monthly
-    ? await listStudentAttendanceDetail(access.context, {
+  const calendarSource = studentId && monthly && !monthly.outsideYear
+    ? await listStudentCalendarSource(access.context, {
       start: monthly.range.start,
       endExclusive: monthly.range.endExclusive,
       academicYearId: year.id,
       gradeId,
       classroomId,
-    }, studentId)
+      studentId,
+    })
+    : null;
+  const calendarDays = calendarSource
+    ? buildStudentCalendarDays({
+      start: monthly!.range.start,
+      endExclusive: monthly!.range.endExclusive,
+      operatingDays: calendarSource.operatingDays,
+      periods: calendarSource.periods,
+      enrollments: calendarSource.enrollments,
+      timetable: calendarSource.timetable,
+      records: calendarSource.records,
+    })
     : null;
   const detailName = studentId
-    ? monthly?.students.find((row) => row.studentId === studentId)?.studentName ?? null
+    ? calendarSource?.studentName ?? monthly?.students.find((row) => row.studentId === studentId)?.studentName ?? null
     : null;
+
+  // Previous/next month, offered only when the year's term lists the month, so the arrows
+  // never lead to a month the report would show as empty.
+  function monthHref(delta: number) {
+    const target = addJalaliMonths({ jy: month.jy, jm: month.jm, jd: 1 }, delta);
+    const value = `${target.jy}-${target.jm}`;
+    if (!monthChoices.some((choice) => choice.value === value)) return undefined;
+    const query = new URLSearchParams();
+    for (const [key, raw] of Object.entries(params)) {
+      const single = typeof raw === "string" ? raw : undefined;
+      if (single && key !== "month") query.set(key, single);
+    }
+    query.set("month", value);
+    return { href: `/reports?${query.toString()}` };
+  }
+  const previousMonth = monthHref(-1);
+  const nextMonth = monthHref(1);
 
   // The header names the tab, because the four readings answer different questions; the
   // calculation note is kept in all of them, since it governs the percentage every tab shows.
@@ -163,9 +194,16 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           selectedStudentId={text(params.studentId)}
           monthLabelText={monthLabelText}
         />
-        {studentId && detail ? (
+        {studentId && calendarDays ? (
           <div className="mt-4">
-            <StudentAttendanceDetail rows={detail} studentName={detailName} />
+            <StudentAttendanceCalendar
+              studentName={detailName}
+              monthLabel={monthLabelText}
+              days={calendarDays}
+              operatingDays={calendarSource?.operatingDays ?? []}
+              previous={previousMonth}
+              next={nextMonth}
+            />
           </div>
         ) : null}
       </div>

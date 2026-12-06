@@ -9,7 +9,7 @@ import { JalaliDatePicker } from "@/components/ui/jalali-date-picker";
 import { Field } from "@/components/ui/field";
 import { SearchPicker } from "@/components/ui/search-picker";
 import { Panel, SectionHeading } from "@/components/ui/panel";
-import { ATTENDANCE_REPORT_STATUS_LABELS, type AttendanceStatusCounts } from "@/features/reports/attendance-policy";
+import { ATTENDANCE_REPORT_STATUS_LABELS, attendancePercentage, presentEquivalentCount, type AttendanceStatusCounts } from "@/features/reports/attendance-policy";
 import type { DailyReport, MonthlyReport } from "@/features/reports/report-data";
 import type { ClassroomSummary, StudentSummary } from "@/features/reports/summary-queries";
 import { ClassroomSummaryView, StudentSummaryView } from "./summary-views";
@@ -39,6 +39,18 @@ function Percent({ value, strong = false }: { value: number | null; strong?: boo
  * registers were marked — and four boxes would give them a visual weight they do not have
  * against the figure that matters, which is the percentage.
  */
+/**
+ * The status figures, as one line of labelled counts.
+ *
+ * A row rather than four separate cards: the statuses are one fact — how a day's registers
+ * were marked — and separate boxes would give them a visual weight they do not have against
+ * the figure that matters, which is the percentage.
+ *
+ * The two absences are named separately and never summed into one "غیبت", because they are
+ * not the same judgement: an excused absence is excluded from the percentage entirely and
+ * folding it in with the unexcused kind would make the count contradict the figure beside
+ * it. The trailing pair states what the percentage is actually made of.
+ */
 function StatusCounts({ counts }: { counts: AttendanceStatusCounts }) {
   return (
     <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
@@ -48,8 +60,12 @@ function StatusCounts({ counts }: { counts: AttendanceStatusCounts }) {
           <dd className="tabular-nums font-bold text-primary">{toPersianDigits(counts[status])}</dd>
         </div>
       ))}
+      <div className="flex items-baseline gap-2 border-s border-border ps-4">
+        <dt className="text-xs text-muted">حاضری‌های مؤثر</dt>
+        <dd className="tabular-nums font-bold text-primary">{toPersianDigits(presentEquivalentCount(counts))}</dd>
+      </div>
       <div className="flex items-baseline gap-2">
-        <dt className="text-xs text-muted">کل ثبت‌شده</dt>
+        <dt className="text-xs text-muted">ثبت‌شده</dt>
         <dd className="tabular-nums font-bold text-primary">{toPersianDigits(counts.recorded)}</dd>
       </div>
     </dl>
@@ -296,13 +312,21 @@ function DailyBody({ report }: { report: DailyReport }) {
             title="خلاصه‌ی روز"
             description={report.counts.recorded === 0
               ? "برای این روز هیچ حضور و غیابی ثبت نشده است؛ درصدی برای نمایش وجود ندارد."
-              : "درصد از ثبت‌های واقعی همین روز محاسبه شده است."}
+              : "درصد از ثبت‌های تصمیم‌گیرنده‌ی همین روز: تأخیر حضور است، موجه درصد را کم نمی‌کند و ثبت‌نشده در مخرج نیست."}
             action={<Badge tone={report.counts.recorded === 0 ? "neutral" : "success"}>{toPersianDigits(report.counts.recorded)} ثبت</Badge>}
           />
           <div className="mt-5 flex flex-wrap items-end gap-x-8 gap-y-4">
             <div>
               <p className="text-xs text-muted">درصد حضور</p>
               <p className="mt-1 text-3xl"><Percent value={report.percentage} strong /></p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">حضور به‌موقع</p>
+              <p className="mt-1 text-xl"><Percent value={report.punctualPercentage} /></p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">تکمیل ثبت</p>
+              <p className="mt-1 text-xl"><Percent value={report.completenessPercentage} /></p>
             </div>
             <div>
               <p className="text-xs text-muted">دانش‌آموزان ثبت‌شده</p>
@@ -378,7 +402,7 @@ function DailyBody({ report }: { report: DailyReport }) {
                       <td className="p-3 tabular-nums text-muted">
                         {coverage ? `${toPersianDigits(coverage.recorded)} / ${toPersianDigits(coverage.roster)}` : "—"}
                       </td>
-                      <td className="p-3"><Percent value={session.counts.recorded === 0 ? null : session.counts.PRESENT / session.counts.recorded * 100} /></td>
+                      <td className="p-3"><Percent value={attendancePercentage(session.counts)} /></td>
                     </tr>
                   );
                 })}
@@ -412,12 +436,20 @@ function MonthlyBody({ report, hrefFor }: { report: MonthlyReport; hrefFor: (upd
             title="خلاصه‌ی ماه"
             description={report.counts.recorded === 0
               ? "در این ماه هیچ حضوری ثبت نشده است؛ درصدی برای نمایش وجود ندارد."
-              : "درصد از همه‌ی ثبت‌های واقعی این ماه محاسبه شده است."}
+              : "درصد از ثبت‌های تصمیم‌گیرنده محاسبه شده است: تأخیر حضور است، غیبت موجه درصد را کم نمی‌کند و ثبت‌نشده در مخرج نیست."}
           />
           <div className="mt-5 flex flex-wrap items-end gap-x-8 gap-y-4">
             <div>
               <p className="text-xs text-muted">درصد حضور</p>
               <p className="mt-1 text-3xl"><Percent value={report.percentage} strong /></p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">حضور به‌موقع</p>
+              <p className="mt-1 text-xl"><Percent value={report.punctualPercentage} /></p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">تکمیل ثبت</p>
+              <p className="mt-1 text-xl"><Percent value={report.completenessPercentage} /></p>
             </div>
             <div>
               <p className="text-xs text-muted">دانش‌آموزان با ثبت</p>
@@ -494,7 +526,7 @@ function MonthlyBody({ report, hrefFor }: { report: MonthlyReport; hrefFor: (upd
                     <td className="p-3 tabular-nums">{toPersianDigits(student.counts.LATE)}</td>
                     <td className="p-3 tabular-nums">{toPersianDigits(student.counts.EXCUSED)}</td>
                     <td className="p-3 tabular-nums text-muted">{toPersianDigits(student.counts.recorded)}</td>
-                    <td className="p-3"><Percent value={student.counts.recorded === 0 ? null : student.counts.PRESENT / student.counts.recorded * 100} /></td>
+                    <td className="p-3"><Percent value={attendancePercentage(student.counts)} /></td>
                   </tr>
                 ))}
               </tbody>
