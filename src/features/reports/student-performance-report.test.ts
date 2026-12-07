@@ -74,3 +74,45 @@ describe("StudentPerformanceReport markup", () => {
     expect(markup).not.toContain("بازگشت");
   });
 });
+
+/** The report markup for one subject's exam average, with no other row to confuse it. */
+function markupForAverage(subjectId: string, examAverage: number | null) {
+  const only: StudentPerformanceReportData = {
+    ...report,
+    subjects: [{ ...report.subjects[0], subjectId, examAverage, examCount: examAverage === null ? 0 : 1 }],
+  };
+  return renderToStaticMarkup(createElement(StudentPerformanceReport, { report: only }));
+}
+
+/**
+ * The exam cell's own span, so a `text-danger` elsewhere on the page (the «صفر», the
+ * homework tag) cannot make a tone assertion pass or fail for the wrong reason.
+ */
+function examCell(html: string) {
+  const match = /<td class="p-2\.5">(<span[^>]*>.*?<\/span>)<\/td>/.exec(html);
+  return match?.[1] ?? "";
+}
+
+describe("StudentPerformanceReport exam score tone", () => {
+  it("shows an average below ten in the danger tone", () => {
+    expect(examCell(markupForAverage("low", 9.4))).toContain("text-danger");
+    // 9.96 rounds to 10 for display, but the average itself is still below the pass mark,
+    // so the tone follows the average rather than the rounded string.
+    expect(examCell(markupForAverage("edge", 9.96))).toContain("text-danger");
+  });
+
+  it("keeps an average of ten or more in the ordinary tone", () => {
+    for (const value of [10, 10.4, 17.5, 20]) {
+      const cell = examCell(markupForAverage(`pass-${value}`, value));
+      expect(cell).toContain("text-primary");
+      expect(cell).not.toContain("text-danger");
+    }
+  });
+
+  it("leaves a missing average a neutral dash rather than a red zero", () => {
+    const cell = examCell(markupForAverage("none", null));
+    expect(cell).toContain("—");
+    expect(cell).not.toContain("text-danger");
+    expect(cell).not.toContain("۰.۰");
+  });
+});

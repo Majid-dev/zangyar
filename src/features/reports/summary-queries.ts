@@ -143,7 +143,7 @@ export type ClassroomSummary = {
   occurrences: ReturnType<typeof occurrenceTally>;
   operatingDayCount: number;
   activities: ClassroomActivitySummary;
-  roster: { enrollmentId: string; studentId: string; name: string; admissionNumber: string; counts: AttendanceStatusCounts }[];
+  roster: { enrollmentId: string; studentId: string; name: string; studentNumber: string; counts: AttendanceStatusCounts }[];
 };
 
 /**
@@ -256,7 +256,8 @@ async function listClassroomRosterAttendance(context: ActiveSchoolMembership, sc
     studentId: students.id,
     firstName: students.firstName,
     lastName: students.lastName,
-    admissionNumber: enrollments.admissionNumber,
+    classroomId: classrooms.id,
+    studentNumber: students.studentNumber,
     status: attendanceRecords.status,
     value: count(),
   }).from(attendanceRecords)
@@ -275,7 +276,7 @@ async function listClassroomRosterAttendance(context: ActiveSchoolMembership, sc
     ))
     .groupBy(
       enrollments.id, students.id, students.firstName, students.lastName,
-      enrollments.admissionNumber, attendanceRecords.status,
+      classrooms.id, students.studentNumber, attendanceRecords.status,
     )
     .orderBy(asc(students.lastName), asc(students.firstName));
 
@@ -285,7 +286,7 @@ async function listClassroomRosterAttendance(context: ActiveSchoolMembership, sc
       enrollmentId: row.enrollmentId,
       studentId: row.studentId,
       name: `${row.firstName} ${row.lastName}`,
-      admissionNumber: row.admissionNumber,
+      studentNumber: row.studentNumber,
       counts: { PRESENT: 0, ABSENT: 0, LATE: 0, EXCUSED: 0, recorded: 0 },
     };
     entry.counts[row.status as keyof AttendanceStatusCounts] += Number(row.value);
@@ -502,7 +503,9 @@ export async function buildStudentPerformanceReport(
       eq(activityRecords.schoolId, context.schoolId),
       inArray(activityRecords.enrollmentId, enrollmentRows.map((row) => row.enrollmentId)),
       eq(classActivities.academicYearId, input.year.id),
-      eq(classActivities.status, "ACTIVE"),
+      // Archived activities are included: archiving retires an activity from the active
+      // lists, it does not un-record the results students already earned from it. The
+      // report is history, so it reads every activity the student was marked on.
       // Report scope, not activity authorship: a teacher reads the student's results in
       // the classes they reach, the same set `countRecordedOutcomes` counts beside it.
       gte(classActivities.activityDate, input.start),
@@ -543,6 +546,10 @@ export async function buildStudentPerformanceReport(
  * and the student's enrollment covered its date — the same effective-range rule the outcome
  * grid uses. Counted in SQL against the enrollment dates rather than by fetching each
  * activity, so a term's history is one aggregate.
+ *
+ * Archived activities are counted: they are part of what the student was marked on, and
+ * the recorded-outcome count beside this one includes their results. Leaving them out
+ * here would make the summary's two activity figures describe different sets.
  */
 async function countEligibleActivities(
   context: ActiveSchoolMembership,
@@ -558,7 +565,6 @@ async function countEligibleActivities(
       eq(classActivities.schoolId, context.schoolId),
       eq(classActivities.classroomId, enrollments.classroomId),
       eq(classActivities.academicYearId, enrollments.academicYearId),
-      eq(classActivities.status, "ACTIVE"),
       gte(classActivities.activityDate, input.start),
       lt(classActivities.activityDate, input.endExclusive),
       // The enrollment must have been effective on the activity's own date.

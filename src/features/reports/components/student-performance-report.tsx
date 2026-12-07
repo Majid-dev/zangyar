@@ -51,8 +51,18 @@ function HomeworkTags({ counts }: { counts: Record<QualityOutcome, number> }) {
 
 function ExamCell({ subject }: { subject: SubjectPerformance }) {
   const average = formatAverage(subject.examAverage);
+  // No average is a dash in the neutral tone: it is not a zero, and colouring it as a
+  // failing mark would report a score the student never received.
   if (average === null) return <span className="text-muted">—</span>;
-  return <span className="tabular-nums font-black text-primary" title={`میانگین ${toPersianDigits(subject.examCount)} نمره`}>{toPersianDigits(average)}</span>;
+  // Below the pass mark the figure is shown in the danger tone; ten and above keep the
+  // report's ordinary text colour. Only the colour depends on the threshold — the number
+  // is still `formatAverage`, so rounding and formatting are untouched.
+  const tone = subject.examAverage !== null && subject.examAverage < 10 ? "text-danger" : "text-primary";
+  return (
+    <span className={`tabular-nums font-black ${tone}`} title={`میانگین ${toPersianDigits(subject.examCount)} نمره`}>
+      {toPersianDigits(average)}
+    </span>
+  );
 }
 
 function ParticipationCell({ subject }: { subject: SubjectPerformance }) {

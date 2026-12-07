@@ -518,7 +518,7 @@ function MonthlyBody({ report, hrefFor }: { report: MonthlyReport; hrefFor: (upd
                   <tr key={student.enrollmentId} className="border-t border-border">
                     <th scope="row" className="p-3 text-start">
                       <a href={hrefFor({ studentId: student.studentId })} className="font-bold text-primary hover:text-secondary">{student.studentName}</a>
-                      <span className="ms-2 text-xs text-muted">{student.admissionNumber}</span>
+                      <span className="ms-2 text-xs text-muted">{student.studentNumber}</span>
                     </th>
                     <td className="p-3 text-muted">{student.classroomName}</td>
                     <td className="p-3 tabular-nums">{toPersianDigits(student.counts.PRESENT)}</td>

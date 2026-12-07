@@ -310,9 +310,9 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom and student summaries", ()
     const summary = await buildStudentSummary(fixture.adminContext, {
       studentId: fixture.studentId, year: fixture.year, start: RANGE.start, endExclusive: RANGE.endExclusive,
     });
-    // The active class A activity is eligible and marked; the archived one is not counted
-    // as eligible because eligibility counts active activities only.
-    expect(summary!.activities.eligible).toBe(1);
+    // Both class A activities are eligible — the archived one included, since the student
+    // was marked on it too. Only the active one holds an outcome.
+    expect(summary!.activities.eligible).toBe(2);
     expect(summary!.activities.recorded).toBe(1);
   });
 
@@ -411,6 +411,51 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom and student summaries", ()
     expect(math.examAverage).toBeCloseTo(17.5);
     expect(math.homework).toEqual({ EXCELLENT: 1, GOOD: 0, AVERAGE: 0, WEAK: 1, ZERO: 0 });
     expect(math.participationPercent).toBeNull();
+  });
+
+  it("includes archived activities in the report", async () => {
+    // Archiving retires an activity from the active lists; it does not un-record the
+    // results the student already earned. All three categories are seeded archived, so
+    // the report cannot be correct by handling only one of them.
+    const seeded = await fixture.db.insert(classActivities).values([
+      {
+        schoolId: fixture.school.id, classroomId: fixture.classA.id, academicYearId: fixture.year.id,
+        activityDate: "2026-11-30", subjectId: fixture.math.id, category: "CLASSROOM_EXAM",
+        title: "آزمون بایگانی‌شده", createdByMembershipId: fixture.teacherAId, status: "ARCHIVED",
+        archivedAt: new Date(NOW), archivedByMembershipId: fixture.teacherAId,
+      },
+      {
+        schoolId: fixture.school.id, classroomId: fixture.classA.id, academicYearId: fixture.year.id,
+        activityDate: "2026-12-01", subjectId: fixture.math.id, category: "CLASSROOM_HOMEWORK",
+        title: "تکلیف بایگانی‌شده", createdByMembershipId: fixture.teacherAId, status: "ARCHIVED",
+        archivedAt: new Date(NOW), archivedByMembershipId: fixture.teacherAId,
+      },
+      {
+        schoolId: fixture.school.id, classroomId: fixture.classA.id, academicYearId: fixture.year.id,
+        activityDate: "2026-12-02", subjectId: fixture.math.id, category: "GROUP_WORK",
+        title: "کار گروهی بایگانی‌شده", createdByMembershipId: fixture.teacherAId, status: "ARCHIVED",
+        archivedAt: new Date(NOW), archivedByMembershipId: fixture.teacherAId,
+      },
+    ]).returning();
+
+    await fixture.db.insert(activityRecords).values([
+      { schoolId: fixture.school.id, classActivityId: seeded[0].id, enrollmentId: fixture.firstEnrollmentId, classroomId: fixture.classA.id, score: "16.00", recordedByMembershipId: fixture.teacherAId },
+      { schoolId: fixture.school.id, classActivityId: seeded[1].id, enrollmentId: fixture.firstEnrollmentId, classroomId: fixture.classA.id, outcome: "GOOD", recordedByMembershipId: fixture.teacherAId },
+      { schoolId: fixture.school.id, classActivityId: seeded[2].id, enrollmentId: fixture.firstEnrollmentId, classroomId: fixture.classA.id, outcome: "NOT_PARTICIPATED", recordedByMembershipId: fixture.teacherAId },
+    ]);
+
+    const report = await buildStudentPerformanceReport(fixture.adminContext, {
+      studentId: fixture.studentId, year: fixture.year, start: RANGE.start, endExclusive: RANGE.endExclusive,
+    });
+    const math = report!.subjects.find((subject) => subject.subjectId === fixture.math.id)!;
+    // The only exam in the range is the archived one, and its 16 is the average the term
+    // actually holds; the archived homework and group work are counted the same way as
+    // the active group-work result seeded beside them.
+    expect(math.examCount).toBe(1);
+    expect(math.examAverage).toBeCloseTo(16);
+    expect(math.homework.GOOD).toBe(1);
+    expect(math.participated).toBe(1);
+    expect(math.notParticipated).toBe(1);
   });
 
   it("keeps another school's results out of the report", async () => {

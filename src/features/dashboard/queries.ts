@@ -4,8 +4,9 @@ import { and, count, countDistinct, desc, eq, inArray } from "drizzle-orm";
 
 import { requireSchoolAccess, type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
-import { attendanceRecords, auditLogs, classrooms, enrollments, schoolMemberships, students } from "@/lib/db/schema";
-import { getSchoolBusinessDate } from "@/lib/date";
+import { attendanceRecords, auditLogs, classActivities, classrooms, enrollments, schoolMemberships, students } from "@/lib/db/schema";
+import { getSchoolBusinessDate, formatPersianDate } from "@/lib/date";
+import { ACTIVITY_CATEGORY_LABELS, type ActivityCategory } from "@/features/activities/policy";
 import {
   getAttendanceSummaryForContext,
   listAttendanceSlotsForContext,
@@ -281,7 +282,24 @@ async function countRecordedTeacherPeriods(
   return rows.length;
 }
 
-/** One thing that demonstrably happened, as the dashboard renders it. */
+/**
+ * The teacher's recent feed: one entry per register they took, plus one per classroom
+ * activity they recorded, merged newest first.
+ *
+ * **The duplicate entries were a fan-out, not a double write.** The register is written
+ * once per *student*, so a class of thirty produced thirty audit events carrying the same
+ * `periodId` and `businessDate` — and the old feed rendered every one of them, which is
+ * why a single period appeared two or three times for a small class. The fix is here, at
+ * the read: the attendance events are grouped back to the occurrence they were about
+ * (`entityId` is the attendance *record*, so grouping is by the period and date in the
+ * metadata), keeping the earliest event's time as when the register was taken. Keying on
+ * `entityId` would have deduplicated nothing; keying on the occurrence cannot merge two
+ * different classes, dates, or periods, because all three are in the key.
+ *
+ * Activities come from `class_activities` rather than from the log: the row already
+ * carries who recorded it and when, so a second write would be a second source of truth
+ * for the same fact.
+ */
 export type DashboardActivity = {
   id: string;
   title: string;
@@ -289,73 +307,112 @@ export type DashboardActivity = {
   tone: "success" | "info" | "warning";
 };
 
-/**
- * What actually happened, read from the log rather than composed.
- *
- * The feed is a query over `audit_logs` narrowed to this membership as the actor, so an
- * entry exists only because an operation was performed and recorded — there is no path
- * by which a sentence appears for something that did not occur. That is the correction:
- * the previous feed was a fixed pair of strings chosen by comparing a count against
- * zero, which let it announce "all of today's registers are complete" to a teacher who
- * had recorded nothing, because a count of periods still *owed* says nothing about what
- * was done.
- *
- * Only attendance and enrollment actions are listed, because those are what this
- * dashboard is about; a school's whole audit trail belongs on an audit screen, not
- * beside a teacher's day. Each title is phrased from the log's own action and metadata,
- * and a field the metadata does not carry is simply left out rather than invented.
- */
-async function getRecentActivities(context: ActiveSchoolMembership, timezone: string): Promise<DashboardActivity[]> {
-  const rows = await getDb().select({
-    id: auditLogs.id,
-    action: auditLogs.action,
-    metadata: auditLogs.metadata,
-    occurredAt: auditLogs.occurredAt,
-  }).from(auditLogs)
-    .where(and(
-      eq(auditLogs.schoolId, context.schoolId),
-      eq(auditLogs.actorMembershipId, context.membershipId),
-      inArray(auditLogs.action, [
-        "ATTENDANCE_SUBMITTED",
-        "ATTENDANCE_CORRECTED",
-        "ATTENDANCE_CORRECTED_BY_ADMIN",
-        "ENROLLMENT_CREATED",
-        "ENROLLMENT_CLOSED",
-        "ENROLLMENT_TRANSFERRED",
-      ]),
-    ))
-    .orderBy(desc(auditLogs.occurredAt))
-    .limit(6);
+export async function getRecentActivities(
+  context: ActiveSchoolMembership,
+  timezone: string,
+  db: ReturnType<typeof getDb> = getDb(),
+): Promise<DashboardActivity[]> {
+  const [attendanceEvents, activityRows] = await Promise.all([
+    db.select({
+      id: auditLogs.id,
+      action: auditLogs.action,
+      metadata: auditLogs.metadata,
+      occurredAt: auditLogs.occurredAt,
+    }).from(auditLogs)
+      .where(and(
+        eq(auditLogs.schoolId, context.schoolId),
+        eq(auditLogs.actorMembershipId, context.membershipId),
+        inArray(auditLogs.action, [
+          "ATTENDANCE_SUBMITTED",
+          "ATTENDANCE_CORRECTED",
+          "ATTENDANCE_CORRECTED_BY_ADMIN",
+        ]),
+      ))
+      .orderBy(desc(auditLogs.occurredAt))
+      .limit(120),
+    // Tenancy and authorship are the same condition here: a teacher sees the activities
+    // they created. The class name is joined from the same school, so a classroom id
+    // from elsewhere cannot resolve to a name.
+    db.select({
+      id: classActivities.id,
+      title: classActivities.title,
+      category: classActivities.category,
+      activityDate: classActivities.activityDate,
+      createdAt: classActivities.createdAt,
+      classroomName: classrooms.name,
+    }).from(classActivities)
+      .innerJoin(classrooms, and(
+        eq(classrooms.id, classActivities.classroomId),
+        eq(classrooms.schoolId, context.schoolId),
+      ))
+      .where(and(
+        eq(classActivities.schoolId, context.schoolId),
+        eq(classActivities.createdByMembershipId, context.membershipId),
+        eq(classActivities.status, "ACTIVE"),
+      ))
+      .orderBy(desc(classActivities.createdAt))
+      .limit(20),
+  ]);
+
+  // One entry per occurrence. The events arrive newest-first, and the first one seen for
+  // an occurrence is the latest operation on it — a correction after a submission shows
+  // as a correction, at the time it was made.
+  const seen = new Set<string>();
+  const attendance: { id: string; at: Date; title: string; tone: DashboardActivity["tone"] }[] = [];
+  for (const event of attendanceEvents) {
+    const meta = event.metadata ?? {};
+    const businessDate = typeof meta.businessDate === "string" ? meta.businessDate : null;
+    const periodId = typeof meta.periodId === "string" ? meta.periodId : null;
+    // A record without both halves of the occurrence cannot be deduplicated honestly, so
+    // it is left out rather than guessed at.
+    if (!businessDate || !periodId) continue;
+    const key = `${businessDate}:${periodId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const ordinal = typeof meta.periodOrdinal === "number" ? meta.periodOrdinal : null;
+    const periodSuffix = ordinal === null ? "" : ` زنگ ${ordinal}`;
+    const dateSuffix = ` (${formatPersianDate(businessDate)})`;
+    attendance.push({
+      id: event.id,
+      at: event.occurredAt,
+      tone: event.action === "ATTENDANCE_SUBMITTED" ? "success"
+        : event.action === "ATTENDANCE_CORRECTED_BY_ADMIN" ? "warning"
+          : "info",
+      title: event.action === "ATTENDANCE_SUBMITTED"
+        ? `حضور و غیاب${periodSuffix} ثبت شد${dateSuffix}`
+        : event.action === "ATTENDANCE_CORRECTED"
+          ? `حضور و غیاب${periodSuffix} اصلاح شد${dateSuffix}`
+          : `حضور و غیاب${periodSuffix} توسط مدیر اصلاح شد${dateSuffix}`,
+    });
+  }
+
+  const activities = activityRows.map((row) => ({
+    id: `activity:${row.id}`,
+    at: row.createdAt,
+    tone: "info" as const,
+    title: `${ACTIVITY_CATEGORY_LABELS[row.category as ActivityCategory] ?? "فعالیت کلاسی"} «${row.title}» در ${row.classroomName} ثبت شد`,
+    // The activity's own date, not its creation time: a teacher may record Monday's
+    // homework on Tuesday, and the class did it on Monday.
+    meta: formatPersianDate(row.activityDate),
+  }));
 
   const formatter = new Intl.DateTimeFormat("fa-IR", {
     timeZone: timezone, month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   });
 
-  return rows.map((row) => {
-    const meta = row.metadata ?? {};
-    const ordinal = typeof meta.periodOrdinal === "number" ? meta.periodOrdinal : null;
-    const businessDate = typeof meta.businessDate === "string" ? meta.businessDate : null;
-    const periodSuffix = ordinal === null ? "" : ` زنگ ${ordinal}`;
-    const dateSuffix = businessDate === null ? "" : ` (${businessDate})`;
-    return {
-      id: row.id,
-      meta: formatter.format(row.occurredAt),
-      tone: row.action === "ATTENDANCE_SUBMITTED" ? "success" as const
-        : row.action === "ATTENDANCE_CORRECTED_BY_ADMIN" ? "warning" as const
-          : "info" as const,
-      title: row.action === "ATTENDANCE_SUBMITTED"
-        ? `حضور و غیاب${periodSuffix} ثبت شد${dateSuffix}`
-        : row.action === "ATTENDANCE_CORRECTED"
-          ? `حضور و غیاب${periodSuffix} اصلاح شد${dateSuffix}`
-          : row.action === "ATTENDANCE_CORRECTED_BY_ADMIN"
-            ? `حضور و غیاب${periodSuffix} توسط مدیر اصلاح شد${dateSuffix}`
-            : row.action === "ENROLLMENT_CREATED"
-              ? "ثبت‌نام دانش‌آموز انجام شد"
-              : row.action === "ENROLLMENT_CLOSED"
-                ? "ثبت‌نام دانش‌آموز بسته شد"
-                : "دانش‌آموز به کلاس دیگری منتقل شد",
-    };
-  });
+  const merged = [...attendance.map((entry) => ({
+    id: entry.id,
+    title: entry.title,
+    meta: formatter.format(entry.at),
+    tone: entry.tone,
+    at: entry.at.getTime(),
+  })), ...activities.map((entry) => ({ id: entry.id, title: entry.title, meta: entry.meta, tone: entry.tone, at: entry.at.getTime() }))];
+
+  return merged
+    .sort((left, right) => right.at - left.at)
+    .slice(0, 6)
+    .map(({ id, title, meta, tone }) => ({ id, title, meta, tone }));
 }
 
 export async function getDashboardDataForContext(context: ActiveSchoolMembership): Promise<DashboardData> {  const date = getSchoolBusinessDate(context.school.timezone);

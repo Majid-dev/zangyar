@@ -203,7 +203,7 @@ export function ClassroomSummaryView({
                       >
                         {student.name}
                       </Link>
-                      <span className="ms-2 text-xs text-muted">{student.admissionNumber}</span>
+                      <span className="ms-2 text-xs text-muted">{student.studentNumber}</span>
                     </th>
                     <td className="p-3 tabular-nums">{toPersianDigits(student.counts.PRESENT)}</td>
                     <td className="p-3 tabular-nums">{toPersianDigits(student.counts.ABSENT)}</td>
@@ -248,7 +248,7 @@ export function StudentSummaryView({
           <SectionHeading
             eyebrow={summary.student.studentNumber}
             title={summary.student.name}
-            description={`دوره‌ی ${monthLabel}${summary.student.admissionNumber ? ` · شماره‌ی ثبت‌نام ${summary.student.admissionNumber}` : ""}`}
+            description={`دوره‌ی ${monthLabel}`}
             action={<Badge tone="info">{toPersianDigits(summary.enrollments.length)} ثبت‌نام در این سال</Badge>}
           />
           <div className="mt-5 flex flex-wrap items-end gap-x-8 gap-y-4">
