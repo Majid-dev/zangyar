@@ -69,6 +69,8 @@ try {
       to_regclass('public.enrollments') as enrollments,
       to_regclass('public.attendance_sessions') as attendance_sessions,
       to_regclass('public.attendance_records') as attendance_records,
+      to_regclass('public.class_activities') as class_activities,
+      to_regclass('public.activity_records') as activity_records,
       to_regclass('public.notification_outbox') as notification_outbox,
       to_regclass('public.audit_logs') as audit_logs,
       to_regclass('public.teacher_profiles') as teacher_profiles,
@@ -273,6 +275,86 @@ try {
     if (!periodColumns.has(required)) {
       throw new Error(`Clean migration omitted school_periods column: ${required}`);
     }
+  }
+  // Phase 7: an activity records when and by whom it was archived, and the school has one
+  // activity-notification switch beside the attendance toggles.
+  const activityColumns = await migrated.query(`
+    select column_name, is_nullable from information_schema.columns
+    where table_schema = 'public' and table_name = 'class_activities'
+  `);
+  const activityColumnNames = new Set(activityColumns.rows.map((row) => row.column_name));
+  for (const required of ["archived_at", "archived_by_membership_id", "updated_by_membership_id", "subject_id"]) {
+    if (!activityColumnNames.has(required)) {
+      throw new Error(`Clean migration omitted class_activities column: ${required}`);
+    }
+  }
+  // The lesson must be pinned to the same school, so a subject from another tenant cannot
+  // be named as this activity's lesson.
+  const lessonFk = await migrated.query(`
+    select conname from pg_constraint
+    where conrelid = 'public.class_activities'::regclass and conname = 'class_activities_school_subject_fk'
+  `);
+  if (lessonFk.rows.length !== 1) {
+    throw new Error("Clean migration omitted the class_activities lesson foreign key.");
+  }
+  const activityRecordColumns = await migrated.query(`
+    select column_name from information_schema.columns
+    where table_schema = 'public' and table_name = 'activity_records'
+  `);
+  const activityRecordColumnNames = new Set(activityRecordColumns.rows.map((row) => row.column_name));
+  for (const required of ["recorded_by_membership_id", "updated_by_membership_id", "outcome", "score"]) {
+    if (!activityRecordColumnNames.has(required)) {
+      throw new Error(`Clean migration omitted activity_records column: ${required}`);
+    }
+  }
+  // An exam stores a score and no outcome code, so `outcome` must be nullable and the score
+  // bounded by the 0..20 check the amendment added.
+  const outcomeNullable = await migrated.query(`
+    select is_nullable from information_schema.columns
+    where table_schema = 'public' and table_name = 'activity_records' and column_name = 'outcome'
+  `);
+  if (outcomeNullable.rows[0]?.is_nullable !== 'YES') {
+    throw new Error("activity_records.outcome is not nullable, so an exam result cannot be stored.");
+  }
+  const scoreCheck = await migrated.query(`
+    select conname from pg_constraint
+    where conrelid = 'public.activity_records'::regclass and conname = 'activity_records_score_range_check'
+  `);
+  if (scoreCheck.rows.length !== 1) {
+    throw new Error("Clean migration omitted the activity_records score range check.");
+  }
+  // One outcome per student per activity is the rule the bulk upsert depends on, so the
+  // clean database must carry the unique constraint that enforces it under concurrency.
+  const outcomeUnique = await migrated.query(`
+    select conname from pg_constraint
+    where conrelid = 'public.activity_records'::regclass and conname = 'activity_records_activity_enrollment_unique'
+  `);
+  if (outcomeUnique.rows.length !== 1) {
+    throw new Error("Clean migration omitted the activity_records activity/enrollment uniqueness rule.");
+  }
+  const activityCheck = await migrated.query(`
+    select conname from pg_constraint
+    where conrelid = 'public.class_activities'::regclass and conname = 'class_activities_archive_pair_check'
+  `);
+  if (activityCheck.rows.length !== 1) {
+    throw new Error("Clean migration omitted the class_activities archive-pair constraint.");
+  }
+  const activityIndex = await migrated.query(`
+    select indexname from pg_indexes
+    where schemaname = 'public' and tablename = 'class_activities' and indexname = 'class_activities_school_year_status_date_idx'
+  `);
+  if (activityIndex.rows.length !== 1) {
+    throw new Error("Clean migration omitted the class_activities year/status index.");
+  }
+  const activityNotify = await migrated.query(`
+    select column_name, column_default from information_schema.columns
+    where table_schema = 'public' and table_name = 'school_settings' and column_name = 'notify_on_activity'
+  `);
+  if (activityNotify.rows.length !== 1) {
+    throw new Error("Clean migration omitted school_settings.notify_on_activity.");
+  }
+  if (!String(activityNotify.rows[0].column_default).startsWith("false")) {
+    throw new Error("Clean migration gave school_settings.notify_on_activity a non-false default.");
   }
   const phaseSixColumnNames = new Set(columnsByTable.get("attendance_sessions") ?? []);
   for (const required of ["period_id", "teacher_membership_id", "submission_deadline_at", "applicable_shift"]) {

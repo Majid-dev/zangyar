@@ -15,7 +15,6 @@ const numberFormat = new Intl.NumberFormat("fa-IR");
 export function AttendanceSummary({ summary }: { summary: AttendanceSummaryData }) {
   const total = Object.values(summary.counts).reduce((sum, value) => sum + value, 0);
   const present = summary.counts.PRESENT;
-  const presentPercent = total === 0 ? 0 : Math.round((present / total) * 100);
 
   return (
     <Panel className="lg:col-span-7">
@@ -50,7 +49,17 @@ export function AttendanceSummary({ summary }: { summary: AttendanceSummaryData 
             {statusMeta.map((item) => <div key={item.key}><div className="flex items-center gap-2 text-xs text-muted"><span className={`size-2 rounded-full ${item.color}`} aria-hidden="true" />{item.label}</div><p className="mt-1 text-lg font-black tabular-nums text-primary">{numberFormat.format(summary.counts[item.key])}</p></div>)}
           </div>
         </div>
-        <div className="border-s border-border ps-5 text-center sm:text-start"><p className="text-xs font-bold text-muted">نرخ حضور</p><p className="mt-1 text-4xl font-black tracking-tight text-primary tabular-nums">{numberFormat.format(presentPercent)}<span className="text-xl">٪</span></p><p className="mt-2 text-xs leading-5 text-muted">
+        <div className="border-s border-border ps-5 text-center sm:text-start">
+          <p className="text-xs font-bold text-muted">نرخ حضور</p>
+          <p className="mt-1 text-4xl font-black tracking-tight text-primary tabular-nums">
+            {summary.percentage === null ? "—" : <>{numberFormat.format(summary.percentage)}<span className="text-xl">٪</span></>}
+          </p>
+          {/* The on-time measure beside it, because "حاضر" and "به‌موقع" are different
+              questions about the same day and a school reads both. */}
+          <p className="mt-1 text-xs text-muted">
+            حضور به‌موقع: {summary.punctualPercentage === null ? "—" : `${numberFormat.format(summary.punctualPercentage)}٪`}
+          </p>
+          <p className="mt-2 text-xs leading-5 text-muted">
             {summary.periodCount === 0
               ? "امروز زنگی در برنامه نیست"
               : summary.pendingPeriodCount > 0
@@ -58,7 +67,8 @@ export function AttendanceSummary({ summary }: { summary: AttendanceSummaryData 
                 // "Complete" is only sayable once there was something to complete: with
                 // periods scheduled and none pending, every one of them has a register.
                 : "ثبت امروز کامل شده است"}
-          </p></div>
+          </p>
+        </div>
       </div>}
     </Panel>
   );

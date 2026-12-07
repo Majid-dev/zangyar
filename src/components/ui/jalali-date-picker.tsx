@@ -30,6 +30,8 @@ type JalaliDatePickerProps = {
   min?: string | null;
   /** Latest selectable day, inclusive, as Gregorian ISO. */
   max?: string | null;
+  /** Whether to show the Gregorian equivalent under the field. Opt-in: most callers are Persian-only. */
+  showGregorian?: boolean;
 };
 
 function buildMonthGrid(view: JalaliDate) {
@@ -63,6 +65,7 @@ export function JalaliDatePicker({
   onValueChange,
   min = null,
   max = null,
+  showGregorian = true,
 }: JalaliDatePickerProps) {
   const initial = isoToJalali(defaultValue);
   const [selectedIso, setSelectedIso] = useState<string | null>(initial ? defaultValue ?? null : null);
@@ -251,8 +254,8 @@ export function JalaliDatePicker({
 
       {error ? (
         <p className="mt-2 text-xs font-normal text-danger" role="alert">{error}</p>
-      ) : selectedJalali ? (
-        <p className="mt-2 text-xs font-normal text-muted">برابر میلادی: <span dir="ltr" className="tabular-nums">{selectedIso}</span></p>
+      ) : showGregorian && selectedJalali ? (
+        <p className="mt-2 hidden text-xs font-normal text-muted sm:block">برابر میلادی: <span dir="ltr" className="tabular-nums">{selectedIso}</span></p>
       ) : null}
 
       {open && !disabled ? (

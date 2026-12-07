@@ -10,6 +10,7 @@ export type NavIconName =
   | "timetable"
   | "attendance"
   | "activities"
+  | "reports"
   | "notifications"
   // Platform surface. `schools` is a building, `calendar` a year, `admins` a person
   // with a badge, and `settings` the account page — the same glyph the profile menu
@@ -52,8 +53,9 @@ const SCHOOL_NAV_SECTIONS: readonly NavSection[] = [
     label: "عملیات روزانه",
     items: [
       { href: "/attendance", label: "حضور و غیاب", icon: "attendance", roles: ["SCHOOL_ADMIN", "TEACHER"], attention: true },
-      { href: "#activities", label: "فعالیت‌های کلاسی", icon: "activities", disabled: true },
-      { href: "#notifications", label: "اطلاع‌رسانی", icon: "notifications", disabled: true },
+      { href: "/activities", label: "فعالیت‌های کلاسی", icon: "activities", roles: ["SCHOOL_ADMIN", "TEACHER"] },
+      { href: "/reports", label: "گزارش‌ها", icon: "reports", roles: ["SCHOOL_ADMIN", "TEACHER"] },
+      { href: "/notifications", label: "اطلاع‌رسانی", icon: "notifications", roles: ["SCHOOL_ADMIN"] },
     ],
   },
 ];

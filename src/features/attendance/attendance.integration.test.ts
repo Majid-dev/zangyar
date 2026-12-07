@@ -32,6 +32,7 @@ import { resolveApplicableShift, schoolDayOfWeek } from "@/features/scheduling/w
 import { getAttendanceWorkspaceForContext, listAttendanceSlotsForContext } from "./queries";
 import { submitAttendanceForContext } from "./services";
 import { getDashboardDataForContext } from "@/features/dashboard/queries";
+import { createClassActivityForContext } from "@/features/activities/services";
 
 config({ path: ".env.local" });
 const canRun = Boolean(process.env.DATABASE_URL && process.env.RUN_DB_INTEGRATION_TESTS === "1");
@@ -75,7 +76,10 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     academicYearId.value = year.id;
     const [grade] = await db.insert(grades).values({ schoolId: school.id, code: "G1", name: "پایه اول" }).returning();
     const [classroom] = await db.insert(classrooms).values({ schoolId: school.id, academicYearId: year.id, gradeId: grade.id, code: "A", name: "کلاس اول" }).returning();
-    const [student] = await insertStudentIdentity({ studentNumber: "10000001", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("10000001"), birthDate: "2016-01-01" });
+    // The student number and national ID are platform-unique, so a constant here makes
+    // the second run of this suite collide with the first run's rows.
+    const identitySeed = String(parseInt(crypto.randomUUID().replace(/\D/g, "").slice(0, 8), 10) % 100000000).padStart(8, "0");
+    const [student] = await insertStudentIdentity({ studentNumber: `30${identitySeed.slice(-6)}`, firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum(identitySeed), birthDate: "2016-01-01" });
     const enrollment = await insertEnrollment({ schoolId: school.id, studentId: student.id, admissionNumber: "A-1", academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23" });
     const [guardian] = await db.insert(guardians).values({ schoolId: school.id, firstName: "مریم", lastName: "احمدی", normalizedMobile: "09120000000" }).returning();
     await db.insert(studentGuardians).values({ schoolId: school.id, studentId: student.id, guardianId: guardian.id, relationshipType: "مادر", receivesSms: true });
@@ -328,9 +332,18 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     await submitAttendanceForContext(context, {
       classroomId, periodId: periodOneId, businessDate: SATURDAY, records: [{ enrollmentId, status: "ABSENT" }],
     }, { now: new Date("2026-11-25T09:00:00.000Z") });
+    // The enrollment holds a record in every period, so the occurrence under test is
+    // named by its own session rather than picked from whatever row the planner returns.
+    const [correctedSession] = await getDb().select().from(attendanceSessions).where(and(
+      eq(attendanceSessions.schoolId, context.schoolId),
+      eq(attendanceSessions.classroomId, classroomId),
+      eq(attendanceSessions.periodId, periodOneId),
+      eq(attendanceSessions.businessDate, SATURDAY),
+    ));
     const [corrected] = await getDb().select().from(attendanceRecords).where(and(
       eq(attendanceRecords.schoolId, context.schoolId),
       eq(attendanceRecords.enrollmentId, enrollmentId),
+      eq(attendanceRecords.attendanceSessionId, correctedSession.id),
     ));
     expect(corrected.status).toBe("ABSENT");
   });
@@ -601,7 +614,10 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     const rotatingYear = await insertSchoolYear({ schoolId: rotatingSchool.id, code: "1405", name: "سال چرخشی", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }, db);
     const [rotatingGrade] = await db.insert(grades).values({ schoolId: rotatingSchool.id, code: "G1", name: "پایه" }).returning();
     const [rotatingClassroom] = await db.insert(classrooms).values({ schoolId: rotatingSchool.id, academicYearId: rotatingYear.id, gradeId: rotatingGrade.id, code: "A", name: "کلاس" }).returning();
-    const [rotatingStudent] = await insertStudentIdentity({ studentNumber: "10000002", firstName: "رها", lastName: "چرخشی", nationalId: nationalIdWithChecksum("10000002"), birthDate: "2016-01-02" });
+    // Platform-unique identity, so the second run of this suite does not collide with
+    // the first run's row.
+    const rotatingSeed = String(parseInt(crypto.randomUUID().replace(/\D/g, "").slice(0, 8), 10) % 100000000).padStart(8, "0");
+    const [rotatingStudent] = await insertStudentIdentity({ studentNumber: `40${rotatingSeed.slice(-6)}`, firstName: "رها", lastName: "چرخشی", nationalId: nationalIdWithChecksum(rotatingSeed), birthDate: "2016-01-02" });
     const [rotatingEnrollment] = await insertEnrollment({ schoolId: rotatingSchool.id, studentId: rotatingStudent.id, admissionNumber: "A-2", academicYearId: rotatingYear.id, classroomId: rotatingClassroom.id, startDate: "2026-09-23" });
     await db.insert(schoolOperatingDays).values([1, 2, 3, 4, 5].map((dayOfWeek) => ({ schoolId: rotatingSchool.id, dayOfWeek })));
     // Noon opening, late-afternoon closing: the pair the deadline must follow.
@@ -690,6 +706,12 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     const [enrollment] = await insertEnrollment({
       schoolId: school.id, studentId: student.id, admissionNumber: "A-3", academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23",
     });
+    // A second student, so a test can submit a register that marks more than one person.
+    const extraSeed = String(parseInt(crypto.randomUUID().replace(/\D/g, "").slice(0, 8), 10) % 100000000).padStart(8, "0");
+    const [extraStudent] = await insertStudentIdentity({ studentNumber: `2000${extraSeed.slice(-4)}`, firstName: "سها", lastName: "روزانه", nationalId: nationalIdWithChecksum(extraSeed), birthDate: "2016-01-04" });
+    const [extraEnrollment] = await insertEnrollment({
+      schoolId: school.id, studentId: extraStudent.id, admissionNumber: "A-4", academicYearId: year.id, classroomId: classroom.id, startDate: "2026-09-23",
+    });
     // Every weekday, a morning shift, and a 30-minute grace after the bell.
     await db.insert(schoolOperatingDays).values([1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({ schoolId: school.id, dayOfWeek })));
     // A full day of grace, so every period today is still open whenever the suite runs.
@@ -723,6 +745,9 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
       teacherContext: {
         membershipId: membership.id, schoolId: school.id, userId, role: "TEACHER" as const, school,
         enrollmentId: enrollment.id,
+        extraEnrollmentIds: [extraEnrollment.id],
+        classroomId: classroom.id,
+        subjectId: subject.id,
       },
     };
   }
@@ -756,7 +781,56 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     expect(after.teacherOverview!.recordedPeriodCount).toBeLessThan(assigned);
     expect(after.activities.length).toBe(1);
     expect(after.activities[0].title).toContain("ثبت شد");
-    expect(after.activities[0].title).toContain(before.date);
+    // The occurrence's date is shown in the Persian calendar, and the stored Gregorian
+    // ISO must not leak into the label.
+    expect(after.activities[0].title).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(after.activities[0].title).toMatch(/[۰-۹]+ [؀-ۿ]+ [۰-۹]{4}/);
+  });
+
+  it("shows one entry per register however many students were marked", async () => {
+    // The duplicate entries were a fan-out: the register writes one audit event per
+    // student, and the feed rendered every one of them as its own row. Two students in
+    // one period must still produce one entry.
+    const { teacherContext } = await buildDailyTeacherSchool("dedupe");
+    const extraEnrollmentIds = teacherContext.extraEnrollmentIds;
+    const before = await getDashboardDataForContext(teacherContext);
+    const slot = before.slots[0];
+    await submitAttendanceForContext(teacherContext, {
+      classroomId: slot.classroomId, periodId: slot.periodId, businessDate: before.date,
+      records: [
+        { enrollmentId: teacherContext.enrollmentId, status: "PRESENT" },
+        ...extraEnrollmentIds.map((enrollmentId: string) => ({ enrollmentId, status: "ABSENT" as const })),
+      ],
+    });
+
+    const after = await getDashboardDataForContext(teacherContext);
+    expect(after.activities).toHaveLength(1);
+    expect(after.activities[0].title).toContain("ثبت شد");
+  });
+
+  it("puts a recorded classroom activity in the same feed as the registers", async () => {
+    // An activity is an author's own row, so the feed reads it from `class_activities`
+    // rather than from the log: a second write for the same fact would be a second
+    // source of truth. Both kinds then sort together by when they happened.
+    const { teacherContext } = await buildDailyTeacherSchool("activity-feed");
+    const created = await createClassActivityForContext(teacherContext, {
+      classroomId: teacherContext.classroomId,
+      subjectId: teacherContext.subjectId,
+      activityDate: "2026-12-07",
+      category: "GROUP_WORK",
+      title: "کار گروهی علوم",
+    }, new Date("2026-12-07T08:00:00.000Z"));
+
+    const feed = await getDashboardDataForContext(teacherContext);
+    const entry = feed.activities.find((activity) => activity.title.includes("کار گروهی علوم"));
+    expect(entry).toBeDefined();
+    // The category and the class are named, and the activity's own Jalali date is the
+    // meta line — not the Gregorian ISO the register labels used to carry.
+    expect(entry!.title).toContain("کار گروهی");
+    expect(entry!.title).toContain("کلاس روزانه");
+    expect(entry!.meta).toMatch(/[؀-ۿ]+/);
+    expect(entry!.meta).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(created.id).toBeTruthy();
   });
 
   it("logs a first submission as its own action, and never invents one", async () => {

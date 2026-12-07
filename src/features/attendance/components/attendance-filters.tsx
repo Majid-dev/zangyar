@@ -14,10 +14,10 @@ const numberFormat = new Intl.NumberFormat("fa-IR");
 const FIELD_CLASS = "grid min-w-0 gap-2 text-xs font-bold text-primary";
 
 const STATUS_OPTIONS = [
-  { value: "PENDING", label: "در انتظار ثبت" },
+  { value: "PENDING", label: "قابل ثبت" },
   { value: "SUBMITTED", label: "ثبت‌شده" },
-  { value: "MISSING", label: "ثبت‌نشده و گذشته از مهلت" },
-  { value: "UPCOMING", label: "شروع‌نشده" },
+  { value: "MISSING", label: "مهلت تمام شده" },
+  { value: "UPCOMING", label: "در انتظار شروع" },
 ] as const;
 
 /**

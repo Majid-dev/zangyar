@@ -7,6 +7,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -239,6 +240,12 @@ export const schoolSettings = pgTable("school_settings", {
   // per-shift one, because the deadline is a reporting rule rather than a
   // property of the timetable.
   attendanceSubmissionMinutes: integer("attendance_submission_minutes").default(0).notNull(),
+  // Classroom-activity notifications, as one school-wide switch. Deliberately separate
+  // from the four attendance toggles above: an activity is not a register, and a school
+  // that notifies guardians about attendance has not thereby agreed to notify them about
+  // activities. It gates the outbox intent only — delivery remains the worker's job — so
+  // nothing here either sends a message or couples activity recording to SMS.
+  notifyOnActivity: boolean("notify_on_activity").default(false).notNull(),
   shiftType: schoolShiftKind("shift_type").default("MORNING").notNull(),
   // Required exactly when the shift is rotating: the schedule has nowhere to
   // alternate from otherwise.
@@ -1012,25 +1019,70 @@ export const classActivities = pgTable("class_activities", {
   classroomId: uuid("classroom_id").notNull(),
   academicYearId: uuid("academic_year_id").notNull(),
   activityDate: date("activity_date", { mode: "string" }).notNull(),
+  // The lesson this activity belongs to, named by the subject the timetable assigns the
+  // class. It is a reference to the subject rather than a copy of its name so renaming a
+  // subject renames the lesson, and it is nullable only because activities written before
+  // the field existed have no lesson to name; the service requires one on every new row.
+  subjectId: uuid("subject_id"),
   category: varchar("category", { length: 64 }).notNull(),
   title: varchar("title", { length: 160 }).notNull(),
   description: text("description"),
   createdByMembershipId: uuid("created_by_membership_id").notNull(),
   status: recordStatus("status").default("ACTIVE").notNull(),
+  // Archiving is a visibility decision, never a deletion: the activity and every
+  // outcome recorded against it stay exactly as they were, and the name and time of
+  // who retired it are kept with it. The pair is written together and cleared
+  // together on restore, so the `status` and these columns cannot disagree about
+  // whether the activity is archived.
+  archivedAt: timestamp("archived_at", { withTimezone: true, mode: "date" }),
+  archivedByMembershipId: uuid("archived_by_membership_id"),
+  // The last person to change the activity's own fields (title, description, category,
+  // date). Outcomes carry their own recorder; this answers "who edited this activity",
+  // which is a different fact from who created it.
+  updatedByMembershipId: uuid("updated_by_membership_id"),
   ...timestamps,
 }, (table) => [
   unique("class_activities_school_id_classroom_unique").on(table.schoolId, table.id, table.classroomId),
+  // Both archive columns are present exactly when the row is archived. A status of
+  // ARCHIVED with no timestamp would be a retirement nobody can date, and a timestamp
+  // on an active row would claim it had been retired.
+  check("class_activities_archive_pair_check", sql`(
+    (${table.status} = 'ARCHIVED' and ${table.archivedAt} is not null and ${table.archivedByMembershipId} is not null)
+    or (${table.status} = 'ACTIVE' and ${table.archivedAt} is null and ${table.archivedByMembershipId} is null)
+  )`),
   foreignKey({
     columns: [table.schoolId, table.classroomId, table.academicYearId],
     foreignColumns: [classrooms.schoolId, classrooms.id, classrooms.academicYearId],
     name: "class_activities_school_classroom_year_fk",
+  }).onDelete("restrict"),
+  // The lesson must belong to the same school, and a subject this school does not own is
+  // not a lesson it can name.
+  foreignKey({
+    columns: [table.schoolId, table.subjectId],
+    foreignColumns: [subjects.schoolId, subjects.id],
+    name: "class_activities_school_subject_fk",
   }).onDelete("restrict"),
   foreignKey({
     columns: [table.schoolId, table.createdByMembershipId],
     foreignColumns: [schoolMemberships.schoolId, schoolMemberships.id],
     name: "class_activities_school_creator_membership_fk",
   }).onDelete("restrict"),
+  foreignKey({
+    columns: [table.schoolId, table.archivedByMembershipId],
+    foreignColumns: [schoolMemberships.schoolId, schoolMemberships.id],
+    name: "class_activities_school_archiver_membership_fk",
+  }).onDelete("restrict"),
+  foreignKey({
+    columns: [table.schoolId, table.updatedByMembershipId],
+    foreignColumns: [schoolMemberships.schoolId, schoolMemberships.id],
+    name: "class_activities_school_editor_membership_fk",
+  }).onDelete("restrict"),
   index("class_activities_school_classroom_date_idx").on(table.schoolId, table.classroomId, table.activityDate),
+  // The list a teacher or administrator browses is the school's active activities in a
+  // year, newest date first; the index puts those rows together rather than scanning
+  // every year the school has ever run.
+  index("class_activities_school_year_status_date_idx").on(table.schoolId, table.academicYearId, table.status, table.activityDate),
+  index("class_activities_school_subject_idx").on(table.schoolId, table.subjectId),
 ]);
 
 export const activityRecords = pgTable("activity_records", {
@@ -1039,12 +1091,30 @@ export const activityRecords = pgTable("activity_records", {
   classActivityId: uuid("class_activity_id").notNull(),
   enrollmentId: uuid("enrollment_id").notNull(),
   classroomId: uuid("classroom_id").notNull(),
-  outcome: varchar("outcome", { length: 64 }).notNull(),
+  // The result. A participation or quality activity stores its outcome code here; an exam
+  // stores `score` and leaves this null. The pair is held to the activity's own category by
+  // the service, because the category lives on the parent row and a check constraint cannot
+  // read across tables — so the columns are nullable and the rule is stated in one function.
+  outcome: varchar("outcome", { length: 64 }),
+  // An exam score, 0 to 20 in half points. `numeric(4,2)` holds every value the slider can
+  // produce exactly (20.00 is four digits), and the scale leaves room for a finer step later
+  // without a type change.
+  score: numeric("score", { precision: 4, scale: 2 }),
   note: text("note"),
+  // Who recorded this outcome first. A later correction does not overwrite it, for the
+  // same reason attendance keeps its first recorder: "who marked this" and "who last
+  // changed it" are different facts, and one column carrying both would erase the first
+  // the moment a School Admin corrected it.
   recordedByMembershipId: uuid("recorded_by_membership_id").notNull(),
+  // Who last changed the outcome or note. Set on creation and on every correction, so a
+  // reader can see that the row has moved since it was written without going to the log.
+  updatedByMembershipId: uuid("updated_by_membership_id"),
   ...timestamps,
 }, (table) => [
   unique("activity_records_school_id_unique").on(table.schoolId, table.id),
+  // One outcome per student per activity. This is the rule the upsert depends on and the
+  // database enforces under concurrency: two simultaneous submissions cannot create two
+  // rows for one student, so a bulk save is safe to retry.
   unique("activity_records_activity_enrollment_unique").on(table.schoolId, table.classActivityId, table.enrollmentId),
   foreignKey({
     columns: [table.schoolId, table.classActivityId, table.classroomId],
@@ -1061,6 +1131,15 @@ export const activityRecords = pgTable("activity_records", {
     foreignColumns: [schoolMemberships.schoolId, schoolMemberships.id],
     name: "activity_records_school_recorder_membership_fk",
   }).onDelete("restrict"),
+  foreignKey({
+    columns: [table.schoolId, table.updatedByMembershipId],
+    foreignColumns: [schoolMemberships.schoolId, schoolMemberships.id],
+    name: "activity_records_school_editor_membership_fk",
+  }).onDelete("restrict"),
+  // The score's own bound. The pairing of a result with its category is deliberately *not*
+  // stated here: the category lives on `class_activities`, and a table check cannot read
+  // across tables — `resultShapeIssue` holds that rule under the tenant instead.
+  check("activity_records_score_range_check", sql`${table.score} is null or (${table.score} >= 0 and ${table.score} <= 20)`),
   index("activity_records_school_activity_idx").on(table.schoolId, table.classActivityId),
   index("activity_records_school_enrollment_idx").on(table.schoolId, table.enrollmentId),
 ]);

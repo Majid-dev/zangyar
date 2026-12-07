@@ -55,6 +55,82 @@ Arabic digits).
   local default only; it is never surfaced by an application route, printed by
   the seed, or written to production configuration.
 
+## Classroom activities
+
+`/activities` is available to both School Admins and Teachers. A School Admin sees and
+manages every activity in the school; a Teacher sees the activities of the classes their
+timetable reaches and may edit or archive only the ones they created. For a local walk
+through, a teacher needs at least one timetable hour in a class
+(`/academics/timetable`), because that hour is what grants the class.
+
+An activity's detail page (`/activities/<id>`) carries the outcome grid: the class roster as it
+was on the activity's date, with a picker and an optional note per student. Only rows whose
+outcome or note changed are sent, and the button labels the count. A student who was not yet
+enrolled on that date does not appear, because the grid and the service both read the same
+date-effective roster. Archiving freezes the grid read-only; restoring brings the same outcomes
+back unchanged.
+
+## Attendance reports
+
+`/reports` has a daily and a monthly tab, both filtered by school academic year, grade, and
+classroom. The daily tab opens on the school's today for an administrator (a teacher's day
+is their own); the monthly tab opens on the current Jalali month. Percentages are over
+recorded entries only and show a dash when nothing is recorded; unrecorded registers are
+reported separately and never counted as absences. A teacher's filters list only the classes
+their timetable reaches. Clicking a student in the monthly table opens their day-by-day rows
+for the same month.
+
+## Class and student summaries
+
+The same `/reports` page carries «خلاصه‌ی کلاس» and «خلاصه‌ی دانش‌آموز» tabs. Both use the month
+selector and are scoped to the selected academic year. The classroom tab needs a class chosen
+from the filter; a class a teacher does not teach renders the "not selected" explanation
+rather than an error. The student tab is reached by clicking a student in the monthly table or
+in a classroom summary's roster.
+
+### Student performance report
+
+«مشاهده کارنامه کلاسی» on the student tab opens `/reports/performance` with the same
+`academicYearId`, `month`, and `studentId`, so the report covers the window the summary was
+showing. It prints one row per subject with the exam-score average, the five homework outcome
+counts, and the group-work participation share. The arithmetic is `performance.ts`; the
+tenant- and timetable-scoped read is `buildStudentPerformanceReport` in `summary-queries.ts`.
+There is no PDF pipeline and no export endpoint: the page carries a «چاپ کارنامه» button that
+calls `window.print()`, and the `@media print` rules in `globals.css` drop the shell's
+navigation and the page's actions while keeping the table's colour and its rows whole. The
+browser's own print dialog offers «ذخیره به‌صورت PDF».
+
+### Result entry
+
+The activity's category decides how a result is entered on its detail page:
+group work offers two one-click buttons per student, homework offers five, and an exam
+offers a 0–20 slider in half points whose value is echoed in large digits beside it. All
+three share one save model: untouched rows are not sent, and the button says how many rows
+it will write. A row whose shape does not match the category is refused by the service, so
+a hand-edited request cannot store a participation code on a homework activity.
+
+## Activity notifications
+
+The notification settings live at `/notifications`, beside the school's other decisions about
+what it tells families. The activity-notification switch is a single school-wide boolean,
+reachable by a School Admin and refused to a teacher. When it is on, recording an outcome of
+`NOT_PARTICIPATED`, `WEAK`, or `ZERO` for a student for the first time queues one SMS per
+SMS-eligible guardian in `notification_outbox` (`eventType = 'ACTIVITY'`), inside the same
+transaction that writes the outcome. The message is `زنگ‌یار: {student} — {activity}
+({category})، {Jalali date}: {outcome label}`; the teacher's note and the activity
+description are deliberately excluded.
+
+What does *not* queue a message: a correction or re-save of an existing result, the positive
+and neutral outcomes, any exam score, an archived activity, and a school with the switch off. Enabling
+the switch does not re-notify outcomes already stored. Removing an outcome withdraws its
+pending intent; if the intent was already attempted the removal is refused, because the
+message cannot be unsent.
+
+Nothing is delivered yet. The outbox item stays `PENDING` until the Phase 8 processor
+exists, so a missing or failing SMS provider cannot affect an outcome save — the write has
+already committed. The four attendance notification flags are separate, are read only by
+attendance submission, and are not touched by anything on this path.
+
 ## Platform Admin in local development
 
 The demo seed deliberately creates no `platform_admins` row, so the demo account

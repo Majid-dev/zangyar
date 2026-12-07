@@ -67,6 +67,14 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "This national ID is already registered.": "این کد ملی از قبل برای دانش‌آموزی دیگر ثبت شده است؛ حتی در مدرسه‌ای دیگر.",
   "Only an active academic year is available for enrollment.": "برای ثبت‌نام، فقط سال تحصیلی فعال در دسترس است.",
   "School is not operational.": "مدرسه در وضعیت عملیاتی نیست.",
+  // Classroom activities
+  "Activity not found.": "فعالیت پیدا نشد.",
+  "Activity can only be changed by its creator or a School Admin.": "فقط ثبت‌کننده‌ی فعالیت یا مدیر مدرسه می‌تواند آن را تغییر دهد.",
+  "Archived activities cannot be changed.": "فعالیت بایگانی‌شده قابل تغییر نیست؛ ابتدا آن را بازگردانید.",
+  "An activity cannot be moved to another classroom.": "فعالیت را نمی‌توان به کلاس دیگری منتقل کرد.",
+  "Only a School Admin may change notification settings.": "تغییر تنظیمات اطلاع‌رسانی فقط با مدیر مدرسه است.",
+  "Activity outcome not found.": "نتیجه‌ی این دانش‌آموز برای فعالیت پیدا نشد.",
+  "Student is not in the activity's classroom on its date.": "این دانش‌آموز در تاریخ فعالیت در کلاس آن نبوده است.",
   // Platform school administration
   "A school with this code already exists.": "مدرسه‌ای با این کد از قبل ثبت شده است؛ کد دیگری انتخاب کنید.",
   "A school with these unique values already exists.": "مدرسه‌ای با این مشخصات از قبل ثبت شده است.",
@@ -168,6 +176,22 @@ function transitionMessage(raw: string) {
  * school's own text rather than anything a request supplied, so passing it through is
  * showing the operator their own data and not a leak.
  */
+/**
+ * The bulk-marking refusal, which embeds the students who failed the eligibility rule.
+ *
+ * Matched by prefix because the sentence carries names the caller needs, and a fixed entry
+ * could not. The names are read from the school's own enrollment rows rather than supplied
+ * by the request, so passing them through is showing the operator their own data.
+ */
+function ineligibleStudentMessage(raw: string) {
+  const prefix = "This student is not enrolled in the activity's classroom on its date: ";
+  if (!raw.startsWith(prefix)) return null;
+  const names = raw.slice(prefix.length).trim();
+  return names
+    ? `این دانش‌آموزان در تاریخ فعالیت در این کلاس نبوده‌اند: ${names}`
+    : "برخی دانش‌آموزان انتخاب‌شده در تاریخ فعالیت عضو این کلاس نبوده‌اند.";
+}
+
 function activeYearMessage(raw: string) {
   const prefix = "Another academic year is already active: ";
   if (!raw.startsWith(prefix)) return null;
@@ -227,6 +251,9 @@ export function toUserMessage(error: unknown): { message: string; known: boolean
 
   const activeYear = activeYearMessage(error.message);
   if (activeYear) return { message: activeYear, known: true };
+
+  const ineligible = ineligibleStudentMessage(error.message);
+  if (ineligible) return { message: ineligible, known: true };
 
   const throttle = otpThrottleMessage(error.message);
   if (throttle) return { message: throttle, known: true };

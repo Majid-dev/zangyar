@@ -14,6 +14,8 @@ const iconPaths: Record<NavIconName, React.ReactNode> = {
   timetable: <><rect x="3" y="4.5" width="18" height="16" rx="2" /><path d="M3 9h18" /><path d="M8.5 4.5V9M15.5 4.5V9" /><rect x="6.5" y="11.5" width="4" height="3" rx="0.6" fill="currentColor" stroke="none" /><path d="M14 13h3.5M6.5 17h4M14 17h3.5" /></>,
   attendance: <><path d="M4 12.5 9 17l11-11" /><circle cx="12" cy="12" r="9" /></>,
   activities: <><path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z" /><path d="m19 16 .6 1.9L21.5 18l-1.9.6L19 20.5l-.6-1.9-1.9-.6 1.9-.6z" /></>,
+  // Ascending bars against a baseline: a report reads numbers in order, not a document.
+  reports: <><path d="M4 20h16" /><rect x="6" y="12" width="3" height="5" rx="0.6" /><rect x="11" y="8" width="3" height="9" rx="0.6" /><rect x="16" y="4" width="3" height="13" rx="0.6" /></>,
   notifications: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
   // The school glyph the school sidebar uses for its own context, reused so "مدرسه‌ها"
   // on the platform reads as the same kind of thing.
