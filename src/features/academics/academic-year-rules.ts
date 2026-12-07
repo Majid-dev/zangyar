@@ -1,33 +1,18 @@
 import { toPersianDigits } from "@/lib/jalali";
 
-import { assertAcademicYearTransition, type AcademicYearStatus } from "./policy";
+import { assertAcademicYearTransition, isEditableAcademicYear, type AcademicYearStatus } from "./policy";
 
-export { assertAcademicYearTransition };
+export { assertAcademicYearTransition, isEditableAcademicYear };
 export type { AcademicYearStatus };
 
-/** The school's own word for each management status. */
+/** The school's own word for each lifecycle status. */
 export const ACADEMIC_YEAR_STATUS_LABELS: Record<AcademicYearStatus, string> = {
-  DRAFT: "پیش‌نویس",
+  NOT_ACTIVATED: "آغاز نشده",
   ACTIVE: "فعال",
+  REGISTRATION_CLOSED: "ثبت‌نام بسته",
   CLOSED: "بسته‌شده",
-  ARCHIVED: "بایگانی",
 };
 
-/**
- * Whether an academic year is one the school is still arranging.
- *
- * This is the *management* status, and it is deliberately unrelated to dates: a year
- * whose range happens to include today is not thereby activated, and a draft year is
- * not a year in progress. Keeping the two apart is what lets a school build next
- * year's structure while this year is still running.
- *
- * Only these two statuses may be renamed, re-dated, or deleted: a closed or archived
- * year is history, its dates have been used to bound enrollments, and rewriting them
- * would silently reinterpret records that already exist.
- */
-export function isEditableAcademicYear(status: AcademicYearStatus) {
-  return status === "DRAFT" || status === "ACTIVE";
-}
 
 /**
  * Whether today's date falls inside an academic year's range.
@@ -41,6 +26,24 @@ export function isEditableAcademicYear(status: AcademicYearStatus) {
  */
 export function isDateActive(startDate: string, endDate: string, today: string) {
   return startDate <= today && today <= endDate;
+}
+
+/**
+ * Whether a published global year may be added to a school that starts with no history.
+ *
+ * A brand-new school has nothing behind it, so a year whose term has already ended is not
+ * something it can take up: adopting it would create a participation for a term the school
+ * never ran, and its "history" would begin with a closed period nobody attended. A year is
+ * therefore eligible when its term has not ended yet — exactly `endDate >= today`, in the
+ * school's own business date.
+ *
+ * The rule deliberately does not apply to a school that already has academic years: those
+ * are the schools that *do* have history, and refusing them a term they already ran would
+ * be the opposite mistake. Both callers of this rule — the page that lists what can be
+ * added and the service that adds it — read it here, so the two cannot disagree.
+ */
+export function isAdoptableAcademicYear(endDate: string, today: string) {
+  return endDate >= today;
 }
 
 /**

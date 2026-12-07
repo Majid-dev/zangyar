@@ -36,16 +36,18 @@ A school-owned contact record associated with one or more students. A guardian m
 
 ### School and membership management
 
-- Register and configure a school.
-- Maintain school status: active, suspended, or archived.
-- Associate global user accounts with one or more schools through memberships.
+- Register and configure a school. A school is its own entity: it exists independently of any manager or user, and nothing about it depends on a person's account or phone number.
+- Maintain school status: active, suspended, or archived. Suspension and archival are Platform Admin decisions; a suspended or archived school is read-only and records no new enrollments or attendance, while its own people may still read its history.
+- Give a school a platform-level code: an internal identifier quoted by operators, not an official education-authority number.
+- Associate global user accounts with one or more schools through memberships. A school may have several managers, and one person may belong to several schools.
 - Assign exactly one school-level role per membership: `SCHOOL_ADMIN` or `TEACHER`; a membership cannot hold both roles.
 - Resolve active school context only from authenticated membership.
-- Keep Platform Admin authorization outside school-level roles.
+- Keep Platform Admin authorization outside school-level roles, and keep school administration (creating schools, their status) with Platform Admin.
 
 ### Academic management
 
-- Create and close academic years.
+- Define the platform's academic calendar: academic years are shared global records created once by Platform Admin, each with a platform-unique code, a title, canonical start and end dates, and a draft/published/archived lifecycle. Publishing a year does not activate it for any school; each school participates separately.
+- Create and close a school's own academic years in the shared calendar. Each school's participation is independent: it starts unactivated, can be activated, can close registration while the term continues, and can be closed, without affecting any other school, and it preserves the school's original term dates against later corrections to the global calendar.
 - Configure school-local grades and subjects.
 - Create classrooms within an academic year.
 - Assign a teacher and a subject to any set of a classroom's weekly teaching hours.
@@ -54,8 +56,8 @@ A school-owned contact record associated with one or more students. A guardian m
 
 ### Student and guardian management
 
-- Create school-local student records.
-- Create school-local student records with a mandatory student number (8–11 digits) and mandatory national ID (10 digits, Iranian checksum); both are unique across the whole platform, including archived students and other schools.
+- Create global student identities, independent of any school: a mandatory student number (8–11 digits) and mandatory national ID (10 digits, Iranian checksum), both unique across the whole platform, plus optional father name and gender.
+- Enroll an existing identity at a school for a school academic year with the school's admission number, unique within that school and year.
 - Require a mandatory birth date placing the student under 19 at registration (exactly 19 is refused); the picker allows dates from 20 years ago to today.
 - Create school-local guardian contact records.
 - Associate multiple guardians with a student.
@@ -63,7 +65,7 @@ A school-owned contact record associated with one or more students. A guardian m
 - Identify primary, emergency, and SMS-recipient relationships.
 - Enroll students into classrooms for an academic year.
 - Support classroom transfers during an academic year while preserving the student's enrollment history and attendance context.
-- Allow explicit reactivation of withdrawn, graduated, or archived profiles without reopening prior enrollments or assigning a class.
+- Close an enrollment with a reason (transferred, dropped out, graduated, cancelled) and register a returning student as a new enrollment on the same identity; a closed enrollment is never reopened.
 - Manage guardian contact details, relationship type, primary flag, SMS flag, and emergency flag through one profile edit submission.
 
 ### Scheduling
@@ -161,17 +163,17 @@ A school-owned contact record associated with one or more students. A guardian m
 
 ### Student and guardian management
 
-1. Create or update the school-local student record.
-2. Create or reuse a guardian contact within the school.
-3. Link one or more guardians to the student.
-4. Mark SMS eligibility and primary contact relationships.
-5. Create or update the academic-year enrollment. Closed or archived academic years are never offered in new enrollment choices.
+1. Look up the person first, by national ID or student number, before anything is written. Both identifiers are normalized from Persian/Arabic numerals and validated on the server (national ID 10 digits with checksum, student number 8–11 digits).
+2. If no identity matches, create the platform identity and then the school's enrollment. If one matches a person this school has already enrolled, reuse that identity and add only a new enrollment — never a duplicate person, and never an automatic overwrite of stored identity fields.
+3. If the two identifiers name two different people, stop and report the conflict rather than merging them.
+4. Create or reuse a guardian contact within the school, and link one or more guardians to the student with SMS eligibility and primary-contact flags.
+5. Create the academic-year enrollment with grade, classroom, admission number (unique per school year), and dates. A running enrollment in the same school year is refused with a link to the existing record; closed academic years are never offered.
 6. Display Persian/Jalali dates at the UI boundary while retaining Gregorian ISO dates in storage and form submission.
 
 ## Business rules
 
-1. A school is the tenant root.
-2. Users are global; school membership determines school-level access.
+1. A school is its own entity and the tenant root; it is independent of any manager or user account, and managers reach it only through memberships.
+2. Users are global; school membership determines school-level access. A school may have several managers and a user may belong to several schools.
 3. A membership has exactly one school-level role; School Admin and Teacher roles cannot coexist on one membership.
 4. A client-supplied `schoolId` is never authorization evidence.
 5. All school-owned reads and writes are tenant-scoped and server-authorized.
@@ -190,7 +192,12 @@ A school-owned contact record associated with one or more students. A guardian m
 17. Operational records are archived rather than destructively deleted in the MVP.
 18. Formal guardian-consent workflows are deferred; SMS eligibility is controlled through the student-guardian relationship.
 19. Closed-year classes and new enrollment/class operations are excluded from operational workflows, but historical records remain available.
-20. Student profile reactivation does not reopen historical enrollments or assign a class.
+20. A closed enrollment is never reopened; a returning student receives a new enrollment on the same identity, and closing preserves the enrollment, its dates, and its attendance and activity history.
+22. A student may hold at most one running enrollment in a given global academic year, across every school. The source school ends a transfer by closing its enrollment with the reason `Transferred`; only then may the destination school register the same identity in its own school year. This is enforced by a database unique index, not by the application, so two concurrent registrations cannot both succeed.
+23. A destination school that looks up a transferring student sees only the approved summary — identity, source school name, academic year, grade, classroom, dates, and closure reason. Guardians, attendance, notes, and audit history stay with the source school, and the source keeps full access to its own records. The system never reopens the source enrollment or writes into it on the destination's behalf.
+
+21. Registration is lookup-first: a national ID or student number is resolved against the platform before any write, so an existing identity is reused rather than duplicated. Matching is platform-wide for existence, but a school may only read or register against a person it has enrolled; a person enrolled elsewhere is reported as restricted, not exposed. National ID and student number both identify a person platform-wide, so a pair naming two different people is refused as a data conflict and never merged.
+21. A school's lifecycle (active, suspended, archived) is decided by Platform Admin, never by one of its own School Admins; a suspended or archived school is read-only and records no new enrollments or attendance, while its history stays readable to its own authorized staff.
 
 ## MVP exclusions
 

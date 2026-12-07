@@ -2,12 +2,11 @@
 
 import { useActionState, useState } from "react";
 
-import { ActionForm, FieldErrors, SubmitButton } from "@/components/ui/action-form";
-import { Button, buttonClasses } from "@/components/ui/button";
+import { ActionForm, SubmitButton } from "@/components/ui/action-form";
+import { buttonClasses } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/field";
 import { JalaliDatePicker } from "@/components/ui/jalali-date-picker";
-import type { ActionResult } from "@/lib/actions/result";
 
 import { deleteAcademicYearAction, transitionAcademicYearAction, updateAcademicYearAction } from "../actions";
 import { academicYearRangeError } from "../academic-year-rules";
@@ -204,100 +203,37 @@ export function AcademicYearActivateAction({
   );
 }
 
-/** The row's Edit and Delete controls, and the dialogs they open. */
-export function AcademicYearRowActions({
-  year,
-  peers,
-  usage,
-  deletable,
-}: {
-  year: AcademicYearPeer & { status: string };
-  peers: readonly AcademicYearPeer[];
-  usage: AcademicYearUsage;
-  deletable: boolean;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-
-  return (
-    <>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(true)}>ویرایش</Button>
-      {/* Offered whenever the year is otherwise eligible, even with dependencies — the
-          dialog names them and explains what to do, which is more useful than a control
-          that silently is not there. A closed or archived year gets neither action. */}
-      {deletable ? (
-        <Button type="button" size="sm" variant="danger" className="border-transparent bg-transparent" onClick={() => setDeleting(true)}>حذف</Button>
-      ) : null}
-
-      {editing ? <AcademicYearEditDialog year={year} peers={peers} onClose={() => setEditing(false)} /> : null}
-      {deleting ? <AcademicYearDeleteDialog year={year} usage={usage} onClose={() => setDeleting(false)} /> : null}
-    </>
-  );
-}
-
 /**
- * The create form, with the school's year set as a live check.
+ * Stop or resume admitting students without ending the year.
  *
- * The dates are *suggested*, not chosen: the pickers open empty with the suggested range
- * shown as placeholder text, so the administrator confirms the dates rather than
- * inheriting them. A pre-filled range reads as a value the school already decided, and a
- * form whose dates were submitted without being looked at is how a year ends up holding a
- * range nobody chose. The suggestion is still derived from the current Jalali year — 1
- * Mehr to 31 Khordad of the next — because that is what a school almost always wants, and
- * it is offered rather than imposed.
- *
- * An overlap with an existing year is reported on the form's own error line, directly
- * under the Create button. Nothing is cleared until either the value is corrected or the
- * form is submitted again: the sentence describes the dates that are still in the fields,
- * so removing it as the person types would make the message flicker around the input they
- * are looking at.
+ * This is the state the four-value lifecycle adds: a school finishes a term with the
+ * students it has, without declaring the year over. No dialog and no numbered
+ * consequences list — unlike closing, it is reversible in both directions and closes no
+ * enrollment, so the control states what changes and asks for a press.
  */
-export function AcademicYearCreateForm({
-  action,
-  peers,
-  suggestedStartDate,
-  suggestedEndDate,
+export function AcademicYearRegistrationAction({
+  academicYearId,
+  status,
 }: {
-  action: (previous: unknown, formData: FormData) => Promise<ActionResult<unknown>>;
-  peers: readonly AcademicYearPeer[];
-  /** Shown as the start field's placeholder — the range a school usually wants. */
-  suggestedStartDate: string;
-  /** Shown as the end field's placeholder. */
-  suggestedEndDate: string;
+  academicYearId: string;
+  status: "ACTIVE" | "REGISTRATION_CLOSED";
 }) {
-  const [range, setRange] = useState({ startDate: "", endDate: "" });
-  const rangeError = academicYearRangeError(range, peers);
+  const [state, formAction] = useActionState(transitionAcademicYearAction, null);
+  const failure = state && !state.ok ? state.message : null;
+  const closing = status === "ACTIVE";
 
   return (
-    <ActionForm action={action} className="mt-5 grid gap-4">
-      <Field label="کد" name="code"><Input name="code" placeholder="1405" required dir="ltr" className="text-start" /></Field>
-      <Field label="نام سال" name="name"><Input name="name" placeholder="سال تحصیلی ۱۴۰۵–۱۴۰۶" required /></Field>
-      <Field label="تاریخ شروع" name="startDate" message={null}>
-        <JalaliDatePicker name="startDate" required placeholder={suggestedStartDate} onValueChange={(iso) => setRange((current) => ({ ...current, startDate: iso ?? "" }))} />
-      </Field>
-      <Field label="تاریخ پایان" name="endDate" message={null}>
-        <JalaliDatePicker name="endDate" required placeholder={suggestedEndDate} onValueChange={(iso) => setRange((current) => ({ ...current, endDate: iso ?? "" }))} />
-      </Field>
-
-      <div>
-        <SubmitButton
-          className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-primary px-4 text-sm font-bold text-white shadow-[0_8px_18px_rgba(23,59,87,0.16)] transition-colors hover:bg-primary/90"
-          pendingLabel="در حال ایجاد…"
-          disabled={Boolean(rangeError) || range.startDate.length === 0 || range.endDate.length === 0}
-        >
-          ایجاد سال تحصیلی
-        </SubmitButton>
-      </div>
-
-      {/* Directly below the button that was pressed, which is where an error belongs. The
-          live rule and any refusal the server reported share the space, and the block is
-          only as tall as what it holds. */}
-      {rangeError ? <p role="alert" className="text-xs font-bold text-danger">{rangeError}</p> : null}
-      <FieldErrors name="code" />
-      <FieldErrors name="name" />
-      <FieldErrors name="startDate" />
-      <FieldErrors name="endDate" />
-      <FieldErrors name="form" />
-    </ActionForm>
+    <form action={formAction} className="relative">
+      <input type="hidden" name="academicYearId" value={academicYearId} />
+      <input type="hidden" name="status" value={closing ? "REGISTRATION_CLOSED" : "ACTIVE"} />
+      <SubmitButton size="sm" variant="ghost" pendingLabel="در حال انجام…">
+        {closing ? "بستن ثبت‌نام" : "بازکردن ثبت‌نام"}
+      </SubmitButton>
+      {failure ? (
+        <p role="status" aria-live="polite" className="absolute end-0 top-full z-10 mt-1 w-max max-w-[16rem] rounded-lg bg-danger/10 px-2 py-1 text-[11px] font-bold text-danger">
+          {failure}
+        </p>
+      ) : null}
+    </form>
   );
 }

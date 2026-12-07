@@ -209,7 +209,7 @@ function ProfilePanelContents({ profile, onNavigate }: { profile: ShellProfile; 
       <div className="border-t border-border" />
 
       <Link
-        href="/settings"
+        href={profile.settingsHref ?? "/settings"}
         onClick={onNavigate}
         className="flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm font-bold text-muted transition-colors hover:bg-sage/60 hover:text-primary"
       >

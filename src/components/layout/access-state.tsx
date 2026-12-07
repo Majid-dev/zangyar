@@ -3,7 +3,7 @@ import Link from "next/link";
 import { BrandLockup } from "@/components/layout/brand";
 import { SignOutButton } from "@/features/auth/components/sign-out-button";
 
-export type AccessState = "UNAUTHENTICATED" | "NO_SCHOOL" | "FORBIDDEN";
+export type AccessState = "UNAUTHENTICATED" | "NO_SCHOOL" | "FORBIDDEN" | "PLATFORM_FORBIDDEN";
 
 const MESSAGES: Record<AccessState, { title: string; message: string }> = {
   UNAUTHENTICATED: {
@@ -17,6 +17,10 @@ const MESSAGES: Record<AccessState, { title: string; message: string }> = {
   FORBIDDEN: {
     title: "دسترسی محدود است",
     message: "این صفحه فقط برای مدیر مدرسه در دسترس است.",
+  },
+  PLATFORM_FORBIDDEN: {
+    title: "دسترسی مدیریت سکو لازم است",
+    message: "این بخش فقط برای مدیر سکو در دسترس است. اگر مدرسه‌ای اداره می‌کنید، از مسیر مدرسه وارد شوید.",
   },
 };
 

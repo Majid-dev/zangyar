@@ -189,7 +189,10 @@ async function getSchoolOverview(context: ActiveSchoolMembership, resolved: read
   const db = getDb();
   const [classroomRows, studentRows, teacherRows] = await Promise.all([
     db.select({ value: count() }).from(classrooms).where(and(eq(classrooms.schoolId, context.schoolId), eq(classrooms.status, "ACTIVE"))),
-    db.select({ value: count() }).from(students).where(and(eq(students.schoolId, context.schoolId), eq(students.status, "ACTIVE"))),
+    // The school's active students are the ones it has an active enrollment for — the
+    // person's identity no longer carries a school or a status.
+    db.select({ value: countDistinct(enrollments.studentId) }).from(enrollments)
+      .where(and(eq(enrollments.schoolId, context.schoolId), eq(enrollments.status, "ACTIVE"))),
     db.select({ value: count() }).from(schoolMemberships).where(and(
       eq(schoolMemberships.schoolId, context.schoolId),
       eq(schoolMemberships.role, "TEACHER"),
@@ -226,7 +229,7 @@ async function getTeacherOverview(context: ActiveSchoolMembership, resolved: rea
     )),
     db.select({ value: countDistinct(enrollments.studentId) })
       .from(enrollments)
-      .innerJoin(students, and(eq(students.id, enrollments.studentId), eq(students.schoolId, context.schoolId), eq(students.status, "ACTIVE")))
+      .innerJoin(students, eq(students.id, enrollments.studentId))
       .innerJoin(classrooms, and(eq(classrooms.id, enrollments.classroomId), eq(classrooms.schoolId, context.schoolId), eq(classrooms.status, "ACTIVE")))
       .where(and(
         eq(enrollments.schoolId, context.schoolId),

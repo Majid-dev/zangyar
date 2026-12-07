@@ -208,6 +208,21 @@ function BatchReport({ outcome }: { outcome: BulkRegistrationOutcome }) {
         ) : null}
       </div>
 
+      {/* Numbers the platform already knew as registered teachers. Read as a note rather
+          than a warning: nothing went wrong, and it explains why those rows appear as
+          pending approval instead of awaiting registration. */}
+      {outcome.added.some((entry) => entry.admittedTeacher) ? (
+        <ul className="rounded-xl bg-sage/60 px-3 py-2 text-xs leading-6 text-muted">
+          {outcome.added.filter((entry) => entry.admittedTeacher).map((entry) => (
+            <li key={entry.mobile}>
+              <span dir="ltr" className="font-bold tabular-nums text-primary">{entry.mobile}</span>
+              {" — "}
+              از قبل دبیر زنگ‌یار بود؛ بدون ثبت‌نام دوباره به فهرست اضافه شد و در انتظار تأیید شماست.
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
       {outcome.rejected.length > 0 ? (
         <ul className="max-h-52 overflow-y-auto rounded-xl border border-border">
           {outcome.rejected.map((entry, index) => (

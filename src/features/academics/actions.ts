@@ -6,10 +6,10 @@ import { headers } from "next/headers";
 import { executeAction } from "@/lib/actions/execute";
 import type { ActionResult } from "@/lib/actions/result";
 
+
 import { formDataToObject, nullableString } from "./form-data";
 import {
   archiveCatalogItemSchema,
-  createAcademicYearSchema,
   createClassroomSchema,
   createGradeSchema,
   createSubjectSchema,
@@ -23,13 +23,12 @@ import {
   updateGradeSchema,
   updateSchoolConfigurationSchema,
   updateSubjectSchema,
-  updateSchoolStatusSchema,
 } from "./schema";
 import {
   archiveClassroom,
   archiveGrade,
   archiveSubject,
-  createAcademicYear,
+  adoptPublishedAcademicYears,
   createClassroom,
   createGrade,
   createSubject,
@@ -43,7 +42,6 @@ import {
   updateGrade,
   updateSchoolConfiguration,
   updateSubject,
-  updateSchoolStatus,
 } from "./services";
 
 const ACADEMICS_PATHS = ["/academics", "/academics/years", "/academics/catalog", "/academics/classrooms", "/dashboard"] as const;
@@ -68,21 +66,15 @@ export async function updateSchoolConfigurationAction(_previous: unknown, formDa
   );
 }
 
-export async function updateSchoolStatusAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
+export async function createAcademicYearAction(): Promise<ActionResult<unknown>> {
   return executeAction(async () => {
-    const result = await updateSchoolStatus({ headers: await headers(), input: updateSchoolStatusSchema.parse(formDataToObject(formData)) });
+    const result = await adoptPublishedAcademicYears({ headers: await headers() });
     revalidateAcademics();
     return result;
-  }, "وضعیت مدرسه به‌روزرسانی شد.");
+  }, "سال‌های تحصیلی منتشرشده به مدرسه اضافه شدند.");
 }
 
-export async function createAcademicYearAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
-  return executeAction(async () => {
-    const result = await createAcademicYear({ headers: await headers(), input: createAcademicYearSchema.parse(formDataToObject(formData)) });
-    revalidateAcademics();
-    return result;
-  }, "سال تحصیلی ایجاد شد.");
-}
+export const adoptPublishedAcademicYearsAction = createAcademicYearAction;
 
 export async function updateAcademicYearAction(_previous: unknown, formData: FormData): Promise<ActionResult<unknown>> {
   return executeAction(async () => {

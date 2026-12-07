@@ -12,6 +12,10 @@ type SidebarChromeProps = {
   profile: ShellProfile;
   active?: string;
   onNavigate?: () => void;
+  /** Where the brand mark leads; defaults to the school dashboard. */
+  brandHref?: string;
+  /** The context block's second line, when the first is not a school with a year. */
+  contextNote?: string | null;
   /**
    * Whether the account control belongs at the foot of this chrome.
    *
@@ -31,8 +35,8 @@ type SidebarChromeProps = {
   showBrand?: boolean;
 };
 
-export function SidebarBrand() {
-  return <BrandLockup href="/dashboard" size={40} className="px-3" />;
+export function SidebarBrand({ href = "/dashboard" }: { href?: string }) {
+  return <BrandLockup href={href} size={40} className="px-3" />;
 }
 
 /**
@@ -41,12 +45,16 @@ export function SidebarBrand() {
  * Sits above the navigation rather than at the foot: it is the context every item
  * below it is filtered by, so it reads as a heading for the menu instead of as a
  * footnote. It appears exactly once — only here, not also in the footer.
+ *
+ * The platform shell passes a `note` instead of a year: the block then names the surface
+ * rather than a school, because a platform request has no school and no academic year,
+ * and "no active year recorded" would be a true answer to a question nobody asked.
  */
-export function SidebarSchoolContext({ schoolName, academicYearLabel }: { schoolName: string; academicYearLabel: string | null }) {
+export function SidebarSchoolContext({ schoolName, academicYearLabel, note }: { schoolName: string; academicYearLabel: string | null; note?: string | null }) {
   return (
     <div className="rounded-xl bg-sage/70 px-3 py-2.5">
       <p className="text-xs font-bold text-primary">{schoolName}</p>
-      <p className="mt-1 text-[11px] text-muted">{academicYearLabel ? `${academicYearLabel}` : "سال تحصیلی فعالی ثبت نشده"}</p>
+      <p className="mt-1 text-[11px] text-muted">{note ?? (academicYearLabel ? `${academicYearLabel}` : "سال تحصیلی فعالی ثبت نشده")}</p>
     </div>
   );
 }
@@ -68,14 +76,14 @@ export function SidebarFooter({
   return <ProfileMenu profile={profile} variant="popover" />;
 }
 
-export function SidebarChrome({ sections, schoolName, academicYearLabel, profile, active, onNavigate, showProfile = true, showBrand = true }: SidebarChromeProps) {
+export function SidebarChrome({ sections, schoolName, academicYearLabel, profile, active, onNavigate, brandHref, contextNote, showProfile = true, showBrand = true }: SidebarChromeProps) {
   return (
     <>
-      {showBrand ? <SidebarBrand /> : null}
+      {showBrand ? <SidebarBrand href={brandHref} /> : null}
       {/* With no brand above it the context block is the top of the panel, so the
           margin that separated the two has nothing left to separate it from. */}
       <div className={showBrand ? "mt-6" : ""}>
-        <SidebarSchoolContext schoolName={schoolName} academicYearLabel={academicYearLabel} />
+        <SidebarSchoolContext schoolName={schoolName} academicYearLabel={academicYearLabel} note={contextNote} />
       </div>
       <SidebarScroll className="mt-6 flex-1">
         <AppNav sections={sections} active={active} onNavigate={onNavigate} />

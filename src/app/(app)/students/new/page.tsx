@@ -17,12 +17,12 @@ export default async function NewStudentPage() {
       <PageHeader
         breadcrumbs={[{ label: "داشبورد", href: "/dashboard" }, { label: "دانش‌آموزان", href: "/students" }, { label: "ثبت پرونده جدید" }]}
         title="ثبت پرونده دانش‌آموز"
-        description="پروفایل، اولیا و ثبت‌نام تحصیلی را در یک تراکنش امن و tenant-scoped ثبت کنید."
+        description="ابتدا کد ملی و شماره دانش‌آموزی را بررسی کنید تا پرونده‌ی تکراری ساخته نشود؛ سپس اولیا و ثبت‌نام را در یک تراکنش امن ثبت کنید."
         action={<BackLink href="/students">بازگشت به دانش‌آموزان</BackLink>}
       />
       <div className="mt-6">
         <StudentRegistrationWizard
-          years={years.filter((year) => year.status !== "CLOSED" && year.status !== "ARCHIVED").map((year) => ({ id: year.id, name: year.name, code: year.code, status: year.status }))}
+          years={years.filter((year) => year.status !== "CLOSED").map((year) => ({ id: year.id, name: year.name, code: year.code, status: year.status }))}
           classrooms={classrooms.map((classroom) => ({ id: classroom.id, name: classroom.name, code: classroom.code, academicYearId: classroom.academicYearId }))}
         />
       </div>

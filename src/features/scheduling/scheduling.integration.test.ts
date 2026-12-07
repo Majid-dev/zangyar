@@ -6,8 +6,8 @@ vi.mock("server-only", () => ({}));
 import { and, eq } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
+import { insertSchoolYear } from "@/features/academic-years/fixtures";
 import {
-  academicYears,
   classrooms,
   grades,
   schoolMemberships,
@@ -79,7 +79,7 @@ describe.skipIf(!canRun)("persisted Phase 6 timetable assignment", () => {
     schoolId = school.id;
     const [membership] = await db.insert(schoolMemberships).values({ schoolId, userId: admin.id, role: "SCHOOL_ADMIN", status: "ACTIVE" }).returning();
     context = { membershipId: membership.id, schoolId, userId: admin.id, role: "SCHOOL_ADMIN", school };
-    const [year] = await db.insert(academicYears).values({ schoolId, code: "1405", name: "سال تحصیلی", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }).returning();
+    const year = await insertSchoolYear({ schoolId, code: "1405", name: "سال تحصیلی", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }, db);
     yearId = year.id;
     const [grade] = await db.insert(grades).values({ schoolId, code: "G1", name: "پایه اول" }).returning();
     classroomA = (await db.insert(classrooms).values({ schoolId, academicYearId: yearId, gradeId: grade.id, code: "A", name: "کلاس الف" }).returning())[0].id;
@@ -161,7 +161,7 @@ describe.skipIf(!canRun)("persisted Phase 6 timetable assignment", () => {
     // from a client could otherwise be written into a class.
     const db = getDb();
     const [otherSchool] = await db.insert(schools).values({ slug: `phase6-sched-other-${crypto.randomUUID()}`, name: "Other" }).returning();
-    const [otherYear] = await db.insert(academicYears).values({ schoolId: otherSchool.id, code: "1405", name: "سال دیگر", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }).returning();
+    const otherYear = await insertSchoolYear({ schoolId: otherSchool.id, code: "1405", name: "سال دیگر", startDate: "2026-09-23", endDate: "2027-06-21", status: "ACTIVE" }, db);
     const foreignUserId = `phase6-sched-foreign-${crypto.randomUUID()}`;
     await db.insert(users).values({ id: foreignUserId, name: "دبیر مدرسه دیگر", email: `${foreignUserId}@example.com`, emailVerified: true });
     const [foreignMembership] = await db.insert(schoolMemberships).values({ schoolId: otherSchool.id, userId: foreignUserId, role: "TEACHER", status: "ACTIVE" }).returning();

@@ -4,9 +4,10 @@ import { and, asc, eq, inArray, or } from "drizzle-orm";
 
 import { writeAuditEvent } from "@/lib/audit";
 import { requireSchoolRole, type ActiveSchoolMembership } from "@/lib/auth/authorization";
+import { isOperationalSchool } from "@/features/schools/policy";
 import { getDb } from "@/lib/db";
 import {
-  academicYears,
+  schoolAcademicYears,
   attendanceSessions,
   classrooms,
   schoolMemberships,
@@ -38,7 +39,7 @@ type SchedulingTransaction = Parameters<Parameters<ReturnType<typeof getDb>["tra
 
 async function requireSchedulingAdmin(headers: Headers): Promise<ActiveSchoolMembership> {
   const context = await requireSchoolRole({ headers, roles: ["SCHOOL_ADMIN"] });
-  if (context.school.status !== "ACTIVE") throw new Error("مدرسه در وضعیت فعال نیست.");
+  if (!isOperationalSchool(context.school.status)) throw new Error("مدرسه در وضعیت فعال نیست.");
   return context;
 }
 
@@ -574,9 +575,9 @@ export async function setTeacherWeeklyHours(options: { headers: Headers; input: 
   const input = setTeacherWeeklyHoursSchema.parse(options.input);
 
   return getDb().transaction(async (tx) => {
-    const [year] = await tx.select({ id: academicYears.id }).from(academicYears).where(and(
-      eq(academicYears.id, input.academicYearId),
-      eq(academicYears.schoolId, context.schoolId),
+    const [year] = await tx.select({ id: schoolAcademicYears.id }).from(schoolAcademicYears).where(and(
+      eq(schoolAcademicYears.id, input.academicYearId),
+      eq(schoolAcademicYears.schoolId, context.schoolId),
     )).limit(1);
     if (!year) throw new Error("سال تحصیلی انتخاب‌شده پیدا نشد.");
 

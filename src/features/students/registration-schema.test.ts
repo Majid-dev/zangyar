@@ -7,7 +7,7 @@ import { nationalIdWithChecksum, shiftIsoYears } from "./student-rules";
 
 const uuidA = "11111111-1111-4111-8111-111111111111";
 const uuidB = "22222222-2222-4222-8222-222222222222";
-const student = () => ({ admissionNumber: "12345678", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("123456789"), birthDate: shiftIsoYears(todayIso(), 8) });
+const student = () => ({ studentNumber: "12345678", firstName: "آرین", lastName: "احمدی", nationalId: nationalIdWithChecksum("123456789"), birthDate: shiftIsoYears(todayIso(), 8) });
 
 function registration(overrides: Partial<Parameters<typeof registerStudentSchema.parse>[0]> = {}) {
   return {
@@ -80,12 +80,12 @@ describe("registerStudentSchema", () => {
   });
 
   it("accepts an enrollment alongside the profile", () => {
-    const parsed = registerStudentSchema.parse(registration({ enrollment: { academicYearId: uuidA, classroomId: uuidB, startDate: "2026-09-23", endDate: null } }));
+    const parsed = registerStudentSchema.parse(registration({ enrollment: { admissionNumber: "A-1", academicYearId: uuidA, classroomId: uuidB, startDate: "2026-09-23", endDate: null } }));
     expect(parsed.enrollment?.classroomId).toBe(uuidB);
   });
 
   it("rejects an enrollment whose end precedes its start", () => {
-    const result = registerStudentSchema.safeParse(registration({ enrollment: { academicYearId: uuidA, classroomId: uuidB, startDate: "2026-09-23", endDate: "2026-09-22" } }));
+    const result = registerStudentSchema.safeParse(registration({ enrollment: { admissionNumber: "A-1", academicYearId: uuidA, classroomId: uuidB, startDate: "2026-09-23", endDate: "2026-09-22" } }));
     expect(result.success).toBe(false);
   });
 
@@ -94,7 +94,7 @@ describe("registerStudentSchema", () => {
   });
 
   it("rejects a registration missing an identifier or the birth date", () => {
-    expect(registerStudentSchema.safeParse(registration({ student: { ...student(), admissionNumber: "123" } })).success).toBe(false);
+    expect(registerStudentSchema.safeParse(registration({ student: { ...student(), studentNumber: "123" } })).success).toBe(false);
     expect(registerStudentSchema.safeParse(registration({ student: { ...student(), nationalId: "1234567890" } })).success).toBe(false);
     expect(registerStudentSchema.safeParse(registration({ student: { ...student(), birthDate: "" } })).success).toBe(false);
   });

@@ -24,6 +24,14 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "Academic year is not available for classrooms.": "سال تحصیلی انتخاب‌شده برای ساخت کلاس در دسترس نیست.",
   "Academic year not found.": "سال تحصیلی پیدا نشد.",
   "Academic year is not editable.": "این سال تحصیلی قابل ویرایش نیست. فقط سال‌های پیش‌نویس و فعال ویرایش می‌شوند.",
+  "A school academic year is defined by the platform calendar and cannot be edited here.":
+    "سال تحصیلی مدرسه از تقویم سکو تعیین می‌شود و از این‌جا قابل ویرایش نیست.",
+  "A school academic year cannot be deleted. Close it instead, so its records stay readable.":
+    "سال تحصیلی مدرسه حذف‌شدنی نیست. برای پایان دادن به آن، سال را ببندید تا سوابقش خواندنی بماند.",
+  "An academic year that has already ended cannot be added to a school.":
+    "سال تحصیلی‌ای که پایان یافته است را نمی‌توان دوباره به مدرسه اضافه کرد؛ فقط سال‌های جاری و پیش‌رو قابل افزودن‌اند.",
+  "This global academic year is not published yet.": "این سال تحصیلی هنوز منتشر نشده است؛ تا انتشار، افزودن آن به مدرسه ممکن نیست.",
+  "No global academic year matches this code.": "سال تحصیلی جهانی با این کد پیدا نشد.",
   "Academic year is not deletable.": "این سال تحصیلی قابل حذف نیست. فقط سال‌های پیش‌نویس و فعال حذف می‌شوند.",
   "Academic year has enrollments.": "این سال تحصیلی ثبت‌نام دانش‌آموز دارد و حذف آن سابقه‌ی مدرسه را از بین می‌برد؛ در عوض آن را ببندید.",
   "Academic year has attendance history.": "برای این سال تحصیلی حضور و غیاب ثبت شده است و حذف آن سابقه‌ی مدرسه را از بین می‌برد؛ در عوض آن را ببندید.",
@@ -59,12 +67,40 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "This national ID is already registered.": "این کد ملی از قبل برای دانش‌آموزی دیگر ثبت شده است؛ حتی در مدرسه‌ای دیگر.",
   "Only an active academic year is available for enrollment.": "برای ثبت‌نام، فقط سال تحصیلی فعال در دسترس است.",
   "School is not operational.": "مدرسه در وضعیت عملیاتی نیست.",
-  "School membership not found.": "عضویت مدرسه پیدا نشد.",
+  // Platform school administration
+  "A school with this code already exists.": "مدرسه‌ای با این کد از قبل ثبت شده است؛ کد دیگری انتخاب کنید.",
+  "A school with these unique values already exists.": "مدرسه‌ای با این مشخصات از قبل ثبت شده است.",
   "School not found.": "مدرسه پیدا نشد.",
+  // Global academic years (platform)
+  "A global academic year with this code already exists.": "سال تحصیلی جهانی با این کد از قبل ثبت شده است؛ کد دیگری انتخاب کنید.",
+  "A global academic year with these unique values already exists.": "سال تحصیلی جهانی با این مشخصات از قبل ثبت شده است.",
+  "Global academic year range overlaps another year.": "بازه‌ی انتخاب‌شده با سال تحصیلی جهانی دیگری هم‌پوشانی دارد.",
+  "Published academic year dates cannot be changed.": "تاریخ‌های سال تحصیلی منتشرشده قابل تغییر نیستند؛ فقط عنوان آن اصلاح می‌شود.",
+  "School status changed concurrently.": "وضعیت مدرسه هم‌زمان تغییر کرده است. صفحه را دوباره بارگذاری کنید.",
+  "No account exists for this mobile number.": "حسابی با این شماره همراه وجود ندارد؛ ابتدا حساب ساخته شود.",
+  "This person already belongs to this school.": "این شخص از قبل عضو این مدرسه است.",
   "Selected classroom is not available for this account.": "کلاس انتخاب‌شده برای این حساب در دسترس نیست.",
+  // Platform administration (ADR-003, ADR-064)
+  "This account belongs to a school and cannot hold platform access. Remove the school membership first.":
+    "این حساب عضو یک مدرسه است و نمی‌تواند دسترسی مدیریت سکو داشته باشد. ابتدا عضویت مدرسه را لغو کنید.",
+  "This account is a Platform Admin and cannot belong to a school.":
+    "این حساب مدیر سکو است و نمی‌تواند عضو مدرسه باشد.",
+  "This account is already a Platform Admin.": "این حساب از قبل مدیر سکو است.",
+  "Platform Admin not found.": "مدیر سکوی موردنظر پیدا نشد.",
+  "A Platform Admin cannot revoke their own platform access.":
+    "مدیر سکو نمی‌تواند دسترسی مدیریت سکوی خودش را لغو کند.",
+  "This user still belongs to a school. Remove their membership from the school's page first.":
+    "این کاربر هنوز عضو یک مدرسه است. ابتدا عضویت او را از صفحه‌ی همان مدرسه حذف کنید.",
+  "This account has been used and cannot be deleted. Its records must stay attributable.":
+    "این حساب سابقه دارد و حذف نمی‌شود؛ سوابق باید به صاحب خود نسبت داده‌شده بمانند.",
   "SMS recipients require a guardian mobile.": "برای دریافت پیامک، ثبت شماره همراه ولی لازم است.",
   "Student is not available for enrollment.": "دانش‌آموز انتخاب‌شده برای ثبت‌نام در دسترس نیست.",
   "Student not found.": "دانش‌آموز پیدا نشد.",
+  "This student is already enrolled in this academic year.": "این دانش‌آموز در همین سال تحصیلی ثبت‌نام فعال دارد؛ برای مشاهده‌ی پرونده‌ی موجود، آن را باز کنید.",
+  "This student has an active enrollment at another school in this academic year.": "این دانش‌آموز در همین سال تحصیلی در مدرسه‌ی دیگری ثبت‌نام فعال دارد. تا زمانی که آن مدرسه ثبت‌نام را با دلیل «انتقال» نبندد، ثبت‌نام در این مدرسه ممکن نیست.",
+  "This student already has an active enrollment in this academic year.": "این دانش‌آموز در همین سال تحصیلی ثبت‌نام فعال دارد؛ برای مشاهده‌ی پرونده‌ی موجود، آن را باز کنید.",
+  "The national ID and student number belong to different students.": "کد ملی و کد دانش‌آموزی به دو دانش‌آموز متفاوت تعلق دارند. برای جلوگیری از ادغام نادرست، ثبت‌نام متوقف شد؛ اطلاعات را اصلاح کنید.",
+  "Student identity details are required for a new student.": "برای دانش‌آموز جدید، مشخصات هویتی الزامی است.",
   "Student or guardian not found.": "دانش‌آموز یا ولی پیدا نشد.",
   "Subject not found.": "درس پیدا نشد.",
   "Subject is used by the timetable.": "این درس در برنامه هفتگی استفاده شده است و تا زمانی که در برنامه‌ی کلاسی باشد قابل حذف نیست؛ ابتدا آن ساعت‌ها را از برنامه هفتگی بردارید.",
@@ -100,7 +136,6 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   "No school has authorized this mobile number.": "هیچ مدرسه‌ای این شماره همراه را مجاز نکرده است.",
   "Registration could not be completed.": "تکمیل ثبت‌نام انجام نشد.",
   "This mobile number is already registered at this school.": "این شماره همراه قبلاً برای این مدرسه ثبت شده است.",
-  "This person already belongs to this school.": "این شخص از قبل عضو این مدرسه است.",
   "This registration can no longer be changed.": "این ثبت دیگر قابل تغییر نیست؛ می‌توانید آن را حذف کنید.",
   "This registration changed while it was being deleted.": "وضعیت این ثبت همزمان تغییر کرد و حذف انجام نشد. صفحه را دوباره بارگذاری کنید.",
   "This teacher has not registered yet.": "این دبیر هنوز ثبت‌نام نکرده است.",

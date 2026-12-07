@@ -1,13 +1,14 @@
 import "server-only";
 
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 
 import { writeAuditEvent } from "@/lib/audit";
 import { getAuthForTransaction, mobileAccountEmail } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { UNIQUE_VIOLATION, postgresErrorCode, postgresErrorDetail } from "@/lib/db/errors";
-import { accounts, academicYears, schoolMemberships, schools, teacherProfiles, teacherRegistrations, teacherWeeklyHourRequirements, users } from "@/lib/db/schema";
+import { accounts, platformAdmins, schoolAcademicYears, schoolMemberships, schools, teacherProfiles, teacherRegistrations, teacherWeeklyHourRequirements, users } from "@/lib/db/schema";
 import { normalizeIranianMobile } from "@/lib/mobile";
+import { MEMBERSHIP_PLATFORM_CONFLICT_MESSAGE } from "@/features/platform-admins/policy";
 import { requestOtp, verifyOtp } from "@/features/otp/service";
 
 import { classifyMobileInput, type BulkRegistrationOutcome } from "./bulk";
@@ -156,11 +157,140 @@ async function upsertWeeklyHours(
 // ---------------------------------------------------------------------------
 
 /**
+ * Finds the account a number belongs to, and whether that person has already registered
+ * as a teacher somewhere.
+ *
+ * The profile is read from whichever school they registered at, because a teacher's name
+ * is school-local (ADR-022) and there is no global copy beyond Better Auth's single
+ * `name`. Both facts must hold to admit them directly: a number that is verified and whose
+ * registration was completed is a person the platform has already proved and provisioned;
+ * anything less goes through registration as before.
+ */
+async function resolveRegisteredTeacher(tx: Transaction, phoneNumber: string) {
+  const [account] = await tx
+    .select({ id: users.id, name: users.name, phoneNumberVerified: users.phoneNumberVerified })
+    .from(users)
+    .where(eq(users.phoneNumber, phoneNumber))
+    .limit(1);
+
+  if (!account) return { account: null, profile: null };
+
+  if (!account.phoneNumberVerified) return { account, profile: null };
+
+  const [profile] = await tx
+    .select({
+      firstName: teacherProfiles.firstName,
+      lastName: teacherProfiles.lastName,
+      personnelCode: teacherProfiles.personnelCode,
+    })
+    .from(teacherProfiles)
+    .innerJoin(schoolMemberships, eq(schoolMemberships.id, teacherProfiles.membershipId))
+    .where(and(
+      eq(schoolMemberships.userId, account.id),
+      eq(schoolMemberships.role, "TEACHER"),
+      eq(teacherProfiles.schoolId, schoolMemberships.schoolId),
+    ))
+    .limit(1);
+
+  return { account, profile: profile ?? null };
+}
+
+/**
+ * Admits a teacher the platform already knows, without asking them to register again.
+ *
+ * Writes the same three rows a completed registration does — profile, membership, claimed
+ * registration — so every read and every approval step downstream is unchanged. The one
+ * deliberate difference is the status: `PENDING_ADMIN_APPROVAL`, so this school's manager
+ * still decides, and access at the school where they registered is not touched.
+ */
+async function admitRegisteredTeacher(
+  tx: Transaction,
+  input: {
+    schoolId: string;
+    actorUserId: string;
+    actorMembershipId: string;
+    phoneNumber: string;
+    userId: string;
+    profile: { firstName: string; lastName: string; personnelCode: string | null };
+  },
+) {
+  // Platform authority and school membership are exclusive (ADR-064); the trigger enforces
+  // it, this names it.
+  const [grant] = await tx
+    .select({ userId: platformAdmins.userId })
+    .from(platformAdmins)
+    .where(and(eq(platformAdmins.userId, input.userId), isNull(platformAdmins.revokedAt)))
+    .limit(1);
+  if (grant) throw new Error(MEMBERSHIP_PLATFORM_CONFLICT_MESSAGE);
+
+  const [membership] = await tx
+    .insert(schoolMemberships)
+    .values({
+      schoolId: input.schoolId,
+      userId: input.userId,
+      role: "TEACHER",
+      // Pending, exactly as if they had registered here: the manager's approval is still
+      // the only path to access.
+      status: "PENDING_ADMIN_APPROVAL",
+    })
+    .returning({ id: schoolMemberships.id });
+
+  // This school's copy of the details they supplied at the other school — the row every
+  // teacher read is anchored on, which is what makes the list show a name.
+  await tx.insert(teacherProfiles).values({
+    schoolId: input.schoolId,
+    membershipId: membership.id,
+    firstName: input.profile.firstName,
+    lastName: input.profile.lastName,
+    personnelCode: input.profile.personnelCode,
+  });
+
+  const [registration] = await tx
+    .insert(teacherRegistrations)
+    .values({
+      schoolId: input.schoolId,
+      phoneNumber: input.phoneNumber,
+      // The number was verified when they registered; there is nothing left to claim.
+      status: "CLAIMED",
+      membershipId: membership.id,
+      claimedAt: new Date(),
+      createdByUserId: input.actorUserId,
+    })
+    .returning({ id: teacherRegistrations.id });
+
+  await writeAuditEvent(tx, {
+    schoolId: input.schoolId,
+    actorUserId: input.actorUserId,
+    actorMembershipId: input.actorMembershipId,
+    action: "TEACHER_REGISTRATION_CREATED",
+    entityType: "SCHOOL_MEMBERSHIP",
+    entityId: membership.id,
+    metadata: { existingAccount: true, registeredElsewhere: true },
+  });
+
+  return { registrationId: registration.id, knownTeacher: true as const };
+}
+
+/**
  * Authorizes a mobile number to join the acting admin's school.
  *
- * No account, membership, or invitation is created: the admin is only asserting
- * "this number may join us". The person creates their own identity — and supplies
- * their own name and personnel code — when they register.
+ * No account is created: the admin is only asserting "this number may join us".
+ *
+ * Two outcomes, decided by what the platform already knows about the number:
+ *
+ *   - **Unknown number** — a registration row only. The person registers themselves, and
+ *     their membership arrives through registration and the admin's approval as before.
+ *   - **Known, already-registered teacher** — an account whose number is verified and whose
+ *     registration completed at another school. That person has already proved the number
+ *     and supplied their own details, so asking again would be busywork that the platform
+ *     cannot honestly require. The membership is created directly in
+ *     `PENDING_ADMIN_APPROVAL`, using the identity and the name they gave at the school they
+ *     registered at, and the registration row is recorded as claimed against it. Access is
+ *     still not granted: it starts pending, and the admin's approval is still the only thing
+ *     that activates it.
+ *
+ * Neither path creates a second identity for the number, and neither touches the person's
+ * memberships at any other school.
  */
 export async function registerTeacherMobile(options: { headers: Headers; input: RegisterTeacherMobileInput }) {
   const context = await requireTeacherManagementAccess(options.headers);
@@ -169,6 +299,21 @@ export async function registerTeacherMobile(options: { headers: Headers; input: 
 
   return getDb().transaction(async (tx) => {
     try {
+      // Read only, so nothing about the person's other schools or memberships is touched
+      // by this school authorizing their number.
+      const { account, profile } = await resolveRegisteredTeacher(tx, mobile);
+
+      if (account && profile) {
+        return await admitRegisteredTeacher(tx, {
+          schoolId: context.schoolId,
+          actorUserId: context.userId,
+          actorMembershipId: context.membershipId,
+          phoneNumber: mobile,
+          userId: account.id,
+          profile,
+        });
+      }
+
       const [registration] = await tx
         .insert(teacherRegistrations)
         .values({
@@ -187,13 +332,17 @@ export async function registerTeacherMobile(options: { headers: Headers; input: 
         entityType: "TEACHER_REGISTRATION",
         entityId: registration.id,
         // The number is the record's own key; repeating it in metadata would put
-        // contact details in the audit trail for no benefit. There is no other
-        // detail on this row to report.
-        metadata: {},
+        // contact details in the audit trail for no benefit. Whether an account already
+        // existed is the one fact worth keeping, because it is what the list will show.
+        metadata: { existingAccount: Boolean(account) },
       });
 
-      return { registrationId: registration.id };
+      return { registrationId: registration.id, knownTeacher: false };
     } catch (error) {
+      if (error instanceof Error && error.message === MEMBERSHIP_PLATFORM_CONFLICT_MESSAGE) throw error;
+      if (postgresErrorCode(error) === UNIQUE_VIOLATION && postgresErrorDetail(error).includes("school_memberships_school_user_unique")) {
+        throw new Error("This person already belongs to this school.");
+      }
       databaseConflict(error, "The mobile number could not be registered.");
     }
   });
@@ -266,21 +415,61 @@ export async function registerTeacherMobiles(options: { headers: Headers; input:
 
   if (toWrite.length === 0) return { added: [], rejected } satisfies BulkRegistrationOutcome;
 
-  const added = await getDb().transaction(async (tx) => {
-    const rows = await tx
-      .insert(teacherRegistrations)
-      .values(toWrite.map((phoneNumber) => ({
-        schoolId: context.schoolId,
-        phoneNumber,
-        status: "PENDING" as const,
-        createdByUserId: context.userId,
-      })))
-      .returning({ id: teacherRegistrations.id, phoneNumber: teacherRegistrations.phoneNumber });
+  return getDb().transaction(async (tx) => {
+    // Each number is resolved on its own because each may be in a different state: one may
+    // be a teacher the platform already knows, another a plain invitation. Both are the
+    // same operation to the administrator, so one bad number must not lose the rest — but
+    // a direct admission writes a membership, which the insert below does not, so the two
+    // are separated rather than forced through one statement.
+    const added: BulkRegistrationOutcome["added"] = [];
+    const pendingNumbers: string[] = [];
+    const admittedNumbers: string[] = [];
+
+    for (const phoneNumber of toWrite) {
+      const { account, profile } = await resolveRegisteredTeacher(tx, phoneNumber);
+      if (account && profile) {
+        try {
+          await admitRegisteredTeacher(tx, {
+            schoolId: context.schoolId,
+            actorUserId: context.userId,
+            actorMembershipId: context.membershipId,
+            phoneNumber,
+            userId: account.id,
+            profile,
+          });
+          admittedNumbers.push(phoneNumber);
+          added.push({ mobile: phoneNumber, admittedTeacher: true });
+        } catch (error) {
+          // A number that cannot be admitted must not cost the rest of the batch. Its own
+          // reason is reported, which is what the interface renders per entry.
+          if (error instanceof Error && error.message === MEMBERSHIP_PLATFORM_CONFLICT_MESSAGE) {
+            rejected.push({ raw: phoneNumber, mobile: phoneNumber, reason: "UNSUPPORTED_ACCOUNT" });
+            continue;
+          }
+          throw error;
+        }
+      } else {
+        pendingNumbers.push(phoneNumber);
+        added.push({ mobile: phoneNumber, admittedTeacher: false });
+      }
+    }
+
+    if (pendingNumbers.length > 0) {
+      await tx
+        .insert(teacherRegistrations)
+        .values(pendingNumbers.map((phoneNumber) => ({
+          schoolId: context.schoolId,
+          phoneNumber,
+          status: "PENDING" as const,
+          createdByUserId: context.userId,
+        })));
+    }
 
     // One audit event for the batch rather than one per number: the administrator
     // performed one operation, and the numbers are the record's own key, so repeating
-    // them in metadata would put contact details in the trail for no benefit. The count
-    // is what the trail needs to say.
+    // them in metadata would put contact details in the trail for no benefit. The counts
+    // are what the trail needs to say, and the admissions are counted separately because
+    // they wrote a membership rather than an invitation.
     await writeAuditEvent(tx, {
       schoolId: context.schoolId,
       actorUserId: context.userId,
@@ -288,13 +477,11 @@ export async function registerTeacherMobiles(options: { headers: Headers; input:
       action: "TEACHER_REGISTRATIONS_BULK_CREATED",
       entityType: "TEACHER_REGISTRATION",
       entityId: context.schoolId,
-      metadata: { added: rows.length, rejected: rejected.length },
+      metadata: { added: pendingNumbers.length, admitted: admittedNumbers.length, rejected: rejected.length },
     });
 
-    return rows.map((row) => ({ mobile: row.phoneNumber }));
+    return { added, rejected } satisfies BulkRegistrationOutcome;
   });
-
-  return { added, rejected } satisfies BulkRegistrationOutcome;
 }
 
 /**
@@ -447,9 +634,9 @@ export async function setTeacherStatus(options: { headers: Headers; input: SetTe
     let existingHours: number | null = null;
     if (input.status === "ACTIVE") {
       const [year] = await tx
-        .select({ id: academicYears.id })
-        .from(academicYears)
-        .where(and(eq(academicYears.schoolId, context.schoolId), eq(academicYears.status, "ACTIVE")))
+        .select({ id: schoolAcademicYears.id })
+        .from(schoolAcademicYears)
+        .where(and(eq(schoolAcademicYears.schoolId, context.schoolId), eq(schoolAcademicYears.status, "ACTIVE")))
         .limit(1);
       if (!year) throw new Error(NO_ACTIVE_YEAR_MESSAGE);
       yearId = year.id;
@@ -541,9 +728,9 @@ export async function setTeacherWeeklyHours(options: { headers: Headers; input: 
     if (resolved.role !== "TEACHER") throw new Error("Teacher registration not found.");
 
     const [year] = await tx
-      .select({ id: academicYears.id, name: academicYears.name })
-      .from(academicYears)
-      .where(and(eq(academicYears.schoolId, context.schoolId), eq(academicYears.status, "ACTIVE")))
+      .select({ id: schoolAcademicYears.id, name: schoolAcademicYears.name })
+      .from(schoolAcademicYears)
+      .where(and(eq(schoolAcademicYears.schoolId, context.schoolId), eq(schoolAcademicYears.status, "ACTIVE")))
       .limit(1);
     if (!year) throw new Error(NO_ACTIVE_YEAR_MESSAGE);
 

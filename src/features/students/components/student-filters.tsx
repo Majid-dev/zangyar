@@ -53,9 +53,7 @@ export function StudentFilters({ search = "", status = "", unenrolled = false, a
           allLabel="همه وضعیت‌ها"
           options={[
             { value: "ACTIVE", label: "فعال" },
-            { value: "WITHDRAWN", label: "ترک‌تحصیل" },
-            { value: "GRADUATED", label: "فارغ‌التحصیل" },
-            { value: "ARCHIVED", label: "بایگانی‌شده" },
+            { value: "CLOSED", label: "بسته" },
           ]}
         />
       </div>

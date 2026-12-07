@@ -34,6 +34,22 @@ export const membershipRole = pgEnum("membership_role", ["SCHOOL_ADMIN", "TEACHE
 // `REJECTED` were added by a later migration.
 export const membershipStatus = pgEnum("membership_status", ["ACTIVE", "SUSPENDED", "REVOKED", "PENDING_ADMIN_APPROVAL", "REJECTED"]);
 export const academicYearStatus = pgEnum("academic_year_status", ["DRAFT", "ACTIVE", "CLOSED", "ARCHIVED"]);
+// One school's participation in a global academic year. Four states, each a distinct
+// fact about the school rather than about the platform calendar: not activated
+// (`NOT_ACTIVATED`), running (`ACTIVE`), accepting enrollments no longer but not yet
+// finished (`REGISTRATION_CLOSED`), and finished (`CLOSED`).
+export const schoolAcademicYearStatus = pgEnum("school_academic_year_status", [
+  "NOT_ACTIVATED",
+  "ACTIVE",
+  "REGISTRATION_CLOSED",
+  "CLOSED",
+]);
+// A global academic year's lifecycle. Deliberately not the school-level enum above:
+// a global year is never "closed" — closing is what one school does to its own
+// participation, which lives on `school_academic_years` in a later phase. The global
+// record has exactly three states, so publication is a decision about the calendar
+// rather than about any school.
+export const globalAcademicYearStatus = pgEnum("global_academic_year_status", ["DRAFT", "PUBLISHED", "ARCHIVED"]);
 export const teacherRegistrationStatus = pgEnum("teacher_registration_status", ["PENDING", "CLAIMED", "REVOKED"]);
 // `TEACHER_REGISTRATION` replaced `TEACHER_ACTIVATION` when invitations were
 // removed. The legacy value remains in the database type but is no longer
@@ -41,7 +57,24 @@ export const teacherRegistrationStatus = pgEnum("teacher_registration_status", [
 export const otpPurpose = pgEnum("otp_purpose", ["TEACHER_ACTIVATION", "TEACHER_REGISTRATION", "LOGIN", "PASSWORD_RESET"]);
 export const otpChallengeStatus = pgEnum("otp_challenge_status", ["PENDING", "CONSUMED", "REVOKED", "EXHAUSTED"]);
 export const recordStatus = pgEnum("record_status", ["ACTIVE", "ARCHIVED"]);
-export const studentStatus = pgEnum("student_status", ["ACTIVE", "WITHDRAWN", "GRADUATED", "ARCHIVED"]);
+// An enrollment's lifecycle: running, or ended. It lives here rather than on `students`
+// because it says nothing about the person, only about their schooling at one school.
+// Two states rather than several, because *why* an enrollment ended is a different fact
+// from *that* it ended; the reason is `enrollmentClosureReason` below, and the pair is
+// constrained so an active row cannot carry one and a closed row must.
+export const enrollmentStatus = pgEnum("enrollment_status", ["ACTIVE", "CLOSED"]);
+// Why a closed enrollment ended. `TRANSFERRED`, `DROPPED_OUT`, `GRADUATED`, and
+// `CANCELLED` are operator decisions; `COMPLETED` is written by closing an academic year,
+// which ends every still-active enrollment in it without any one student deciding to
+// leave. `CANCELLED` is also what an in-school classroom transfer records on the row it
+// supersedes: that row was not a real departure, it was replaced.
+export const enrollmentClosureReason = pgEnum("enrollment_closure_reason", [
+  "TRANSFERRED",
+  "DROPPED_OUT",
+  "GRADUATED",
+  "CANCELLED",
+  "COMPLETED",
+]);
 // The school's schedule shape: a fixed morning or afternoon shift, or the two
 // alternating by week. Stored rather than derived so a rotating school is
 // expressible as data, and so the rotation anchor has something to be conditional
@@ -123,16 +156,38 @@ export const verifications = pgTable("verification", {
   index("verification_expires_at_idx").on(table.expiresAt),
 ]);
 
+/**
+ * The tenant root.
+ *
+ * A school is its own entity: its id, its lifecycle, and its identity exist before,
+ * after, and independently of any manager. Managers and teachers reach it only
+ * through `school_memberships`, so replacing every administrator of a school changes
+ * no row here. Nothing on this table names a user.
+ *
+ * `slug` is the seed's stable natural key (and a URL-friendly handle); `code` is the
+ * platform-level school identifier, assigned when Platform Admin registers a school.
+ * They are deliberately separate: a slug is an implementation detail that may be
+ * derived, while a code is the identifier operators quote to each other. `code` is
+ * nullable so existing rows were not given invented values by a migration — a code is
+ * assigned by the school's operator, and a partial unique index enforces that no two
+ * schools may claim the same one.
+ */
 export const schools = pgTable("schools", {
   id: uuid("id").defaultRandom().primaryKey(),
   slug: varchar("slug", { length: 100 }).notNull().unique(),
+  code: varchar("code", { length: 32 }),
   name: varchar("name", { length: 200 }).notNull(),
   status: schoolStatus("status").default("ACTIVE").notNull(),
   timezone: varchar("timezone", { length: 64 }).default("Asia/Tehran").notNull(),
   phone: varchar("phone", { length: 32 }),
   address: text("address"),
   ...timestamps,
-});
+}, (table) => [
+  // One school per code, platform-wide. A school without a code yet is not in the
+  // index at all, which is what lets the column stay nullable without weakening the
+  // guarantee for the schools that have one.
+  uniqueIndex("schools_code_unique").on(table.code).where(sql`code is not null`),
+]);
 
 export const platformAdmins = pgTable("platform_admins", {
   userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "restrict" }),
@@ -384,22 +439,120 @@ export const otpChallenges = pgTable("otp_challenges", {
   check("otp_challenges_attempts_check", sql`${table.attemptCount} >= 0 and ${table.attemptCount} <= ${table.maxAttempts}`),
 ]);
 
-export const academicYears = pgTable("academic_years", {
+/**
+ * A platform-wide academic year.
+ *
+ * Platform Admin defines the calendar once and every school participates in it; a
+ * school does not get its own copy of these dates. That is why this table carries no
+ * `schoolId` at all: the year is not a tenant-owned record, and giving it one would
+ * reinstate the per-school definitions this table exists to replace.
+ *
+ * `code` is the platform's identifier for the year and is unique platform-wide. It is
+ * distinct from the school-owned `academic_years.code`, which is a code within one
+ * school; the two coexist in this phase because the school table and everything that
+ * references it are migrated when `school_academic_years` lands.
+ *
+ * `status` is the global lifecycle: a `DRAFT` year is being prepared and its dates may
+ * still change; `PUBLISHED` means the calendar is fixed and every school may participate
+ * in it — publishing does not activate it *for* any school, which is a per-school
+ * decision in a later phase; `ARCHIVED` is the end state, retained for history.
+ *
+ * The dates are canonical for future operations. A school's own recorded term is
+ * preserved separately as an immutable snapshot on its participation row, so editing or
+ * correcting this range can never rewrite a past school record. The service enforces
+ * "dates frozen once published" as well, so a record whose schools already run against
+ * it is not re-dated by accident.
+ */
+export const globalAcademicYears = pgTable("global_academic_years", {
   id: uuid("id").defaultRandom().primaryKey(),
-  schoolId: uuid("school_id").notNull().references(() => schools.id, { onDelete: "restrict" }),
   code: varchar("code", { length: 32 }).notNull(),
-  name: varchar("name", { length: 120 }).notNull(),
+  title: varchar("title", { length: 120 }).notNull(),
   startDate: date("start_date", { mode: "string" }).notNull(),
   endDate: date("end_date", { mode: "string" }).notNull(),
-  status: academicYearStatus("status").default("DRAFT").notNull(),
+  status: globalAcademicYearStatus("status").default("DRAFT").notNull(),
+  publishedAt: timestamp("published_at", { withTimezone: true, mode: "date" }),
+  archivedAt: timestamp("archived_at", { withTimezone: true, mode: "date" }),
+  ...timestamps,
+}, (table) => [
+  unique("global_academic_years_code_unique").on(table.code),
+  // One year per calendar slot, for the same reason a school's years could not overlap:
+  // two published global years sharing a day would make "which year is 5 Azar in"
+  // ambiguous for every school at once. `[]` is inclusive at both ends, matching the
+  // product rule that a year includes its first and last day.
+  check("global_academic_years_date_order_check", sql`${table.startDate} < ${table.endDate}`),
+  check(
+    "global_academic_years_published_at_check",
+    sql`(${table.status} = 'DRAFT' and ${table.publishedAt} is null) or (${table.status} <> 'DRAFT' and ${table.publishedAt} is not null)`,
+  ),
+  index("global_academic_years_status_idx").on(table.status, table.startDate),
+]);
+
+/**
+ * One school's participation in a global academic year.
+ *
+ * This is the row every school-owned academic record already points at, renamed from
+ * `academic_years` in migration `0020` rather than duplicated into a parallel table:
+ * classrooms, timetable hours, enrollments, attendance sessions, activities, and
+ * teacher weekly hours all carry `academic_year_id`, and keeping those ids stable is
+ * what let the change be additive for them.
+ *
+ * Two dates live here, and the distinction is the whole point of the entity:
+ *
+ * - `globalAcademicYearId` names the platform calendar. Its dates are canonical for
+ *   *future* operations, and correcting them updates what a new term will look like.
+ * - `originalStartDate` / `originalEndDate` are the school's own term as it existed
+ *   when the school adopted the year — its historical record. They are written once
+ *   and never touched again, so correcting the global calendar cannot rewrite a term
+ *   the school already ran, sent reports about, or dated its records against.
+ *
+ * Both are non-null because every date-dependent rule in the school reads them — the
+ * enrollment-date bounds, the terms an attendance date must fall inside, the rotation
+ * anchor, the timetable grid's header — and a year with no dates would silently have
+ * to borrow the global ones, which is exactly the silent re-dating this entity exists
+ * to prevent. Migration `0020` backfills them from each school's existing dates, so a
+ * school's records keep the range they were created under.
+ *
+ * The school's own `code` and `name` are kept because a school may number its terms its
+ * own way ("1405", "پایه اول ۱۴۰۵") and a platform-wide code is not the school's label
+ * for its own year.
+ *
+ * `status` is the school's lifecycle and is independent of the global year's:
+ * `NOT_ACTIVATED` means the school has been given the year but has not begun it;
+ * `ACTIVE` is the one year the school is running; `REGISTRATION_CLOSED` stops new
+ * enrollments while the year continues; `CLOSED` ends it. A school's transition touches
+ * only its own row.
+ */
+export const schoolAcademicYears = pgTable("school_academic_years", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  schoolId: uuid("school_id").notNull().references(() => schools.id, { onDelete: "restrict" }),
+  globalAcademicYearId: uuid("global_academic_year_id").notNull().references(() => globalAcademicYears.id, { onDelete: "restrict" }),
+  code: varchar("code", { length: 32 }).notNull(),
+  name: varchar("name", { length: 120 }).notNull(),
+  status: schoolAcademicYearStatus("status").default("NOT_ACTIVATED").notNull(),
+  // The school's own term, frozen. Written once; never rewritten by a later edit to
+  // the global calendar. Every date rule in the school reads these, not the global row.
+  originalStartDate: date("original_start_date", { mode: "string" }).notNull(),
+  originalEndDate: date("original_end_date", { mode: "string" }).notNull(),
+  // When the school adopted the year and froze the snapshot. Alongside the dates so a
+  // reader can tell when the term was recorded, and paired with them by the service.
+  snapshotAt: timestamp("snapshot_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  activatedAt: timestamp("activated_at", { withTimezone: true, mode: "date" }),
+  registrationClosedAt: timestamp("registration_closed_at", { withTimezone: true, mode: "date" }),
   closedAt: timestamp("closed_at", { withTimezone: true, mode: "date" }),
   ...timestamps,
 }, (table) => [
-  unique("academic_years_school_code_unique").on(table.schoolId, table.code),
-  unique("academic_years_school_id_id_unique").on(table.schoolId, table.id),
-  uniqueIndex("academic_years_one_active_per_school_idx").on(table.schoolId).where(sql`status = 'ACTIVE'`),
-  check("academic_years_date_order_check", sql`${table.startDate} < ${table.endDate}`),
-  index("academic_years_school_status_idx").on(table.schoolId, table.status),
+  // One participation per (school, global year). This is the relationship's identity.
+  unique("school_academic_years_school_global_unique").on(table.schoolId, table.globalAcademicYearId),
+  // A school's own code for its term, unique within the school.
+  unique("school_academic_years_school_code_unique").on(table.schoolId, table.code),
+  // Composite key target for every dependent table's `(schoolId, academicYearId)` FK,
+  // which keeps pointing at the same ids after the rename.
+  unique("school_academic_years_school_id_id_unique").on(table.schoolId, table.id),
+  // One running year per school. The status a school is in, not the global calendar's.
+  uniqueIndex("school_academic_years_one_active_per_school_idx").on(table.schoolId).where(sql`status = 'ACTIVE'`),
+  check("school_academic_years_snapshot_order_check", sql`${table.originalStartDate} < ${table.originalEndDate}`),
+  index("school_academic_years_school_status_idx").on(table.schoolId, table.status),
+  index("school_academic_years_global_idx").on(table.globalAcademicYearId),
 ]);
 
 export const grades = pgTable("grades", {
@@ -446,7 +599,7 @@ export const classrooms = pgTable("classrooms", {
   unique("classrooms_school_id_grade_unique").on(table.schoolId, table.id, table.gradeId),
   foreignKey({
     columns: [table.schoolId, table.academicYearId],
-    foreignColumns: [academicYears.schoolId, academicYears.id],
+    foreignColumns: [schoolAcademicYears.schoolId, schoolAcademicYears.id],
     name: "classrooms_school_academic_year_fk",
   }).onDelete("restrict"),
   foreignKey({
@@ -482,7 +635,7 @@ export const teacherWeeklyHourRequirements = pgTable("teacher_weekly_hour_requir
   unique("teacher_weekly_hour_requirements_membership_year_unique").on(table.schoolId, table.teacherMembershipId, table.academicYearId),
   foreignKey({
     columns: [table.schoolId, table.academicYearId],
-    foreignColumns: [academicYears.schoolId, academicYears.id],
+    foreignColumns: [schoolAcademicYears.schoolId, schoolAcademicYears.id],
     name: "teacher_weekly_hour_requirements_school_year_fk",
   }).onDelete("restrict"),
   foreignKey({
@@ -567,27 +720,46 @@ export const timetableEntries = pgTable("timetable_entries", {
   index("timetable_entries_school_classroom_day_idx").on(table.schoolId, table.classroomId, table.dayOfWeek),
 ]);
 
+// A person's gender, where the school records it. Optional: not every school asks, and
+// a migration must never invent a value for a person.
+export const studentGender = pgEnum("student_gender", ["MALE", "FEMALE"]);
+
+/**
+ * A student's identity, independent of any school.
+ *
+ * This row is the person, not their schooling: it carries the two identifiers that
+ * identify a real individual across the platform (the student number and the national
+ * ID), their name, and the optional details a school may know. It has **no `schoolId`** —
+ * which school(s) the person attends is a fact about an enrollment, not about them — so a
+ * student who moves schools keeps one identity and gains a second enrollment.
+ *
+ * The two identifiers are mandatory and platform-unique, because each names a person
+ * rather than a school record. `fatherName` and `gender` are nullable: many schools do
+ * not record them, and a migration must not invent an answer.
+ *
+ * The school-specific lifecycle (`ACTIVE`/`CLOSED` plus its closure reason) is *not*
+ * here: it belongs to the enrollment, because a withdrawal is something a school does to
+ * a student's schooling, not to the person.
+ */
 export const students = pgTable("students", {
   id: uuid("id").defaultRandom().primaryKey(),
-  schoolId: uuid("school_id").notNull().references(() => schools.id, { onDelete: "restrict" }),
-  admissionNumber: varchar("admission_number", { length: 64 }).notNull(),
+  studentNumber: varchar("student_number", { length: 16 }).notNull(),
   firstName: varchar("first_name", { length: 100 }).notNull(),
   lastName: varchar("last_name", { length: 100 }).notNull(),
+  fatherName: varchar("father_name", { length: 100 }),
+  gender: studentGender("gender"),
   nationalId: varchar("national_id", { length: 32 }).notNull(),
   birthDate: date("birth_date", { mode: "string" }).notNull(),
-  status: studentStatus("status").default("ACTIVE").notNull(),
   ...timestamps,
 }, (table) => [
-  unique("students_school_admission_unique").on(table.schoolId, table.admissionNumber),
-  unique("students_school_id_id_unique").on(table.schoolId, table.id),
-  uniqueIndex("students_school_national_id_unique").on(table.schoolId, table.nationalId),
-  // Platform-wide uniqueness. A student number and a national ID identify a person
-  // across every school, so a second row carrying either one is refused even in
-  // another tenant — including an archived row, since withdrawing a student does
-  // not release their identifiers. Status is deliberately absent from both indexes.
-  uniqueIndex("students_admission_number_unique").on(table.admissionNumber),
+  // Platform-wide uniqueness. Both identifiers name a person across every school, so a
+  // second row carrying either one is refused even in another tenant. Neither index has
+  // a status predicate, so an archived enrollment does not release the identifier.
+  uniqueIndex("students_student_number_unique").on(table.studentNumber),
   uniqueIndex("students_national_id_unique").on(table.nationalId),
-  index("students_school_status_name_idx").on(table.schoolId, table.status, table.lastName, table.firstName),
+  // Name lookup is global now; the per-school browsing that used to index this is the
+  // enrollment's job.
+  index("students_name_idx").on(table.lastName, table.firstName),
 ]);
 
 export const guardians = pgTable("guardians", {
@@ -616,10 +788,13 @@ export const studentGuardians = pgTable("student_guardians", {
   ...timestamps,
 }, (table) => [
   primaryKey({ columns: [table.schoolId, table.studentId, table.guardianId] }),
+  // The guardian link stays school-owned — a link is the school's record of who to call —
+  // but the student it names is now a global identity, so the FK is plain rather than a
+  // same-school composite.
   foreignKey({
-    columns: [table.schoolId, table.studentId],
-    foreignColumns: [students.schoolId, students.id],
-    name: "student_guardians_school_student_fk",
+    columns: [table.studentId],
+    foreignColumns: [students.id],
+    name: "student_guardians_student_fk",
   }).onDelete("restrict"),
   foreignKey({
     columns: [table.schoolId, table.guardianId],
@@ -630,26 +805,74 @@ export const studentGuardians = pgTable("student_guardians", {
   index("student_guardians_school_guardian_idx").on(table.schoolId, table.guardianId),
 ]);
 
+/**
+ * A student's registration at one school, in one school academic year.
+ *
+ * This is where everything school-specific about a student lives: which school, which
+ * term, which grade and classroom, the admission number the school gave them, and the
+ * school's lifecycle for them. The student identity it references is global, so the same
+ * person can hold enrollments at several schools across time without a second identity.
+ *
+ * Lifecycle is two-valued: `ACTIVE` while the registration runs, `CLOSED` once it has
+ * ended, with `closureReason` naming why. A closed row is never reopened — a student who
+ * returns registers into a new enrollment — so history is one-directional and the row
+ * that ended keeps the facts it ended with.
+ *
+ * `admissionNumber` is unique per `(schoolId, academicYearId)` — the same number may be
+ * reused by another school, or by the same school in another year — because an admission
+ * number is a school-year record, not something that belongs to the person.
+ *
+ * The school-level composite foreign keys stay: they are what keep the classroom, the
+ * year, and the school consistent with each other. The student reference is now a plain
+ * FK, because the student is no longer school-owned.
+ */
 export const enrollments = pgTable("enrollments", {
   id: uuid("id").defaultRandom().primaryKey(),
   schoolId: uuid("school_id").notNull().references(() => schools.id, { onDelete: "restrict" }),
-  studentId: uuid("student_id").notNull(),
+  studentId: uuid("student_id").notNull().references(() => students.id, { onDelete: "restrict" }),
+  admissionNumber: varchar("admission_number", { length: 64 }).notNull(),
   academicYearId: uuid("academic_year_id").notNull(),
   classroomId: uuid("classroom_id").notNull(),
   startDate: date("start_date", { mode: "string" }).notNull(),
   endDate: date("end_date", { mode: "string" }),
-  status: recordStatus("status").default("ACTIVE").notNull(),
+  status: enrollmentStatus("status").default("ACTIVE").notNull(),
+  // Why it ended. Null while the enrollment is running; one of the enum values once it is
+  // closed. Kept as its own column rather than folded into `status`, because "closed
+  // because the year ended" and "closed because the family moved" are different facts and
+  // reports ask for them separately.
+  closureReason: enrollmentClosureReason("closure_reason"),
+  // A copy of the global year, maintained by a trigger: non-null while the row is ACTIVE,
+  // NULL once it is closed. It exists so the platform-wide rule "one running enrollment per
+  // student per global year" can be a partial unique index — a constraint the database
+  // enforces under concurrency, which a cross-table check cannot be. Application code
+  // never writes it; `src/features/students/enrollment-integrity.ts` explains the design.
+  activeGlobalYearId: uuid("active_global_year_id"),
   ...timestamps,
 }, (table) => [
   unique("enrollments_school_id_classroom_unique").on(table.schoolId, table.id, table.classroomId),
-  foreignKey({
-    columns: [table.schoolId, table.studentId],
-    foreignColumns: [students.schoolId, students.id],
-    name: "enrollments_school_student_fk",
-  }).onDelete("restrict"),
+  // The authority for the platform-wide invariant. Closed rows are NULL and cannot clash,
+  // which is what lets a transfer close its source row and open the destination's.
+  uniqueIndex("enrollments_one_active_per_global_year_unique")
+    .on(table.studentId, table.activeGlobalYearId)
+    .where(sql`active_global_year_id is not null`),
+  // An admission number is a school-year record: two schools, or two years at one school,
+  // may each use the same one. The index covers only a student's current row in the year —
+  // closed rows are history, and a classroom transfer within a year legitimately keeps
+  // the same admission number across two sequential rows. Without the partial predicate a
+  // transfer could not carry the number forward and would have to invent a new one.
+  uniqueIndex("enrollments_school_year_admission_unique")
+    .on(table.schoolId, table.academicYearId, table.admissionNumber)
+    .where(sql`status <> 'CLOSED'`),
+  // Status and reason are one decision, so the database holds them to it: an active row
+  // cannot say why it ended, and a closed row cannot fail to. The service writes the two
+  // together; this is what stops a later caller from writing only one.
+  check("enrollments_closure_reason_check", sql`(
+    (${table.status} = 'ACTIVE' and ${table.closureReason} is null)
+    or (${table.status} = 'CLOSED' and ${table.closureReason} is not null)
+  )`),
   foreignKey({
     columns: [table.schoolId, table.academicYearId],
-    foreignColumns: [academicYears.schoolId, academicYears.id],
+    foreignColumns: [schoolAcademicYears.schoolId, schoolAcademicYears.id],
     name: "enrollments_school_academic_year_fk",
   }).onDelete("restrict"),
   foreignKey({

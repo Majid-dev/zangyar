@@ -20,8 +20,8 @@ export default async function StudentDetailPage({ params }: { params: Promise<{ 
 
   const activeYears = years.filter((year) => year.status === "ACTIVE");
   const activeYearId = activeYears[0]?.id ?? null;
-  // Only ACTIVE enrollments block re-enrollment; the partial exclusion constraint
-  // in the database enforces the same rule, so surface the state before submit.
+  // A running enrollment is what blocks another one in the same year; the database's
+  // range exclusion enforces the same rule, so surface the state before submit.
   const enrolledActiveYear = enrollmentRows.some(({ enrollment, academicYear }) => academicYear.status === "ACTIVE" && enrollment.status === "ACTIVE");
 
   return (
@@ -29,7 +29,7 @@ export default async function StudentDetailPage({ params }: { params: Promise<{ 
       <PageHeader
         breadcrumbs={[{ label: "داشبورد", href: "/dashboard" }, { label: "دانش‌آموزان", href: "/students" }, { label: `${student.firstName} ${student.lastName}` }]}
         title={`${student.firstName} ${student.lastName}`}
-        description={`کد دانش‌آموزی ${student.admissionNumber} · پرونده مستقل از ثبت‌نام هر سال تحصیلی`}
+        description={`شماره دانش‌آموزی ${student.studentNumber} · پرونده‌ی هویتی مستقل از مدرسه و سال تحصیلی`}
         action={<BackLink href="/students">بازگشت به دانش‌آموزان</BackLink>}
       />
 
@@ -38,7 +38,7 @@ export default async function StudentDetailPage({ params }: { params: Promise<{ 
           <Panel>
             <SectionHeading title="اطلاعات پایه" description="پرونده‌ی هویتی دانش‌آموز؛ در همه‌ی سال‌های تحصیلی مشترک است." />
             <div className="mt-5">
-              <StudentProfileCard student={{ id: student.id, admissionNumber: student.admissionNumber, firstName: student.firstName, lastName: student.lastName, nationalId: student.nationalId, birthDate: student.birthDate, status: student.status }} />
+              <StudentProfileCard student={{ id: student.id, studentNumber: student.studentNumber, firstName: student.firstName, lastName: student.lastName, fatherName: student.fatherName, gender: student.gender, nationalId: student.nationalId, birthDate: student.birthDate }} />
             </div>
           </Panel>
 
@@ -47,15 +47,17 @@ export default async function StudentDetailPage({ params }: { params: Promise<{ 
             <div className="mt-5">
               <EnrollmentPanel
                 studentId={student.id}
-                years={activeYears.filter((year) => year.status !== "CLOSED" && year.status !== "ARCHIVED").map((year) => ({ id: year.id, name: year.name, code: year.code }))}
+                years={activeYears.filter((year) => year.status !== "CLOSED").map((year) => ({ id: year.id, name: year.name, code: year.code }))}
                 classrooms={classrooms.map((classroom) => ({ id: classroom.id, name: classroom.name, academicYearId: classroom.academicYearId }))}
                 enrollments={enrollmentRows.map(({ enrollment, classroom, academicYear }) => ({
                   id: enrollment.id,
+                  admissionNumber: enrollment.admissionNumber,
                   classroomName: classroom.name,
                   academicYearName: `${academicYear.name} [${academicYear.code}]`,
                   startDate: enrollment.startDate,
                   endDate: enrollment.endDate,
                   status: enrollment.status,
+                  closureReason: enrollment.closureReason,
                 }))}
                 activeYearId={activeYearId}
                 unenrolledActiveYear={Boolean(activeYearId) && !enrolledActiveYear}

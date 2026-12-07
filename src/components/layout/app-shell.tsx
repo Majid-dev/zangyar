@@ -12,6 +12,23 @@ export type AppShellContext = {
   sections: readonly NavSection[];
   /** Everything the profile menu renders, resolved server-side. */
   profile: ShellProfile;
+  /**
+   * Where the brand mark in the sidebar leads.
+   *
+   * The school shell sends it to `/dashboard`; the platform shell sends it to
+   * `/platform`, because those are the home of the surface the chrome belongs to and a
+   * single fixed value would send one of the two audiences to a page it cannot open.
+   */
+  brandHref?: string;
+  /**
+   * The second line of the context block, when the first line is not a school.
+   *
+   * The school shell shows the active academic year here. The platform shell has no
+   * year and no school, so it passes the surface's own description instead of the
+   * "no active year recorded" sentence, which would be a true statement about a
+   * question nobody asked.
+   */
+  contextNote?: string | null;
 };
 
 /**
@@ -28,6 +45,8 @@ export function AppShell({ children, active, context }: { children: ReactNode; a
         academicYearLabel={context.academicYearLabel}
         profile={context.profile}
         active={active}
+        brandHref={context.brandHref}
+        contextNote={context.contextNote}
       />
       <div className="min-w-0 flex-1">
         <MobileNav
@@ -36,6 +55,8 @@ export function AppShell({ children, active, context }: { children: ReactNode; a
           academicYearLabel={context.academicYearLabel}
           profile={context.profile}
           active={active}
+          brandHref={context.brandHref}
+          contextNote={context.contextNote}
         />
         {children}
       </div>

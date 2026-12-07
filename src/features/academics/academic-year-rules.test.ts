@@ -12,10 +12,10 @@ import {
 
 describe("academic year management status versus dates", () => {
   it("treats only draft and active years as editable", () => {
-    expect(isEditableAcademicYear("DRAFT")).toBe(true);
+    expect(isEditableAcademicYear("NOT_ACTIVATED")).toBe(true);
     expect(isEditableAcademicYear("ACTIVE")).toBe(true);
+    expect(isEditableAcademicYear("REGISTRATION_CLOSED")).toBe(false);
     expect(isEditableAcademicYear("CLOSED")).toBe(false);
-    expect(isEditableAcademicYear("ARCHIVED")).toBe(false);
   });
 
   it("counts a date-active year with both ends inclusive", () => {

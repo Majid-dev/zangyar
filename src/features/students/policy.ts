@@ -2,11 +2,12 @@ import "server-only";
 
 import { requireSchoolRole, type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { assertTeacherHasClassroomAccess } from "@/features/scheduling/policy";
+import { isOperationalSchool } from "@/features/schools/policy";
 import type { getDb } from "@/lib/db";
 
 export async function requireStudentManagementAccess(headers: Headers) {
   const context = await requireSchoolRole({ headers, roles: ["SCHOOL_ADMIN"] });
-  if (context.school.status !== "ACTIVE") throw new Error("School is not operational.");
+  if (!isOperationalSchool(context.school.status)) throw new Error("School is not operational.");
   return context;
 }
 

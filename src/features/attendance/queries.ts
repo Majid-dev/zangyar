@@ -4,7 +4,7 @@ import { and, asc, countDistinct, eq, inArray } from "drizzle-orm";
 
 import { requireSchoolAccess, type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
-import { academicYears, attendanceRecords, attendanceSessions, classrooms, enrollments, grades, schoolMemberships, schoolPeriods, students, subjects, timetableEntries, users } from "@/lib/db/schema";
+import { schoolAcademicYears, attendanceRecords, attendanceSessions, classrooms, enrollments, grades, schoolMemberships, schoolPeriods, students, subjects, timetableEntries, users } from "@/lib/db/schema";
 import { listEffectiveClassroomStudentsForContext } from "@/features/students/queries";
 import { teacherClassroomAccessCondition } from "@/features/scheduling/policy";
 import { getSchoolTimetableSettings } from "@/features/scheduling/queries";
@@ -18,18 +18,18 @@ export { getSchoolBusinessDate } from "@/lib/date";
 export async function listAttendanceClassroomsForContext(context: ActiveSchoolMembership) {
   const db = getDb();
   if (context.role === "SCHOOL_ADMIN") {
-    return db.select({ classroom: classrooms, academicYear: academicYears }).from(classrooms)
-      .innerJoin(academicYears, and(eq(academicYears.id, classrooms.academicYearId), eq(academicYears.schoolId, context.schoolId)))
-      .where(and(eq(classrooms.schoolId, context.schoolId), eq(classrooms.status, "ACTIVE"), eq(academicYears.status, "ACTIVE")))
+    return db.select({ classroom: classrooms, academicYear: schoolAcademicYears }).from(classrooms)
+      .innerJoin(schoolAcademicYears, and(eq(schoolAcademicYears.id, classrooms.academicYearId), eq(schoolAcademicYears.schoolId, context.schoolId)))
+      .where(and(eq(classrooms.schoolId, context.schoolId), eq(classrooms.status, "ACTIVE"), eq(schoolAcademicYears.status, "ACTIVE")))
       .orderBy(asc(classrooms.name));
   }
 
-  return db.selectDistinct({ classroom: classrooms, academicYear: academicYears }).from(classrooms)
-    .innerJoin(academicYears, and(eq(academicYears.id, classrooms.academicYearId), eq(academicYears.schoolId, context.schoolId)))
+  return db.selectDistinct({ classroom: classrooms, academicYear: schoolAcademicYears }).from(classrooms)
+    .innerJoin(schoolAcademicYears, and(eq(schoolAcademicYears.id, classrooms.academicYearId), eq(schoolAcademicYears.schoolId, context.schoolId)))
     .where(and(
       eq(classrooms.schoolId, context.schoolId),
       eq(classrooms.status, "ACTIVE"),
-      eq(academicYears.status, "ACTIVE"),
+      eq(schoolAcademicYears.status, "ACTIVE"),
       teacherClassroomAccessCondition(context),
     ))
     .orderBy(asc(classrooms.name));
@@ -118,13 +118,13 @@ export async function listAttendanceSlotsForContext(
     classroom: classrooms,
     grade: grades,
     subject: subjects,
-    year: academicYears,
+    year: schoolAcademicYears,
     session: attendanceSessions,
   }).from(timetableEntries)
     .innerJoin(classrooms, and(eq(classrooms.id, timetableEntries.classroomId), eq(classrooms.schoolId, context.schoolId), eq(classrooms.status, "ACTIVE")))
     .innerJoin(grades, and(eq(grades.id, classrooms.gradeId), eq(grades.schoolId, context.schoolId), eq(grades.status, "ACTIVE")))
     .innerJoin(subjects, and(eq(subjects.id, timetableEntries.subjectId), eq(subjects.schoolId, context.schoolId)))
-    .innerJoin(academicYears, and(eq(academicYears.id, timetableEntries.academicYearId), eq(academicYears.schoolId, context.schoolId)))
+    .innerJoin(schoolAcademicYears, and(eq(schoolAcademicYears.id, timetableEntries.academicYearId), eq(schoolAcademicYears.schoolId, context.schoolId)))
     // The session is looked up by period, not by hour: a split period is one
     // register, so both of its hours join the same session and the two rows are
     // collapsed below.
@@ -186,7 +186,7 @@ export async function listAttendanceSlotsForContext(
     const baseTeacherId = teacherIds[0];
     const rotationTeacherId = resolveAttendanceRotationTeacher(
       rotates ? { baseTeacherMembershipId: baseTeacherId, partnerTeacherMembershipId: teacherIds[1] } : null,
-      first.year.startDate,
+      first.year.originalStartDate,
       businessDate,
     );
     const teacherMembershipId = rotationTeacherId ?? baseTeacherId;
@@ -234,7 +234,7 @@ export async function listAttendanceSlotsForContext(
       nextWeekTeacherMembershipId: otherTeacherId,
       nextWeekTeacherName: otherTeacherId ? nameByMembership.get(otherTeacherId) ?? null : null,
       rotates,
-      academicWeekNumber: academicWeekNumber(first.year.startDate, businessDate),
+      academicWeekNumber: academicWeekNumber(first.year.originalStartDate, businessDate),
       periodStartAt,
       periodEndAt,
       submissionDeadlineAt,
@@ -406,7 +406,7 @@ export async function getAttendanceWorkspaceForContext(
       id: student.id,
       enrollmentId: enrollment.id,
       name: `${student.firstName} ${student.lastName}`,
-      code: student.admissionNumber,
+      code: enrollment.admissionNumber,
       savedStatus: saved?.status ?? null,
       savedNote: saved?.note ?? null,
       // The tag is the presence of the timestamp, not a separate boolean: one fact,
@@ -598,7 +598,7 @@ export async function getAttendanceSummaryForContext(context: ActiveSchoolMember
   // once.
   const [studentTotal] = await getDb().select({ count: countDistinct(enrollments.studentId) })
     .from(enrollments)
-    .innerJoin(students, and(eq(students.id, enrollments.studentId), eq(students.schoolId, context.schoolId), eq(students.status, "ACTIVE")))
+    .innerJoin(students, eq(students.id, enrollments.studentId))
     .innerJoin(attendanceRecords, and(eq(attendanceRecords.enrollmentId, enrollments.id), eq(attendanceRecords.schoolId, context.schoolId), inArray(attendanceRecords.classroomId, classroomIds)))
     .innerJoin(attendanceSessions, and(eq(attendanceSessions.id, attendanceRecords.attendanceSessionId), eq(attendanceSessions.schoolId, context.schoolId), eq(attendanceSessions.businessDate, date)))
     .where(eq(enrollments.schoolId, context.schoolId));

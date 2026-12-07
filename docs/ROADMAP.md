@@ -77,6 +77,24 @@ This roadmap separates product/design decisions from implementation work. Produc
 
 **Exit criteria:** Protected operations reject unauthenticated users, invalid memberships, wrong roles, wrong tenants, and unauthorized resource access.
 
+## Foundational refactor — platform ownership
+
+**Status:** In progress
+
+School-as-entity (complete): schools are independent platform records with a platform code and a Platform Admin lifecycle.
+
+Platform administration (complete): the platform surface renders in the shared application shell — sidebar navigation, profile menu, account page — and manages schools, the global calendar, platform administrators, and school user accounts; school membership and its roles are decided on each school's page. Platform authority and school membership are mutually exclusive, enforced by database triggers (ADR-064).
+
+Global academic years (complete): `global_academic_years` is the shared calendar, defined by Platform Admin, with a `DRAFT`/`PUBLISHED`/`ARCHIVED` lifecycle and a frozen published range. Every school year is created against a published global year, so the relationship is structural rather than audited (ADR-065).
+
+School academic years (complete): `academic_years` is renamed to `school_academic_years` and becomes the participation row every dependent table already referenced. It gains the global link, an immutable term snapshot, and the `NOT_ACTIVATED`/`ACTIVE`/`REGISTRATION_CLOSED`/`CLOSED` school lifecycle; dependent foreign keys keep their ids, so classrooms, timetable, enrollments, attendance, and teacher hours needed no change.
+
+Student identity and enrollment separation (complete): `students` is a global person (platform-unique student number and national ID, optional father name and gender) with no school and no lifecycle status; `enrollments` carries the school, school academic year, admission number (unique per school year), and lifecycle status. A school proves tenancy through an enrollment, and a person may be enrolled at several schools.
+
+Enrollment lifecycle and closure reasons (complete): an enrollment is `ACTIVE` or `CLOSED`, with a separate `closureReason` (`TRANSFERRED`, `DROPPED_OUT`, `GRADUATED`, `CANCELLED`, plus the system-written `COMPLETED`), database-constrained as a pair. Closing is one-way and preserves the person, the enrollment, and the attendance and activity history; a returning student is a new enrollment on the same identity. The academic year's close writes `COMPLETED`, and an in-school classroom transfer closes the superseded row as `CANCELLED`.
+
+Enrollment closure (two-state status plus a separate reason), lookup-first registration with existing-identity reuse, and cross-school transfer with platform-wide active-enrollment integrity are complete. A destination school may now enroll a student whose source enrollment has been closed as `TRANSFERRED`; the one-running-enrollment-per-global-year rule is enforced by a database unique index and proven under concurrent raw inserts.
+
 ## Phase 4 — Schools and academic management
 
 **Status:** Complete

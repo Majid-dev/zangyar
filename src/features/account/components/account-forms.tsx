@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
-import { ActionForm, SubmitButton } from "@/components/ui/action-form";
+import { ActionForm, SubmitButton, type FormAction } from "@/components/ui/action-form";
 import { Field, Input } from "@/components/ui/field";
 import { PasswordField, PasswordInput, PasswordRequirements } from "@/components/ui/password-field";
 import { passwordRefusal } from "@/lib/password";
@@ -32,11 +32,21 @@ export function AccountProfileForm({
   lastName,
   mobile,
   mobileVerified,
+  action = updateOwnProfileAction,
+  mobileHint,
 }: {
   firstName: string;
   lastName: string;
   mobile: string | null;
   mobileVerified: boolean;
+  /**
+   * The write path. The school and platform account pages render the same fields but
+   * authorize and audit differently, so the caller supplies the action rather than the
+   * component deciding which surface it is on.
+   */
+  action?: FormAction;
+  /** The sentence under the read-only number, which differs between the two surfaces. */
+  mobileHint?: string;
 }) {
   const router = useRouter();
   const mobileId = useId();
@@ -52,7 +62,7 @@ export function AccountProfileForm({
 
   return (
     <ActionForm
-      action={updateOwnProfileAction}
+      action={action}
       className="grid gap-4 sm:grid-cols-2"
       onSuccess={() => router.refresh()}
     >
@@ -103,7 +113,7 @@ export function AccountProfileForm({
           className="min-h-11 w-full cursor-default rounded-xl border border-border bg-sage/50 px-3.5 text-start text-sm tracking-[0.04em] text-muted outline-none"
         />
         <p id={`${mobileId}-hint`} className="text-xs leading-6 text-muted">
-          شماره همراه، نام کاربری ورود شماست و از این صفحه تغییر نمی‌کند. برای تغییر آن با مدیر مدرسه تماس بگیرید.
+          {mobileHint ?? "شماره همراه، نام کاربری ورود شماست و از این صفحه تغییر نمی‌کند. برای تغییر آن با مدیر مدرسه تماس بگیرید."}
         </p>
       </div>
 

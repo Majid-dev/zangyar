@@ -3,7 +3,7 @@ import "server-only";
 import { and, eq } from "drizzle-orm";
 
 import { writeAuditEvent } from "@/lib/audit";
-import { requireSchoolAccess, type ActiveSchoolMembership } from "@/lib/auth/authorization";
+import { requirePlatformAdmin, requireSchoolAccess, type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { teacherProfiles, users } from "@/lib/db/schema";
@@ -59,6 +59,40 @@ export async function updateOwnProfile(options: {
       action: "USER_PROFILE_UPDATED",
       entityType: "USER",
       entityId: context.userId,
+    });
+  });
+
+  return { name };
+}
+
+/**
+ * Updates a Platform Admin's own display name.
+ *
+ * A separate entry point rather than a loosened `updateOwnProfile`: that one resolves a
+ * school membership, which an operator does not have, and writes a school-scoped audit
+ * event, which an operator's account page must not. The scope is the session's own user,
+ * and nothing here accepts a user id, role, membership, or mobile number.
+ */
+export async function updatePlatformAdminOwnProfile(options: {
+  headers: Headers;
+  input: UpdateOwnProfileInput;
+}): Promise<{ name: string }> {
+  const user = await requirePlatformAdmin(options.headers);
+  const input = updateOwnProfileSchema.parse(options.input);
+  const name = joinDisplayName(input.firstName, input.lastName);
+
+  await getDb().transaction(async (tx) => {
+    await tx
+      .update(users)
+      .set({ name, firstName: input.firstName, lastName: input.lastName, updatedAt: new Date() })
+      .where(eq(users.id, user.id));
+
+    // Platform-level audit: no school scope exists for this change.
+    await writeAuditEvent(tx, {
+      actorUserId: user.id,
+      action: "PLATFORM_ADMIN_PROFILE_UPDATED",
+      entityType: "USER",
+      entityId: user.id,
     });
   });
 

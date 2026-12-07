@@ -18,14 +18,14 @@ import {
   createEnrollmentAction,
   linkGuardianAction,
   transitionGuardianAction,
-  transitionStudentAction,
   updateGuardianAction,
   updateStudentAction,
 } from "../actions";
 
-const studentStatusLabels = { ACTIVE: "فعال", WITHDRAWN: "ترک‌تحصیل", GRADUATED: "فارغ‌التحصیل", ARCHIVED: "بایگانی‌شده" } as const;
+const genderLabels = { MALE: "پسر", FEMALE: "دختر" } as const;
+const enrollmentStatusLabels = { ACTIVE: "فعال", CLOSED: "بسته" } as const;
 
-export function StudentProfileCard({ student }: { student: { id: string; admissionNumber: string; firstName: string; lastName: string; nationalId: string; birthDate: string; status: keyof typeof studentStatusLabels } }) {
+export function StudentProfileCard({ student }: { student: { id: string; studentNumber: string; firstName: string; lastName: string; fatherName: string | null; gender: "MALE" | "FEMALE" | null; nationalId: string; birthDate: string } }) {
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [confirmingClose, setConfirmingClose] = useState(false);
@@ -42,7 +42,8 @@ export function StudentProfileCard({ student }: { student: { id: string; admissi
       <div className="grid gap-4 sm:grid-cols-2">
         <div><p className="text-xs text-muted">کد ملی</p><p className="mt-1 text-sm font-bold text-primary tabular-nums" dir="ltr">{student.nationalId}</p></div>
         <div><p className="text-xs text-muted">تاریخ تولد</p><p className="mt-1 text-sm font-bold text-primary">{formatPersianDate(student.birthDate)}</p></div>
-        <div><p className="text-xs text-muted">وضعیت</p><p className="mt-1"><Badge tone={student.status === "ACTIVE" ? "success" : "warning"}>{studentStatusLabels[student.status]}</Badge></p></div>
+        <div><p className="text-xs text-muted">نام پدر</p><p className="mt-1 text-sm font-bold text-primary">{student.fatherName ?? "—"}</p></div>
+        <div><p className="text-xs text-muted">جنسیت</p><p className="mt-1 text-sm font-bold text-primary">{student.gender ? genderLabels[student.gender] : "—"}</p></div>
         <div className="flex items-end justify-end"><Button type="button" size="sm" variant="secondary" onClick={() => setEditing(true)}>ویرایش اطلاعات</Button></div>
       </div>
     );
@@ -57,11 +58,19 @@ export function StudentProfileCard({ student }: { student: { id: string; admissi
         className="grid gap-4 sm:grid-cols-2"
       >
         <input type="hidden" name="studentId" value={student.id} />
-        <Field label="شماره دانش‌آموزی" name="admissionNumber"><DigitsInput name="admissionNumber" defaultValue={student.admissionNumber} required maxLength={11} /></Field>
+        <Field label="شماره دانش‌آموزی" name="studentNumber"><DigitsInput name="studentNumber" defaultValue={student.studentNumber} required maxLength={11} /></Field>
         <Field label="کد ملی" name="nationalId"><DigitsInput name="nationalId" defaultValue={student.nationalId} required maxLength={10} /></Field>
         <Field label="نام" name="firstName"><Input name="firstName" defaultValue={student.firstName} required /></Field>
         <Field label="نام خانوادگی" name="lastName"><Input name="lastName" defaultValue={student.lastName} required /></Field>
         <Field label="تاریخ تولد" name="birthDate"><JalaliDatePicker name="birthDate" defaultValue={student.birthDate} required min={birthMin} max={birthMax} /></Field>
+        <Field label="نام پدر" name="fatherName" hint="اختیاری"><Input name="fatherName" defaultValue={student.fatherName ?? ""} /></Field>
+        <Field label="جنسیت" name="gender" hint="اختیاری">
+          <select name="gender" defaultValue={student.gender ?? ""} className="min-h-11 w-full rounded-xl border border-border bg-surface px-3.5 text-sm text-foreground outline-none transition focus:border-secondary focus:ring-4 focus:ring-secondary/10">
+            <option value="">ثبت نشده</option>
+            <option value="MALE">پسر</option>
+            <option value="FEMALE">دختر</option>
+          </select>
+        </Field>
 
         {/* Sits on the Birth Date row and matches the control height, so the pair
             lines up with the input instead of floating below it. */}
@@ -78,63 +87,6 @@ export function StudentProfileCard({ student }: { student: { id: string; admissi
           )}
         </div>
       </ActionForm>
-      <StudentStatusActions studentId={student.id} status={student.status} />
-    </div>
-  );
-}
-
-function StudentStatusActions({ studentId, status }: { studentId: string; status: keyof typeof studentStatusLabels }) {
-  const [state, setState] = useState<ActionState<unknown>>(null);
-  const [isPending, startTransition] = useTransition();
-  const [confirming, setConfirming] = useState(false);
-  const targets: { value: string; label: string; question: string }[] = [
-    { value: "WITHDRAWN", label: "ثبت ترک‌تحصیل", question: "دانش‌آموز ترک‌تحصیل شود؟ ثبت‌نام‌های فعال بسته می‌شوند." },
-    { value: "GRADUATED", label: "ثبت فارغ‌التحصیلی", question: "دانش‌آموز فارغ‌التحصیل شود؟" },
-    { value: "ARCHIVED", label: "بایگانی پرونده", question: "پرونده بایگانی شود؟" },
-  ].filter((target) => target.value !== status);
-
-  function run(target: string) {
-    const data = new FormData();
-    data.set("studentId", studentId);
-    data.set("status", target);
-    startTransition(async () => { setState(await transitionStudentAction(null, data)); setConfirming(false); });
-  }
-
-  // A non-active profile can be returned to ACTIVE. The confirmation explains
-  // that this restores the profile only: past enrollments and history stay as
-  // they are, and no class is assigned.
-  if (status !== "ACTIVE") {
-    return (
-      <div className="border-t border-border pt-4">
-        <p className="text-xs font-bold text-muted">فعال‌سازی مجدد پرونده</p>
-        {confirming ? (
-          <div className="mt-2 rounded-xl border border-warning/35 bg-warning/8 p-3" role="alertdialog" aria-modal="true" aria-label="فعال‌سازی مجدد پرونده">
-            <p className="text-sm font-bold leading-6 text-primary">این پرونده دوباره فعال شود؟</p>
-            <ul className="mt-2 list-disc space-y-1 pe-4 text-xs leading-6 text-muted">
-              <li>وضعیت پرونده به «فعال» تغییر می‌کند.</li>
-              <li>سوابق قبلی، ثبت‌نام‌ها و اطلاعات تحصیلی بدون تغییر باقی می‌مانند.</li>
-              <li>هیچ ثبت‌نامی به‌صورت خودکار باز نمی‌شود و کلاسی تخصیص نمی‌یابد.</li>
-            </ul>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="secondary" disabled={isPending} onClick={() => run("ACTIVE")}>{isPending ? "…" : "فعال‌سازی پرونده"}</Button>
-              <button type="button" onClick={() => setConfirming(false)} className="text-xs font-bold text-muted hover:text-primary">انصراف</button>
-            </div>
-          </div>
-        ) : (
-          <div className="mt-2"><Button type="button" size="sm" variant="secondary" onClick={() => setConfirming(true)}>فعال‌سازی مجدد پرونده</Button></div>
-        )}
-        <ActionFeedback state={state} />
-      </div>
-    );
-  }
-
-  return (
-    <div className="border-t border-border pt-4">
-      <p className="text-xs font-bold text-muted">تغییر وضعیت پرونده</p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {targets.map((target) => <Button key={target.value} type="button" size="sm" variant="ghost" disabled={isPending} onClick={() => run(target.value)}>{isPending ? "…" : target.label}</Button>)}
-      </div>
-      <ActionFeedback state={state} />
     </div>
   );
 }
@@ -248,7 +200,7 @@ export function EnrollmentPanel({ studentId, years, classrooms, enrollments, act
   studentId: string;
   years: Array<{ id: string; name: string; code: string }>;
   classrooms: Array<{ id: string; name: string; academicYearId: string }>;
-  enrollments: Array<{ id: string; classroomName: string; academicYearName: string; startDate: string; endDate: string | null; status: "ACTIVE" | "ARCHIVED" }>;
+  enrollments: Array<{ id: string; admissionNumber: string; classroomName: string; academicYearName: string; startDate: string; endDate: string | null; status: "ACTIVE" | "CLOSED"; closureReason: "TRANSFERRED" | "DROPPED_OUT" | "GRADUATED" | "CANCELLED" | "COMPLETED" | null }>;
   activeYearId: string | null;
   unenrolledActiveYear: boolean;
 }) {
@@ -268,10 +220,11 @@ export function EnrollmentPanel({ studentId, years, classrooms, enrollments, act
           <div key={enrollment.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
             <div className="min-w-0">
               <p className="text-sm font-bold text-primary">{enrollment.classroomName}</p>
-              <p className="mt-1 text-xs text-muted">{enrollment.academicYearName} · {formatPersianDate(enrollment.startDate)} تا {enrollment.endDate ? formatPersianDate(enrollment.endDate) : "اکنون"}</p>
+              <p className="mt-1 text-xs text-muted">شماره پذیرش {enrollment.admissionNumber} · {enrollment.academicYearName} · {formatPersianDate(enrollment.startDate)} تا {enrollment.endDate ? formatPersianDate(enrollment.endDate) : "اکنون"}</p>
             </div>
-            <div className="flex items-center gap-2">
-              <Badge tone={enrollment.status === "ACTIVE" ? "success" : "neutral"}>{enrollment.status === "ACTIVE" ? "فعال" : "بسته"}</Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={enrollment.status === "ACTIVE" ? "success" : "neutral"}>{enrollmentStatusLabels[enrollment.status]}</Badge>
+              {enrollment.closureReason ? <span className="text-[11px] text-muted">{closureReasonLabels[enrollment.closureReason]}</span> : null}
               {enrollment.status === "ACTIVE" ? <CloseEnrollmentAction enrollmentId={enrollment.id} studentId={studentId} /> : null}
             </div>
           </div>
@@ -285,6 +238,7 @@ export function EnrollmentPanel({ studentId, years, classrooms, enrollments, act
         ) : (
           <ActionForm action={createEnrollmentAction} className="mt-4 grid gap-3 sm:grid-cols-2">
             <input type="hidden" name="studentId" value={studentId} />
+            <Field label="شماره پذیرش" hint="یکتا در همین سال تحصیلی"><DigitsInput name="admissionNumber" required maxLength={64} /></Field>
             <Field label="سال تحصیلی"><SearchPicker label="سال تحصیلی" name="academicYearId" value={yearId} onChange={setYearId} required allLabel="انتخاب سال" options={years.map((year) => ({ value: year.id, label: `${year.name} [${year.code}]` }))} /></Field>
             <Field label="کلاس"><SearchPicker label="کلاس" name="classroomId" required disabled={!yearId} allLabel={yearId ? "انتخاب کلاس" : "ابتدا سال را انتخاب کنید"} options={options.map((classroom) => ({ value: classroom.id, label: classroom.name }))} /></Field>
             <Field label="تاریخ شروع"><JalaliDatePicker name="startDate" required /></Field>
@@ -297,6 +251,23 @@ export function EnrollmentPanel({ studentId, years, classrooms, enrollments, act
   );
 }
 
+const closureReasonLabels = {
+  TRANSFERRED: "انتقال به مدرسه دیگر",
+  DROPPED_OUT: "ترک تحصیل",
+  GRADUATED: "فارغ‌التحصیلی",
+  CANCELLED: "لغو ثبت‌نام",
+  COMPLETED: "پایان سال تحصیلی",
+} as const;
+
+/**
+ * Closing an enrollment, which is the only lifecycle operation there is.
+ *
+ * There is no "reactivate": a closed enrollment is history, and a returning student is
+ * registered afresh. So the control asks the two things a closure actually needs — the
+ * date it ended and why — and nothing else. `COMPLETED` is not offered, because that is
+ * what closing the academic year writes on every enrollment still running in it; an
+ * operator closing one row is describing a departure, and the year's close is not.
+ */
 function CloseEnrollmentAction({ enrollmentId, studentId }: { enrollmentId: string; studentId: string }) {
   const [confirming, setConfirming] = useState(false);
 
@@ -308,9 +279,21 @@ function CloseEnrollmentAction({ enrollmentId, studentId }: { enrollmentId: stri
     <ActionForm action={closeEnrollmentAction} className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="enrollmentId" value={enrollmentId} />
       <input type="hidden" name="studentId" value={studentId} />
+      <Field label="دلیل پایان">
+        <SearchPicker
+          label="دلیل پایان"
+          name="closureReason"
+          required
+          allLabel="انتخاب دلیل"
+          options={(Object.keys(closureReasonLabels) as Array<keyof typeof closureReasonLabels>)
+            .filter((reason) => reason !== "COMPLETED")
+            .map((reason) => ({ value: reason, label: closureReasonLabels[reason] }))}
+        />
+      </Field>
       <JalaliDatePicker name="endDate" required />
       <SubmitButton size="sm" variant="danger" pendingLabel="…">تأیید بستن</SubmitButton>
     </ActionForm>
   );
 }
+
 

@@ -4,10 +4,11 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
 import { writeAuditEvent } from "@/lib/audit";
 import { requireSchoolAccess, type ActiveSchoolMembership } from "@/lib/auth/authorization";
+import { isOperationalSchool } from "@/features/schools/policy";
 import { getDb } from "@/lib/db";
 import { addMinutes, getSchoolBusinessDate, schoolLocalDateTimeToInstant } from "@/lib/date";
 import {
-  academicYears,
+  schoolAcademicYears,
   attendanceRecords,
   attendanceSessions,
   classrooms,
@@ -158,14 +159,14 @@ export async function submitAttendanceForContext(
       entry: timetableEntries,
       period: schoolPeriods,
       classroom: classrooms,
-      academicYear: academicYears,
+      academicYear: schoolAcademicYears,
     }).from(timetableEntries)
       .innerJoin(schoolPeriods, and(
         eq(schoolPeriods.id, timetableEntries.periodId),
         eq(schoolPeriods.schoolId, context.schoolId),
       ))
       .innerJoin(classrooms, and(eq(classrooms.id, timetableEntries.classroomId), eq(classrooms.schoolId, context.schoolId)))
-      .innerJoin(academicYears, and(eq(academicYears.id, timetableEntries.academicYearId), eq(academicYears.schoolId, context.schoolId)))
+      .innerJoin(schoolAcademicYears, and(eq(schoolAcademicYears.id, timetableEntries.academicYearId), eq(schoolAcademicYears.schoolId, context.schoolId)))
       .where(and(
         eq(timetableEntries.classroomId, input.classroomId),
         eq(timetableEntries.periodId, input.periodId),
@@ -179,10 +180,10 @@ export async function submitAttendanceForContext(
     if (!anyRow) throw new Error("زنگ انتخاب‌شده برای این مدرسه در دسترس نیست.");
 
     const row = { classroom: anyRow.classroom, academicYear: anyRow.academicYear, period: anyRow.period };
-    if (row.classroom.status !== "ACTIVE" || row.academicYear.status === "CLOSED" || row.academicYear.status === "ARCHIVED") {
+    if (row.classroom.status !== "ACTIVE" || row.academicYear.status === "CLOSED") {
       throw new Error("کلاس یا سال تحصیلی انتخاب‌شده برای ثبت حضور در دسترس نیست.");
     }
-    if (input.businessDate < row.academicYear.startDate || input.businessDate >= row.academicYear.endDate) {
+    if (input.businessDate < row.academicYear.originalStartDate || input.businessDate >= row.academicYear.originalEndDate) {
       throw new Error("تاریخ ثبت حضور در بازه سال تحصیلی نیست.");
     }
     const operatingDays = await tx.select({ dayOfWeek: schoolOperatingDays.dayOfWeek }).from(schoolOperatingDays)
@@ -228,7 +229,7 @@ export async function submitAttendanceForContext(
     const rotates = teacherIds.length === 2;
     const responsibleTeacherId = resolveAttendanceRotationTeacher(
       rotates ? { baseTeacherMembershipId: teacherIds[0], partnerTeacherMembershipId: teacherIds[1] } : null,
-      row.academicYear.startDate,
+      row.academicYear.originalStartDate,
       input.businessDate,
     ) ?? teacherIds[0];
     // A teacher may submit only the week the rotation names them for. The other
@@ -430,5 +431,9 @@ export type SubmitAttendanceResult = {
 
 export async function submitAttendance(options: { headers: Headers; input: SubmitAttendanceInput }) {
   const context = await requireSchoolAccess({ headers: options.headers, roles: ["SCHOOL_ADMIN", "TEACHER"] });
+  // Recording attendance is an operational write. A suspended or archived school stays
+  // readable — its registers, students, and reports remain — but nothing new is written,
+  // which is the read-only half of the school lifecycle.
+  if (!isOperationalSchool(context.school.status)) throw new Error("مدرسه در وضعیت عملیاتی نیست و ثبت حضور و غیاب در آن مجاز نیست.");
   return submitAttendanceForContext(context, options.input);
 }

@@ -57,11 +57,6 @@ export const updateSchoolConfigurationSchema = z.object({
   address: z.string().trim().max(2000).nullable().optional(),
 });
 
-export const updateSchoolStatusSchema = z.object({
-  schoolId: z.string().uuid(),
-  status: z.enum(["ACTIVE", "SUSPENDED", "ARCHIVED"]),
-});
-
 export const createAcademicYearSchema = z.object({
   code: z.string().trim().min(1, "کد الزامی است.").max(32),
   name: z.string().trim().min(1, "نام الزامی است.").max(120),
@@ -93,7 +88,7 @@ export const deleteAcademicYearSchema = z.object({ academicYearId: z.string().uu
 
 export const transitionAcademicYearSchema = z.object({
   academicYearId: z.string().uuid(),
-  status: z.enum(["DRAFT", "ACTIVE", "CLOSED", "ARCHIVED"]),
+  status: z.enum(["NOT_ACTIVATED", "ACTIVE", "REGISTRATION_CLOSED", "CLOSED"]),
 });
 
 export const createGradeSchema = z.object({
@@ -227,7 +222,6 @@ export const deleteSubjectSchema = z.object({
 });
 
 export type UpdateSchoolConfigurationInput = z.infer<typeof updateSchoolConfigurationSchema>;
-export type UpdateSchoolStatusInput = z.infer<typeof updateSchoolStatusSchema>;
 export type CreateAcademicYearInput = z.infer<typeof createAcademicYearSchema>;
 export type UpdateAcademicYearInput = z.infer<typeof updateAcademicYearSchema>;
 export type DeleteAcademicYearInput = z.infer<typeof deleteAcademicYearSchema>;

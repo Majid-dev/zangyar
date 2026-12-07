@@ -6,6 +6,7 @@ import { writeAuditEvent } from "@/lib/audit";
 import { requireSchoolRole } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
 import { schoolMemberships, users } from "@/lib/db/schema";
+import { assertNotPlatformAdmin } from "@/features/platform-admins/policy";
 
 import {
   createMembershipSchema,
@@ -24,6 +25,11 @@ export async function createMembership(options: { headers: Headers; input: Creat
     if (!user) {
       throw new Error("User not found.");
     }
+
+    // A platform operator administers schools from outside them and cannot be a member
+    // of one (ADR-003, ADR-064). Checked here so the refusal names the reason; the
+    // database trigger is what makes it impossible to bypass.
+    await assertNotPlatformAdmin(tx, input.userId);
 
     const [membership] = await tx
       .insert(schoolMemberships)

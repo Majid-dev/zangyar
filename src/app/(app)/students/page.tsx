@@ -21,6 +21,7 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
     // Keep old shared links functional while new filters use their own columns.
     search: typeof params.search === "string" ? params.search : undefined,
     status: typeof params.status === "string" && params.status.length > 0 ? params.status : undefined,
+    closureReason: typeof params.closureReason === "string" && params.closureReason.length > 0 ? params.closureReason : undefined,
     page: typeof params.page === "string" ? params.page : undefined,
     classroomId: typeof params.classroomId === "string" ? params.classroomId : undefined,
     academicYearId: typeof params.academicYearId === "string" ? params.academicYearId : params.unenrolled === "true" ? activeYear?.id : undefined,
@@ -54,7 +55,7 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
         </div>
       ) : null}
       <div className="mt-6">
-        <StudentTable {...data} name={filters.name} admission={filters.admission} guardian={filters.guardian} status={filters.status} classroomId={filters.classroomId} unenrolled={filters.unenrolled} activeYearId={activeYear?.id} activeYearName={activeYear?.name} classrooms={classrooms.map((classroom) => ({ id: classroom.id, name: classroom.name }))} sort={filters.sort} dir={filters.dir} />
+        <StudentTable {...data} name={filters.name} admission={filters.admission} guardian={filters.guardian} status={filters.status} closureReason={filters.closureReason} classroomId={filters.classroomId} unenrolled={filters.unenrolled} activeYearId={activeYear?.id} activeYearName={activeYear?.name} classrooms={classrooms.map((classroom) => ({ id: classroom.id, name: classroom.name }))} sort={filters.sort} dir={filters.dir} />
       </div>
     </AppPage>
   );

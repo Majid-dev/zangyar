@@ -23,7 +23,13 @@ export type MobileRejectionReason =
   /** The same number appears more than once in the pasted list. */
   | "DUPLICATE_IN_BATCH"
   /** A school already authorized this number. */
-  | "ALREADY_REGISTERED";
+  | "ALREADY_REGISTERED"
+  /**
+   * The number belongs to an account that cannot be given a school membership at all —
+   * a platform administrator, whose authority is mutually exclusive with a membership
+   * (ADR-064). Reported per entry like every other refusal.
+   */
+  | "UNSUPPORTED_ACCOUNT";
 
 export type MobileCandidate = {
   /** Exactly what was typed, so the report can quote it back. */
@@ -81,6 +87,7 @@ export const MOBILE_REJECTION_LABELS: Record<MobileRejectionReason, string> = {
   INVALID: "شماره همراه معتبر ایران نیست",
   DUPLICATE_IN_BATCH: "در همین فهرست تکرار شده است",
   ALREADY_REGISTERED: "از قبل برای این مدرسه ثبت شده است",
+  UNSUPPORTED_ACCOUNT: "این حساب را نمی‌توان به مدرسه افزود",
 };
 
 /**
@@ -91,6 +98,12 @@ export const MOBILE_REJECTION_LABELS: Record<MobileRejectionReason, string> = {
  * are a to-do list, each with the reason that makes it actionable.
  */
 export type BulkRegistrationOutcome = {
-  added: { mobile: string }[];
+  /**
+   * Each number written, with whether the platform already knew it. A known, already
+   * registered teacher is admitted directly and reported as such; the interface says so
+   * because it explains why that row appears as pending approval rather than awaiting
+   * registration.
+   */
+  added: { mobile: string; admittedTeacher: boolean }[];
   rejected: { raw: string; mobile: string | null; reason: MobileRejectionReason }[];
 };

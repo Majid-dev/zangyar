@@ -20,8 +20,9 @@ corepack pnpm dev
 seed command. The seed also refuses a non-local database and refuses production
 under any setting, before any write.
 
-Open http://localhost:3000. The root route redirects to `/dashboard`, which
-redirects an unauthenticated visitor to `/login`.
+Open http://localhost:3000. The root route redirects by authority: a Platform
+Admin goes to `/platform`, everyone else to `/dashboard`, which redirects an
+unauthenticated visitor to `/login`.
 
 ## Demo tenant
 
@@ -53,6 +54,37 @@ Arabic digits).
 - The password is read from `DEMO_ADMIN_PASSWORD` when set. The value above is a
   local default only; it is never surfaced by an application route, printed by
   the seed, or written to production configuration.
+
+## Platform Admin in local development
+
+The demo seed deliberately creates no `platform_admins` row, so the demo account
+is a School Admin only. Grant platform authority explicitly for an existing
+account:
+
+```bash
+node scripts/grant-platform-admin.mjs 09120000000
+node scripts/grant-platform-admin.mjs 09120000000 --revoke
+```
+
+The account must already exist. Granting writes only `platform_admins` and never
+touches the password or school memberships; re-granting restores a revoked row.
+Any accepted mobile spelling works (`+98…`, `0098…`, Persian digits).
+
+This is platform-wide authority — the grant creates, suspends, and archives
+schools. Development database only.
+
+A platform administrator must not also belong to a school (ADR-064). To make a
+local account platform-only — move its number and name, revoke any active school
+membership it still holds, and keep its platform grant:
+
+```bash
+node scripts/make-platform-admin-only.mjs 09189721030 "مجید کریمی"
+```
+
+A membership is revoked rather than deleted, so school history keeps naming the
+person who made each decision. The platform surface is `/platform` — schools,
+global academic years, platform administrators, and the account page
+`/platform/profile`.
 
 Override any demo value for a local scenario with the matching environment
 variable (`DEMO_SCHOOL_NAME`, `DEMO_SCHOOL_SLUG`, `DEMO_ADMIN_NAME`,
@@ -150,9 +182,18 @@ corepack pnpm test:integration:auth    # auth, demo seed, and tenant isolation
 corepack pnpm test:integration:teachers # teacher registration, approval, and tenant isolation
 corepack pnpm test:integration:otp     # OTP issuance, verification, and the production gate
 corepack pnpm test:integration:account # account settings, school switching, and name/tenant scoping
-corepack pnpm test:integration:phase4
-corepack pnpm test:integration:phase5
-corepack pnpm test:integration:phase6
+corepack pnpm test:integration:phase4        # academic management
+corepack pnpm test:integration:phase5        # students, guardians, enrollments
+corepack pnpm test:integration:phase6        # attendance
+corepack pnpm test:integration:scheduling    # timetable assignments
+corepack pnpm test:integration:schools       # platform school entity
+corepack pnpm test:integration:academic-years # global academic years and their lifecycle
+corepack pnpm test:integration:school-years  # school participation and lifecycle
+corepack pnpm test:integration:identity      # student identity vs enrollment
+corepack pnpm test:integration:registration  # lookup-first registration and reuse
+corepack pnpm test:integration:transfer      # cross-school transfer and concurrency
+corepack pnpm test:integration:platform-admins # platform administrators and school separation
+corepack pnpm test:integration:school-managers # school users: managers, access, and removal
 ```
 
 Persisted tests run only when `RUN_DB_INTEGRATION_TESTS=1` is set; the wrapper

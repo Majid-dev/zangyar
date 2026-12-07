@@ -4,7 +4,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 
 import { requireSchoolAccess, type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
-import { academicYears } from "@/lib/db/schema";
+import { schoolAcademicYears } from "@/lib/db/schema";
 import { navigationForRole } from "@/components/layout/nav-items";
 import type { AppShellContext } from "@/components/layout/app-shell";
 import { getAccountProfileForContext } from "@/features/account/queries";
@@ -22,10 +22,10 @@ import { joinDisplayName, nameInitials, roleLabel, switchableSchools } from "@/f
 export async function getAppShellContext(context: ActiveSchoolMembership): Promise<AppShellContext> {
   const [years, account] = await Promise.all([
     getDb()
-      .select({ name: academicYears.name, code: academicYears.code, status: academicYears.status, startDate: academicYears.startDate })
-      .from(academicYears)
-      .where(and(eq(academicYears.schoolId, context.schoolId), inArray(academicYears.status, ["ACTIVE", "DRAFT", "CLOSED"])))
-      .orderBy(asc(academicYears.startDate)),
+      .select({ name: schoolAcademicYears.name, code: schoolAcademicYears.code, status: schoolAcademicYears.status, startDate: schoolAcademicYears.originalStartDate })
+      .from(schoolAcademicYears)
+      .where(and(eq(schoolAcademicYears.schoolId, context.schoolId), inArray(schoolAcademicYears.status, ["ACTIVE", "NOT_ACTIVATED", "REGISTRATION_CLOSED", "CLOSED"])))
+      .orderBy(asc(schoolAcademicYears.originalStartDate)),
     // The identity the menu shows is the same one the settings page edits, so the
     // two read it through one function rather than formatting a name twice.
     getAccountProfileForContext(context),
