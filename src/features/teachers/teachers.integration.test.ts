@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 
 import type { ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getAuth } from "@/lib/auth";
@@ -29,6 +29,7 @@ import {
   completeTeacherRegistration,
   deleteRegistration,
   registerTeacherMobile,
+  registerTeacherMobiles,
   requestTeacherRegistrationCode,
   setTeacherStatus,
   setTeacherWeeklyHours,
@@ -563,13 +564,15 @@ describe.skipIf(!canRun)("teacher registration", () => {
     await registerTeacherMobile({ headers: admin.headers, input: { mobile: "09123330012" } });
     await requestTeacherRegistrationCode({ input: { mobile: "09123330012" } });
     await completeTeacherRegistration({
-      input: { mobile: "09123330012", code: FIXED_CODE, firstName: "پریسا", lastName: "شریفی", personnelCode: "P-7788", password: PASSWORD, confirmPassword: PASSWORD },
+      // A personnel code is digits only, so a code written with a prefix reaches storage as
+      // its digits — and a search for those digits is what finds the row.
+      input: { mobile: "09123330012", code: FIXED_CODE, firstName: "پریسا", lastName: "شریفی", personnelCode: "۱۲۳۴۵", password: PASSWORD, confirmPassword: PASSWORD },
     });
-    const byCode = await listTeachersForContext(context, teacherListFilterSchema.parse({ personnelCode: "P-7788", pageSize: 100 }));
+    const byCode = await listTeachersForContext(context, teacherListFilterSchema.parse({ personnelCode: "12345", pageSize: 100 }));
     expect(byCode.rows.map((row) => row.phoneNumber)).toContain("09123330012");
   });
 
-  it("stores the personnel code the teacher supplied on their profile", async () => {
+  it("stores the personnel code the teacher supplied on their profile, as digits", async () => {
     const userId = (await userIdFor("09123330012"))!;
     const [profile] = await getDb()
       .select({ personnelCode: teacherProfiles.personnelCode })
@@ -577,7 +580,7 @@ describe.skipIf(!canRun)("teacher registration", () => {
       .innerJoin(schoolMemberships, eq(schoolMemberships.id, teacherProfiles.membershipId))
       .where(and(eq(schoolMemberships.userId, userId), eq(schoolMemberships.schoolId, admin.schoolId)));
 
-    expect(profile.personnelCode).toBe("P-7788");
+    expect(profile.personnelCode).toBe("12345");
   });
 
   it("registers without a personnel code when the school issues none", async () => {
@@ -602,7 +605,9 @@ describe.skipIf(!canRun)("teacher registration", () => {
 
     await updateTeacher({
       headers: admin.headers,
-      input: { registrationId: registration.id, firstName: "مریم", lastName: "رضایی‌نژاد", personnelCode: "T-900" },
+      // Correcting the code to an ASCII spelling: the field is digits-only, and an admin's
+      // correction is normalized through the same rule as the teacher's own entry.
+      input: { registrationId: registration.id, firstName: "مریم", lastName: "رضایی‌نژاد", personnelCode: "900" },
     });
 
     const [user] = await getDb().select({ name: users.name }).from(users).where(eq(users.id, userId));
@@ -612,7 +617,7 @@ describe.skipIf(!canRun)("teacher registration", () => {
       .from(teacherProfiles)
       .where(eq(teacherProfiles.membershipId, (await getDb().select({ id: schoolMemberships.id }).from(schoolMemberships).where(and(eq(schoolMemberships.userId, userId), eq(schoolMemberships.schoolId, admin.schoolId))))[0].id));
     expect(profile.lastName).toBe("رضایی‌نژاد");
-    expect(profile.personnelCode).toBe("T-900");
+    expect(profile.personnelCode).toBe("900");
   });
 
   it("keeps registrations isolated between tenants", async () => {
@@ -748,5 +753,113 @@ describe.skipIf(!canRun)("teacher registration", () => {
     await expect(
       setTeacherWeeklyHours({ headers: otherAdmin.headers, input: { registrationId: registration.id, requiredWeeklyHours: 40 } }),
     ).rejects.toThrow("This teacher has not registered yet.");
+  });
+});
+
+/**
+ * Bulk authorization, which is the one path where a refusal is per-entry rather than
+ * per-request.
+ *
+ * The claim being tested is not "valid numbers are written" — the single-number service
+ * already does that — but that a batch containing junk still writes what it can, and that
+ * each entry the caller dropped is reported with the reason that makes it actionable. A
+ * regression here is silent: the administrator would see a success message and a smaller
+ * list than they pasted.
+ */
+describe.skipIf(!canRun)("bulk teacher registration", () => {
+  let admin: Actor;
+  let otherAdmin: Actor;
+
+  beforeAll(async () => {
+    admin = await createSchoolAdmin("bulk");
+    otherAdmin = await createSchoolAdmin("bulkother");
+  });
+
+  afterAll(async () => {
+    for (const actor of [admin, otherAdmin]) {
+      await deleteSchool(actor.schoolId);
+      await deleteIdentity(actor.userId);
+    }
+  });
+
+  it("writes the valid entries and reports each refusal with its reason", async () => {
+    // Authorized singly first, so the batch has a genuinely already-registered number to
+    // meet — one belonging to *this* school, since that is what the third check is about.
+    await registerTeacherMobile({ headers: admin.headers, input: { mobile: "09124440003" } });
+
+    const outcome = await registerTeacherMobiles({
+      headers: admin.headers,
+      // Two good numbers, one that is not a mobile, one repeated inside the batch, and
+      // one already authorized at this school.
+      input: { mobiles: "09124440001, 02123456789, 09124440001, 09124440002, 09124440003" },
+    });
+
+    expect(outcome.added.map((entry) => entry.mobile).sort()).toEqual(["09124440001", "09124440002"]);
+    expect(outcome.rejected).toHaveLength(3);
+    expect(outcome.rejected.map((entry) => entry.reason)).toEqual(["INVALID", "DUPLICATE_IN_BATCH", "ALREADY_REGISTERED"]);
+    // Each refusal quotes what was typed, because the administrator has to find it in
+    // whatever they pasted from.
+    expect(outcome.rejected[0].raw).toBe("02123456789");
+
+    // The rows really exist, rather than only being reported as added.
+    const stored = await getDb()
+      .select({ phoneNumber: teacherRegistrations.phoneNumber })
+      .from(teacherRegistrations)
+      .where(and(eq(teacherRegistrations.schoolId, admin.schoolId), inArray(teacherRegistrations.phoneNumber, ["09124440001", "09124440002"])));
+    expect(stored).toHaveLength(2);
+  });
+
+  it("does not let one bad entry cost the rest of the batch", async () => {
+    const outcome = await registerTeacherMobiles({
+      headers: admin.headers,
+      input: { mobiles: "not-a-number, 09124440010, also-not-one" },
+    });
+    expect(outcome.added.map((entry) => entry.mobile)).toEqual(["09124440010"]);
+    expect(outcome.rejected).toHaveLength(2);
+  });
+
+  it("keeps a batch scoped to the acting school, so one school's numbers do not block another's", async () => {
+    // The same number is authorized at both schools: a teacher may legitimately be on
+    // two schools' lists, so `ALREADY_REGISTERED` is a statement about *this* school.
+    const outcome = await registerTeacherMobiles({ headers: otherAdmin.headers, input: { mobiles: "09124440001" } });
+    expect(outcome.added.map((entry) => entry.mobile)).toEqual(["09124440001"]);
+    expect(outcome.rejected).toHaveLength(0);
+  });
+
+  it("records the batch on the audit trail once, with both counts", async () => {
+    const outcome = await registerTeacherMobiles({ headers: admin.headers, input: { mobiles: "09124440020, bogus" } });
+    expect(outcome.added).toHaveLength(1);
+
+    const [event] = await getDb()
+      .select({ action: auditLogs.action, metadata: auditLogs.metadata })
+      .from(auditLogs)
+      .where(and(eq(auditLogs.schoolId, admin.schoolId), eq(auditLogs.action, "TEACHER_REGISTRATIONS_BULK_CREATED")))
+      // Ordered, because several batches have written this event at this school and an
+      // unordered `limit(1)` would assert against whichever row the planner returned.
+      .orderBy(desc(auditLogs.occurredAt))
+      .limit(1);
+    expect(event.action).toBe("TEACHER_REGISTRATIONS_BULK_CREATED");
+    expect(event.metadata).toMatchObject({ added: 1, rejected: 1 });
+  });
+
+  it("writes nothing when no entry survives", async () => {
+    const outcome = await registerTeacherMobiles({ headers: admin.headers, input: { mobiles: "12345, abcdef" } });
+    expect(outcome.added).toHaveLength(0);
+    expect(outcome.rejected).toHaveLength(2);
+
+    // Nothing was written, and no audit event claims otherwise.
+    const events = await getDb()
+      .select({ id: auditLogs.id })
+      .from(auditLogs)
+      .where(and(eq(auditLogs.schoolId, admin.schoolId), eq(auditLogs.action, "TEACHER_REGISTRATIONS_BULK_CREATED")));
+    // The three earlier batches each wrote one; this one must not have added a fourth.
+    expect(events).toHaveLength(3);
+  });
+
+  it("refuses a batch from an account with no school-admin access", async () => {
+    const unauthenticated = new Headers();
+    await expect(
+      registerTeacherMobiles({ headers: unauthenticated, input: { mobiles: "09124440099" } }),
+    ).rejects.toThrow();
   });
 });

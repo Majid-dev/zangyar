@@ -7,6 +7,8 @@ import { executeAction } from "@/lib/actions/execute";
 import type { ActionResult, ActionState } from "@/lib/actions/result";
 import { formDataToObject } from "@/features/academics/form-data";
 
+import type { BulkRegistrationOutcome } from "./bulk";
+
 import {
   TEACHER_DECISION_MESSAGES,
 } from "./status";
@@ -14,6 +16,7 @@ import {
   completeTeacherRegistration,
   deleteRegistration,
   registerTeacherMobile,
+  registerTeacherMobiles,
   requestTeacherRegistrationCode,
   setTeacherStatus,
   setTeacherWeeklyHours,
@@ -21,6 +24,7 @@ import {
   updateTeacher,
 } from "./services";
 import {
+  bulkRegisterTeacherMobilesSchema,
   completeTeacherRegistrationSchema,
   deleteRegistrationSchema,
   registerTeacherMobileSchema,
@@ -48,6 +52,37 @@ export const registerTeacherMobileAction: FormAction<unknown> = async (_previous
     revalidateTeachers(result.registrationId);
     return result;
   }, "شماره همراه ثبت شد. دبیر می‌تواند با آن ثبت‌نام کند.");
+
+/**
+ * Authorizes several numbers in one request.
+ *
+ * Typed to its own payload rather than to `unknown`, unlike the other actions here,
+ * because the caller renders the batch entry by entry: the counts and the per-entry
+ * reasons *are* the interface, so the shape has to survive the boundary rather than
+ * being widened and narrowed again at the far end.
+ *
+ * The success sentence is still written from the outcome rather than fixed, because a
+ * batch that added six and refused two is neither a success nor a failure and must not
+ * be reported as either.
+ */
+export const registerTeacherMobilesAction: (previous: ActionState<BulkRegistrationOutcome>, formData: FormData) => Promise<ActionResult<BulkRegistrationOutcome>> = async (_previous, formData) => {
+  const result = await executeAction(async () => {
+    const parsed = bulkRegisterTeacherMobilesSchema.parse(formDataToObject(formData));
+    const outcome = await registerTeacherMobiles({ headers: await headers(), input: parsed });
+    revalidateTeachers();
+    return outcome;
+  });
+  return result.ok ? { ...result, message: bulkOutcomeMessage(result.data) } : result;
+};
+
+function bulkOutcomeMessage(outcome: BulkRegistrationOutcome) {
+  if (outcome.added.length === 0) {
+    return `هیچ شماره‌ای ثبت نشد؛ هر ${outcome.rejected.length} شماره دلیل رد شدن دارد.`;
+  }
+  return outcome.rejected.length === 0
+    ? `${outcome.added.length} شماره همراه ثبت شد.`
+    : `${outcome.added.length} شماره همراه ثبت شد و ${outcome.rejected.length} شماره رد شد.`;
+}
 
 export const updateRegistrationMobileAction: FormAction<unknown> = async (_previous, formData) =>
   executeAction(async () => {

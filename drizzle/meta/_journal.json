@@ -113,6 +113,20 @@
       "when": 1797200000008,
       "tag": "0015_phase6_admin_attendance_edits",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797200000009,
+      "tag": "0016_academic_year_range_overlap",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797200000010,
+      "tag": "0017_student_identity_unique",
+      "breakpoints": true
     }
   ]
 }

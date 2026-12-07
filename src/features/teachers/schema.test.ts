@@ -124,8 +124,21 @@ describe("completeTeacherRegistrationSchema", () => {
     expect(completeTeacherRegistrationSchema.safeParse({ ...base, confirmPassword: "different-value" }).success).toBe(false);
   });
 
-  it("enforces the password length policy", () => {
-    expect(completeTeacherRegistrationSchema.safeParse({ ...base, password: "short", confirmPassword: "short" }).success).toBe(false);
+  it("enforces the password policy through the shared rules", () => {
+    // One requirement missing at a time, so a schema that enforced only some of them
+    // would fail here rather than in the browser only.
+    for (const password of ["short", "12345678!", "lettersNoDigit!", "NoSpecial123", "has space 1!"]) {
+      expect(completeTeacherRegistrationSchema.safeParse({ ...base, password, confirmPassword: password }).success).toBe(false);
+    }
+    // A single case is enough: the rule is that a letter is present, not that both cases
+    // are, so an all-lowercase value with the other classes is accepted.
+    expect(completeTeacherRegistrationSchema.safeParse({ ...base, password: "alllowercase1!", confirmPassword: "alllowercase1!" }).success).toBe(true);
+    // Persian and Arabic digits are not the ones the rules accept, so a password typed on
+    // a Persian keyboard is refused with a sentence rather than silently rewritten.
+    expect(completeTeacherRegistrationSchema.safeParse({ ...base, password: "Password۱۲۳!", confirmPassword: "Password۱۲۳!" }).success).toBe(false);
+    expect(completeTeacherRegistrationSchema.safeParse({ ...base, password: "پسورد123!", confirmPassword: "پسورد123!" }).success).toBe(false);
+    // A value satisfying every requirement is accepted unchanged.
+    expect(completeTeacherRegistrationSchema.parse({ ...base, password: "Secure-pass1!", confirmPassword: "Secure-pass1!" }).password).toBe("Secure-pass1!");
   });
 
   it("requires a name", () => {
@@ -138,8 +151,17 @@ describe("completeTeacherRegistrationSchema", () => {
     // registrations, so an empty or absent value is valid and stored as null.
     expect(completeTeacherRegistrationSchema.parse(base).personnelCode).toBeNull();
     expect(completeTeacherRegistrationSchema.parse({ ...base, personnelCode: "  " }).personnelCode).toBeNull();
-    expect(completeTeacherRegistrationSchema.parse({ ...base, personnelCode: " T-12 " }).personnelCode).toBe("T-12");
-    expect(completeTeacherRegistrationSchema.safeParse({ ...base, personnelCode: "x".repeat(51) }).success).toBe(false);
+    expect(completeTeacherRegistrationSchema.parse({ ...base, personnelCode: " 10023 " }).personnelCode).toBe("10023");
+    expect(completeTeacherRegistrationSchema.safeParse({ ...base, personnelCode: "1".repeat(51) }).success).toBe(false);
+  });
+
+  it("keeps the personnel code digits-only, translating localized numerals", () => {
+    // The code is a number on the school's paperwork, so a letter or a separator is not
+    // part of it — and a Persian-keyboard entry must reach storage in the same spelling a
+    // search for it will use.
+    expect(completeTeacherRegistrationSchema.parse({ ...base, personnelCode: "۱۲۳۴۵" }).personnelCode).toBe("12345");
+    expect(completeTeacherRegistrationSchema.parse({ ...base, personnelCode: "P-7788" }).personnelCode).toBe("7788");
+    expect(completeTeacherRegistrationSchema.parse({ ...base, personnelCode: "T-900" }).personnelCode).toBe("900");
   });
 
   it("strips a forged school, membership, or role", () => {

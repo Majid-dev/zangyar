@@ -1,6 +1,8 @@
 # ZangYar Architecture Decisions
 
-This file records product and architecture decisions for the initial MVP. Decisions marked **Proposed** require confirmation before schema implementation.
+This file records product and architecture decisions for the initial MVP. Decisions marked **Proposed** require confirmation before schema implementation; those marked **Superseded** are kept for history and point at what replaced them.
+
+Each ADR states **Decision / Rationale / Consequences**. Rationale is the durable part — it explains *why* a shape was chosen and what failed without it, so later changes do not reopen a question already settled. Where an ADR supersedes another, the earlier record is shortened to its decision and replacement reason rather than deleted, because the history is what explains the current shape.
 
 ## ADR-001: Use a shared database with explicit tenant ownership
 
@@ -212,11 +214,9 @@ Leaving it optional matters because not every school issues personnel codes, and
 
 **Status:** Superseded by ADR-025
 
-**Decision:** A teacher is provisioned by a School Admin, never by self-registration. Provisioning creates or reuses the global user identity by normalized mobile number, creates a `TEACHER` membership in the acting admin's school, and issues a one-time activation invitation. Invitation state (`PENDING`, `REVOKED`, `CONSUMED`, plus a derived `EXPIRED`) is stored on `teacher_invitations` and is deliberately **not** folded into `school_memberships.status`, which keeps meaning school access (`ACTIVE`/`SUSPENDED`/`REVOKED`). The account is created with a verified mobile number and **no credential account**, and activation is the only path that links one.
+**Decision (historical):** A teacher was provisioned by a School Admin, never by self-registration; provisioning created a `TEACHER` membership and issued a one-time activation invitation whose state lived on `teacher_invitations` (`PENDING`/`REVOKED`/`CONSUMED`, derived `EXPIRED`), deliberately apart from `school_memberships.status`. The account was created verified but with no credential, so activation was the only path that linked one.
 
-**Rationale:** Membership state answers "may this person use the school?" and invitation state answers "has this person finished setting up?". Conflating them would make a person who never opened their invitation indistinguishable from one whose access was deliberately withdrawn, and it would force every existing authorization check to learn a new membership value. Keeping the credential absent until activation makes "cannot authenticate before activating" a property of the data rather than a condition someone has to remember to check.
-
-**Consequences:** Both enabled sign-in endpoints refuse an account with no credential, so a provisioned teacher provably cannot sign in until activation; this is asserted by test rather than assumed. The token is stored only as a SHA-256 hash, is single-use through a conditional consume-and-link transaction, and is never written to the audit trail. Resending revokes every previous pending invitation, and a partial unique index enforces at most one usable invitation per membership. Because no SMS or email provider exists yet, the activation link is shown to the admin to pass along; a delivery integration can later consume the same link without changing this model.
+**Why it was replaced:** ADR-025 inverted the flow — the admin authorizes a mobile number and the person self-registers — which removed the invitation token, the plaintext-link handling, and the admin's claim to a person's name. The separation principle survived: authorization state (may this number register?) stays distinct from access state (may this person use the school?).
 
 ## ADR-022: Model the teacher's school-local record separately from the membership
 
@@ -519,3 +519,204 @@ The audit gap is what made the feed unfixable as written. Only a *change* to an 
 The feed being a query is the property that matters, not the wording: there is no code path that composes a sentence from a comparison, so there is no path by which an entry can appear for something that did not happen. The empty state is the honest rendering of a log with nothing in it.
 
 **Consequences:** `AttendanceFeed` takes resolved activities instead of a count and a date; `getRecentActivities` supplies them, ordered newest first and limited to attendance and enrollment actions because those are what a teacher's dashboard is about. `TeacherDayPanel` renders `attendanceCompletionLabel` and `attendanceCompletionBadge`, so the empty, none, partial, and complete cases are one function with direct unit tests instead of ternaries that only a live clock could exercise. `submittedPeriodCount` keeps its meaning — a window state — and is no longer used for a completion claim. The rule is tested in `attendance-completion.test.ts`; the evidence underneath it is tested in `attendance.integration.test.ts` with a school that operates every day, so the dashboard's date-less "today" is not a function of the calendar in tests either.
+
+## ADR-044: Duplicate codes are caught by the index and attributed to a field
+
+**Status:** Accepted (extends the catalogue writes of ADR-041 and ADR-042; adds field-scoped refusals to the action boundary)
+
+**Decision:** A duplicate catalogue code is detected from the database's unique violation rather than from a read taken before the write, and it is reported as a sentence about the input the administrator typed.
+
+- `src/lib/db/errors.ts` owns the driver-error reading — `UNIQUE_VIOLATION`, `postgresErrorCode`, `postgresErrorDetail` — so the `cause`-chain walk exists once rather than in each feature that needs to match a constraint.
+- `src/lib/actions/conflict.ts` defines `FieldConflictError` (an `Error` carrying a `field`) and `fieldConflictFromConstraint`, which maps a flattened driver detail onto the constraint that names the rule.
+- `executeAction` (`src/lib/actions/execute.ts`) translates a `FieldConflictError` into an ordinary validation failure whose `fieldErrors` name that field, so it renders under the input through the existing `FieldErrors` slot.
+- The capacity bounds and the duplicate test live in `src/features/academics/validation.ts` as pure functions, read by both the Zod schema and the client forms, and the messages are translated in `lib/actions/messages.ts` like every other service message.
+
+**Rationale:** A pre-flight "is this code free" read is the obvious implementation and it is wrong: it answers about a moment that has passed by the time the insert runs, so two administrators saving the same code concurrently both pass their own check and one of them meets the index anyway. Letting the index decide means the duplicate is caught exactly when it exists, and the constraint mapping only decides *which field to blame* for a rule the database already enforced.
+
+The attribution is the part worth a decision record. A duplicate that reaches the generic handler is still refused, so the database is never wrong — but the administrator is shown a banner saying an error occurred, over a sentence naming the input they have to change. Carrying the field on the error type rather than parsing the message keeps the routing explicit: the action layer asks the error what it is, rather than guessing from wording which failures are field-shaped.
+
+**Consequences:** `createGrade`, `updateGrade`, `createSubject`, `updateSubject`, `createClassroom`, and `updateClassroom` wrap their writes in a constraint mapping; `classrooms_school_year_code_unique` is scoped to the year, so two academic years may each hold a room called "A". `CodeField` and `CapacityField` (`src/features/academics/components/classroom-fields.tsx`) check the same rules in the browser and disable the submit while a rule is broken, which is what makes a frontend check validation rather than a warning on a form that submits regardless — the server remains the authority. Persisted coverage in `academics.integration.test.ts` asserts the field each refusal names, that a rename onto an existing code is refused while re-saving a record's own code is not, that the same class code in a different year is allowed, and that zero and over-ceiling capacities are refused with nothing written. `validation.test.ts` covers the pure rules directly, including the Persian and Arabic digit and separator spellings.
+
+## ADR-045: A batch of numbers is one operation that reports per entry
+
+**Status:** Accepted (extends the teacher authorization of ADR-012 and the registration model of ADR-028)
+
+**Decision:** A School Admin may authorize several mobile numbers in one request, and the operation is per-entry in its outcome rather than all-or-nothing.
+
+- `src/features/teachers/bulk.ts` holds the pure parsing and classification: `splitMobileInput` separates on Latin and Persian commas, semicolons, and all whitespace; `classifyMobileInput` returns every entry with either its canonical number or a reason (`INVALID`, `DUPLICATE_IN_BATCH`), and never throws.
+- `registerTeacherMobiles` (`services.ts`) adds the third reason the pure layer cannot know — `ALREADY_REGISTERED`, from one school-scoped read of the batch — and writes the survivors in a single transaction with one audit event naming both counts.
+- The action is typed to its own payload rather than to `unknown`, because the counts and the per-entry reasons *are* the interface.
+
+**Rationale:** A school onboards teachers in a batch — a column out of a spreadsheet, a line from a message — and entering them one form field at a time is the whole reason the feature exists. The governing rule is that a bad entry is reported rather than fatal: one mistyped number must not cost the administrator the other nineteen. That is why the schema validates only that the text is non-empty and each entry is classified separately, and why nothing in the parsing throws.
+
+The duplicates are judged twice, and the two are different questions. Within the batch it is a statement about the source list the administrator pasted — either they have a duplicate worth knowing about or they mistyped — so the first occurrence is kept and the later ones reported. Against the school's rows it is a statement about this tenant only: the same number may legitimately be authorized at two schools, so the read is scoped by `schoolId` and a number held elsewhere does not block this school.
+
+One transaction rather than a loop of single registrations, because a batch that failed partway would leave some numbers registered and some not with no record the caller can act on, and because the "already registered here" check then costs one read instead of one per number. The `teacher_registrations_school_phone_unique` index stays the final authority, so two concurrent batches racing on the same number are decided by it; the loser meets the generic duplicate refusal rather than a clean per-entry rejection, which is the correct trade against serializing every batch.
+
+**Consequences:** `BulkAddMobileDialog` sits beside the single-number link on the teachers table. It reads the pasted text back as counts while typing — deliberately not classifying, since that verdict is the service's — and renders the result as both counts plus a list of each refused entry with its reason, so the administrator knows exactly which numbers did not go and why. `teacher-row-actions.tsx` was rebuilt around the same `RowMenu` the class table uses, with the access decision left as a visible button and the occasional actions behind the trigger; the unregistered-number correction became `EditMobileDialog` in place of a link to the teacher's page. Persisted coverage in `teachers.integration.test.ts` asserts the added and refused sets with their reasons, that one bad entry does not cost the batch, that tenancy scopes the already-registered check, that the audit event carries both counts, and that a batch with no survivors writes nothing at all.
+
+## ADR-046: The attendance summary is a panel of its own, and it never leaves the page
+
+**Status:** Accepted (corrects the empty state of ADR-039's workspace; adds `AttendanceSummaryPanel`)
+
+**Decision:** The administrator's attendance page renders a summary panel on every path, including when the filters leave no occurrence to open.
+
+- `AttendanceSummaryPanel` counts the day rather than the open register: the occurrences the filters left, the grade's whole day, how many are in session now, and which register is open if any.
+- When the filters empty the list it states that plainly, names the count it started from, and says that no partial statistics are shown — and the filter bar above it is the way out.
+
+**Rationale:** The register's own `SubmissionAside` counts the rows of the class whose register is open, so it cannot exist when no register is open; the panel was drawn from it and therefore disappeared exactly when the administrator narrowed the day to nothing. That is the moment the figure is most needed, because an empty list and a filtered-away list look identical and the summary is what tells them apart.
+
+The old path also risked the worse failure of the two: rendering the register's counts with no register would have produced zeros for a day nobody asked about, which reads as "nothing was recorded" rather than "nothing matched". The panel therefore shows nothing numeric when there is nothing to count, and says so, rather than filling the space.
+
+**Consequences:** `AttendanceWorkspace` renders the panel on both paths, in the same aside column, so the layout does not shift when a filter is applied. The empty-state copy names the count the grade holds, which is the one figure that makes the emptiness legible. Nothing about the register, the filters, or the window logic changed.
+
+## ADR-047: Numeric identity fields hold digits and nothing else
+
+**Status:** Accepted
+
+**Decision:** Every field whose value is an identifier rather than prose accepts digits and nothing else.
+
+- `src/lib/digits.ts` gains `toDigitsOnly`, the companion to `toAsciiDigits`: it translates Persian and Arabic numerals and then drops everything that is not an ASCII digit. `toAsciiDigits` is unchanged and keeps non-digits, because its callers translate values that legitimately hold them — a capacity string, a pasted list of numbers.
+- `src/components/ui/digit-input.tsx` is the one input for those fields: mobile numbers, one-time codes, personnel codes, admission numbers, national IDs, capacities, and weekly hours. It translates on input, refuses a keystroke that is not a digit, and filters a paste through the same path.
+- The personnel code becomes digits-only, which changes what is stored: an existing code holding letters keeps them until it is next edited. Its unique index is unchanged, so a code that becomes a collision through the translation is still refused by the database.
+
+**Rationale:** An identifier is searched and looked up as an exact string, so it must have exactly one spelling. A mobile number typed on a Persian keyboard produces `۰-۹`, which are different code points from the ASCII the account was stored under, and a lookup for one does not find the other. Translating at the input edge is what makes every later comparison work without each reader having to know about localized numerals.
+
+Rejection happens at the keystroke rather than after the fact, so a letter never appears in the field. It applies to a single typed character only: a paste is filtered instead, because a number copied out of a message routinely arrives with a trailing space or dash from the sentence around it, and discarding the whole paste over a formatting character loses the number the person was entering.
+
+**Consequences:** The fields on login, registration, and password reset are `DigitsInput`s, so a number typed on a Persian keyboard arrives in the same canonical spelling the account is stored under and a letter cannot be typed into them at all. Unit coverage is `src/lib/digits.test.ts`.
+
+## ADR-048: A password is ASCII, checked against one shared rule list, and never transformed
+
+**Status:** Accepted
+
+**Decision:** `src/lib/password.ts` holds the requirements as data — minimum length, ASCII only, no whitespace, at least one letter, one ASCII digit, and one special character — and is read by both the field that displays them and the schemas that enforce them.
+
+- `PasswordField` renders the list from the same array and marks each requirement as it is met. An empty value satisfies none of them, so an untouched field shows no checkmarks.
+- The value is submitted exactly as typed. Nothing is trimmed, translated, or otherwise rewritten.
+- The rules apply where a password is *chosen*: teacher registration, the public reset, and the signed-in password change. The current password is excluded, because it is whatever the account already has.
+- Every password field the product renders has a reveal control, including the ones that are not choosing a new password.
+
+**Rationale:** A password typed on a Persian keyboard can pick up characters visually identical to Latin ones but different in code point, and such a password cannot be typed again from a keyboard that renders the other glyph — the account is locked out by a secret its owner believes they know. Requiring ASCII removes that whole class of problem.
+
+It is refused with a sentence rather than transformed, because silently rewriting what somebody chose for a secret makes it a secret they cannot reproduce. That is the same reasoning as ADR-047 applied in the opposite direction: there the value is not secret and normalizing it is what makes it usable, here it is secret and any change is a lockout.
+
+The empty-value rule is stated explicitly rather than left to the regexes, because two of the six requirements are vacuously true on no input and a checklist showing them as satisfied before anything was typed would be a claim about a password that does not exist.
+
+Publishing the requirements is what makes the rule actionable. The alternative — a submission refused with no indication of which of six conditions failed — leaves the person guessing at the shape the field wants, and a rule nobody can satisfy is indistinguishable from a broken form.
+
+**Consequences:** The reset endpoint checks the rules before consuming the code, so a mistyped secret does not cost the person their one-time code. `AccountPasswordForm` keeps a plain revealed field for the current password, since a checklist beside an existing password would tell someone their working password fails rules it was never asked to satisfy. Coverage: `src/lib/password.test.ts` for the rules including the empty and boundary cases, and `teachers/schema.test.ts` for the policy through the registration schema.
+
+## ADR-049: A year's management status and its dates are separate facts, and its range is exclusive per school
+
+**Status:** Accepted
+
+**Decision:** A school's academic years may not overlap, their codes are unique within it, and whether today falls inside a year's range is presented as something distinct from whether the year is active.
+
+- `src/features/academics/academic-year-rules.ts` holds the pure rules: `rangesOverlap` (closed at both ends, so a shared boundary day is an overlap), `isDateActive` (`startDate <= today <= endDate`, display only), `isEditableAcademicYear` (draft and active), and the Jalali default range of 1 Mehr to 31 Khordad of the following year.
+- `createAcademicYear`, `updateAcademicYear`, and `deleteAcademicYear` each take a transaction-scoped advisory lock keyed on the school before reading the set they validate against, so the read and the write cannot interleave with another writer.
+- Migration `0016_academic_year_range_overlap` adds an `EXCLUDE USING gist` constraint on `(school_id WITH =, daterange(start_date, end_date, '[]') WITH &&)`. Its SQLSTATE `23P01` is mapped like a unique violation, so the end-date field carries the overlap sentence.
+- Only draft and active years may be edited or deleted. A closed or archived year's dates already bounded enrollments and registers.
+
+**Rationale:** Overlap and duplicate-code are facts about two rows, so a check followed by a write is a race: two requests can each read a consistent set and each write a row the other did not see. The advisory lock closes that window inside this application; the exclusion constraint closes it for every writer, including a script or a future service that forgets the lock. The constraint is the authority, and the service's own check is what turns a violation into a sentence rather than a driver error.
+
+Status and dates are kept apart because they answer different questions and disagreeing is the normal case. A school builds next year's structure while this year runs, so a draft year is not inactive because of its dates; and a year that was activated but has since expired is a real state an administrator needs to notice. Deriving "active" from the calendar would make a draft year selectable for classes merely because its range happened to include today.
+
+Deletion is gated on six counted dependencies — enrollments, attendance sessions, classrooms, timetable entries, class activities, and teacher weekly hours — and issues no cascade of its own. Each is refused with a sentence naming what holds it, and the foreign keys stay `on delete restrict` as a backstop for any table the list does not know about.
+
+**Consequences:** The years page shows both layers per row and flags only the disagreements — an active year outside its range, and a dated year that is not active — because those are the cases worth acting on. Its create and edit forms run the overlap rule live against the school's other years with the edited row excluded, which is what makes re-saving an untouched form an ordinary save rather than a reported self-collision. Errors appear beneath the button that was pressed, and nothing is cleared until the value changes or the form is resubmitted.
+
+Coverage: `academic-year-rules.test.ts` for the pure rules including both boundary cases, and the `academic year rules` suite in `academics.integration.test.ts` for the persisted behaviour — duplicate code attributed to the code field, every shape of overlap including a single shared day, editing without a self-collision, deletion of an eligible and an ineligible year, refusal to edit or delete a closed year, and cross-tenant refusal.
+
+## ADR-050: Vazirmatn ships with the application
+
+**Status:** Accepted
+
+**Decision:** The font is self-hosted from `public/fonts` through `next/font/local`, declared once in `src/lib/fonts.ts`, with `Tahoma, Segoe UI, system-ui, sans-serif` as the declared fallback chain.
+
+- Three variable woff2 subsets are committed: `arabic` (the Persian glyphs), `latin`, and `latin-ext`. Each covers the full 100–900 weight range.
+- `display: "swap"`, so text paints in the fallback immediately and is replaced when the font arrives.
+- The CSS variable is still `--font-vazirmatn`, so `globals.css`, `tailwind.config.ts`, and the theme token are untouched.
+
+**Rationale:** `next/font/google` downloads at *build* time, which makes internet access to `fonts.googleapis.com` a build dependency of a school product built for a market where that host is routinely unreachable. The failure is worse than a missing font: a build without access either fails outright or emits an `@font-face` pointing at a host the browser cannot reach, so every page silently renders in whatever the fallback happens to be. Committing the bytes removes the network from the equation entirely.
+
+The fallback chain is ordered for the platforms this actually runs on: Tahoma first because Windows is where a school office machine is and it has the fullest Persian coverage of the candidates, then Segoe UI, then `system-ui` for Android and iOS, whose system fonts already render Persian correctly.
+
+**Consequences:** `public/fonts/` carries ~102 KB of font data in the repository, and the built CSS references only `/_next/static/media/*.woff2` — verified by asserting zero occurrences of `fonts.googleapis` or `fonts.gstatic` in the rendered HTML and in the built CSS. A future licence or version change has to update the committed files rather than a version string.
+
+## ADR-051: The password requirement list is rendered once per form
+
+**Status:** Accepted
+
+**Decision:** `PasswordRequirements` is exported separately from `PasswordField`, and `PasswordField` takes `showRequirements` (default `true`). The account password form and the teacher registration form pass `showRequirements={false}` on both fields of a new/confirm pair and render the list once beneath the confirmation field.
+
+**Rationale:** Two identical checklists stacked between the confirmation field and the submit button is noise: the person reads one, and the second only adds height. The requirement text describes the password being chosen rather than the individual field, so it belongs at the end of the pair.
+
+The list is *not* simply removed from the second field and left on the first, which is what the instruction's wording ("below the new password confirmation field") rules out and what the layout argues for anyway — the confirmation is the last thing typed before submitting.
+
+**Consequences:** The account form now holds both new-password values in state, because the match between the two is a fact about the pair that neither field can see alone, and the single checklist renders from the confirmation field's text. Its submit is disabled on a mismatch, which was previously only reported by the server after a round trip. The login form's existing-field password input is unchanged: it is not choosing a password, so it shows no list at all.
+
+## ADR-052: A class's name is a field, and the year filter is its own control
+
+**Status:** Accepted
+
+**Decision:** The create-class form has a `name` field, and the class table has an academic-year filter beside its name, code, and grade filters.
+
+- The year filter defaults to the school's active year, resolved on the server. `?academicYearId=all` is the explicit "every year" value; the parameter being absent means "the default", so the two are distinguishable.
+- A concrete year admits that year's classes whatever its status; the DRAFT/ACTIVE exclusions apply only to the unfiltered list.
+- The create form's year picker still offers only years a class can be created in (not CLOSED or ARCHIVED), matching the service's own gate.
+
+**Rationale:** The name column was in the table while the field that sets it was not, so the form could not produce the record it sat beside. The name is plain text with no rule the browser can check, so it is a field like any other.
+
+The year filter earns its own control because the academic year is the coarsest way a school divides its classes: rolling over to next year leaves both years' rooms in one table, and "show me this year's" is the question asked most often. Defaulting to the active year is what makes the page open on current work; the explicit `all` value is what keeps the other years reachable, since an absent parameter cannot mean both "default" and "everything".
+
+**Consequences:** The class count and empty state describe the rows on screen, so they account for the year filter; the "clear filters" control drops every filter including the year, returning the page to the way it opens. The filter's clear control is suppressed when the year value came from the default rather than the address — otherwise it would appear on a page nobody had filtered and appear to do nothing when pressed. Filtering to one year re-reads the code-collision set across *all* operational years, because a filter must not change what the school is allowed to create.
+
+## ADR-053: A second active year is refused with the year in the way named
+
+**Status:** Accepted
+
+**Decision:** `transitionAcademicYear` checks for an existing ACTIVE year before writing, and raises `Another academic year is already active: {name}`. The message is translated by prefix in `lib/actions/messages`, so the year's own name reaches the operator. `mappingDuplicates` also maps the `academic_years_one_active_per_school_idx` violation, so a request that loses the race still reports the rule rather than the index.
+
+**Rationale:** At most one year per school may be active, enforced by a partial unique index. That index is the authority and stays so, but on its own it reports itself as a driver error — `duplicate key value violates unique constraint ...` — which is not a sentence an administrator can act on. Stating the rule in the service is what makes it actionable: naming the year that is already active tells the operator to close that one first, where "another year is active" would send them hunting.
+
+The check cannot replace the index, and does not try to: two tabs activating two different years at the same moment both pass a read taken before either writes. The index decides that race, and the constraint mapping is what keeps the loser's failure legible.
+
+**Consequences:** The activation control owns its own message line, positioned absolutely beneath the button it belongs to so a refusal appearing cannot reflow the row it is about — the first attempt reserved a line inside the row's flow, which the row's own wrapping then re-laid out around the message, pushing the button the administrator had just pressed sideways. `executeAction` surfaces the sentence as the action's failure; `execute.test.ts` asserts both the named and unnamed forms reach the operator rather than collapsing to the generic failure. The draft year's status is unchanged by the refused attempt.
+
+## ADR-054: Six reported interface defects, and the shared cause where there was one
+
+**Status:** Accepted
+
+**Decision:** Six fixes, three of which were one root cause apiece rather than the symptom reported:
+
+- **The mobile drawer draws no brand of its own.** `SidebarChrome` takes `showBrand`, and `MobileNav` passes `false` — the same switch it already passed for the account control. The drawer had its own lockup in its header *and* rendered the chrome beneath it, so the mark and "زنگ‌یار" appeared twice in one panel.
+- **The sidebar's scrollbar is a gesture, not furniture.** `SidebarScroll` sets `data-scrolling` from a timer re-armed on each scroll event, and `globals.css` changes only the thumb's colour between the two states — the gutter width is identical in both, because a bar that appears by *reserving* a strip would shift every menu label sideways under the reader's hand. Firefox and Chromium transition `scrollbar-color`; WebKit engines use the pseudo-elements.
+- **The navigation's section labels are headings.** `.nav-section-label` in `globals.css`, rendered as `<h2>`: the small-caps scale the product's other eyebrows use, the palette's navy rather than the muted grey of body text, and a hairline rule stating where the group begins without adding a container. They were the smallest, faintest text in the sidebar while being the only thing that said how the menu is grouped.
+- **The register's status buttons fill the row instead of collapsing to their letters.** The group was `grid shrink-0 grid-cols-4` inside a `flex-wrap` row: wrapping removed its width constraint, so four columns divided whatever the labels happened to measure. It is now a flex item with a basis that claims the name's slack and gives it back as the screen narrows, the row no longer wraps (the name truncates instead, keeping every row one line tall), and the full words are shown at every width — the `ح`/`غ` abbreviations only existed because the group could not afford the words.
+- **The picker's open state is one state machine, not two refs.** `pickerTransition` in `search-picker-behavior.ts`, with tests. A press on the field focuses it and *then* clicks it; the old code opened on the focus event and toggled on the click behind it, so one gesture opened and closed the list and the field appeared to need two clicks. Only a page whose form re-rendered between the two events escaped it, which is why the manager attendance page looked correct and the rest did not. One flag — "this gesture has already opened the list" — separates the completing half of a gesture from a genuine second click, and the field still reopens on a click after a choice, which is the state that leaves focus on it.
+- **The weekly timetable treats the year as its scope.** `TimetableScopeForm` navigates on the year's own choice and drops `classroomId` with it; the page resolves the year server-side, defaulting to the school's active one, and reads that year's classes before rendering. `?academicYearId=all` is the explicit every-year value, following ADR-052's rule for the same control on the class table. A plain visit previously offered every year's classes at once with nothing selected and no active-year default.
+
+**Rationale:** Four of the six were reported as layout problems and were not layout problems: the duplicate brand was two components rendering the same thing, the narrow buttons were a wrapping row removing the width constraint the buttons were sizing against, the missing first click was a race between two event handlers, and the stale timetable class list was two `method="get"` fields with no relationship between them. Fixing the reported pixel in each case would have left the cause in place.
+
+The two genuine presentational changes — the scrollbar and the headings — were kept in `globals.css` rather than expressed in utility classes, because both depend on state (`data-scrolling`) or on a repeated role (`.nav-section-label`) that a class list would restate at every call site.
+
+**Consequences:** `search-picker.tsx` now owns one `PickerState` instead of a `useState` and a `useRef` that could disagree, and the rule that connects them is unit-tested without a DOM — six cases covering both event orderings of a click, a real second click, the third click that reopens, keyboard focus, blur, and the timer's close. The drawer's vertical fill moved to the panel so the nested scroll region still gets a resolved height with the lockup gone. The timetable page's empty state now distinguishes "the school has no years" from "this year has no classes", since the picker alone cannot tell them apart and the two have different fixes. No schema, service, or query changed; `academicYearId=all` names a state the page can render because the class read was already year-scoped.
+
+
+## ADR-055: A student's number and national ID identify a person, not a school record
+
+**Status:** Accepted
+
+**Decision:** The student number (8–11 digits) and the national ID (10 digits, Iranian checksum) are mandatory and unique **platform-wide**, and the birth date is mandatory and must place the student under nineteen at registration. The previous rule — a school-scoped national-ID uniqueness with a nullable column, explicitly documented as *not* platform-wide — is reversed.
+
+- `src/features/students/student-rules.ts` holds the pure rules once: the student-number and national-ID patterns, the national-ID checksum, calendar-accurate age, and the twenty-year birth-date window. The browser forms and the Zod schema both read it, so the same sentence is shown before and after submission.
+- Migration `0017_student_identity_unique` backfills any pre-existing null national ID (a `9` prefix plus a row number, so the values are unique), sets `national_id` and `birth_date` `NOT NULL`, drops the school-scoped national-ID index, and adds `students_admission_number_unique` and `students_national_id_unique`.
+- `services.ts` maps both global unique violations to the field that caused them (`admissionNumber`, `nationalId`) through `FieldConflictError`, so a duplicate is a sentence under the input rather than a banner.
+- The date picker grew `min`/`max` bounds; the registration and edit forms pass the birth-date window, and out-of-range days are shown but refused with a reason (and refused again on typed input).
+
+**Rationale:** A school's admission number is the school's own record, but the national ID is the natural key of a real person, and the same person attending two schools — or re-registering after withdrawal — is exactly the case a school-scoped index lets through as two rows. The request was explicit that duplicates must be refused platform-wide, including archived rows and rows in other schools. Making the columns mandatory is what lets a unique index mean what it says: a partial index over `where national_id is not null` allows any number of rows without one, which would leave the rule unenforceable for precisely the rows most likely to be wrong.
+
+The age rule is checked by calendar comparison rather than year subtraction because subtraction reports a nineteen-year-old as eighteen on their birthday, and the request requires exactly nineteen to be refused. The picker's floor (twenty years) is deliberately wider than the rule (under nineteen) so the boundary is a stated refusal rather than days that silently cannot be clicked.
+
+**Consequences:** Existing data must be clean before the migration applies; the backfill gives a null national ID a placeholder value an operator is expected to correct, and a null birth date is set to today (which the registration rule would then refuse, so those rows surface as a task rather than passing silently). Composite and direct-insert test fixtures now carry checksum-valid national IDs and dates, generated by `nationalIdWithChecksum` rather than hand-picked constants. Coverage: `student-rules.test.ts` for the pure rules, the `student schemas` and `edit schema` suites for required-ness and normalization, and the clean-migration script asserts both columns are `NOT NULL` and both global indexes exist while the school-scoped one is gone.

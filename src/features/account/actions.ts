@@ -7,6 +7,7 @@ import { z } from "zod";
 import { executeAction } from "@/lib/actions/execute";
 import type { ActionResult, ActionState } from "@/lib/actions/result";
 import { clearActiveSchoolPreference, writeActiveSchoolPreference } from "@/lib/auth/active-school";
+import { passwordRejections } from "@/lib/password";
 import { formDataToObject } from "@/features/academics/form-data";
 
 import { changeOwnPassword, switchActiveSchool, updateOwnProfile } from "./services";
@@ -61,10 +62,14 @@ export async function clearActiveSchoolPreferenceAction(): Promise<void> {
 }
 
 /**
- * The confirmation and the length rule are checked here as well as in the browser,
+ * The confirmation and the password rules are checked here as well as in the browser,
  * because the client is not a validation boundary. The current password itself is
- * proven by Better Auth, against the stored hash — never by anything sent from
- * here.
+ * proven by Better Auth, against the stored hash — never by anything sent from here.
+ *
+ * The new password's character rules come from `@/lib/password`, the same module the
+ * field renders its checklist from. The current password is deliberately *not* held to
+ * them: it is whatever the account already has, and applying today's rules to it would
+ * refuse a sign-in-free change to an account whose existing password predates them.
  *
  * The "must differ" rule is a `superRefine` rather than a plain `refine` so it
  * only applies to a new password that is otherwise acceptable: a plain refinement
@@ -76,8 +81,12 @@ const changePasswordFormSchema = z
     currentPassword: z.string().min(1, "گذرواژه‌ی فعلی را وارد کنید.").max(128),
     newPassword: z
       .string()
-      .min(8, "گذرواژه‌ی تازه باید حداقل ۸ نویسه باشد.")
-      .max(128, "گذرواژه نمی‌تواند بیشتر از ۱۲۸ نویسه باشد."),
+      .superRefine((value, context) => {
+        if (value.length === 0) return;
+        for (const rejection of passwordRejections(value)) {
+          context.addIssue({ code: "custom", message: rejection.message });
+        }
+      }),
     confirmPassword: z.string().min(1, "تکرار گذرواژه را وارد کنید."),
   })
   .refine((value) => value.newPassword === value.confirmPassword, {
@@ -85,7 +94,7 @@ const changePasswordFormSchema = z
     message: "تکرار گذرواژه با گذرواژه‌ی تازه یکسان نیست.",
   })
   .superRefine((value, ctx) => {
-    if (value.newPassword.length < 8) return;
+    if (value.newPassword.length === 0) return;
     if (value.newPassword === value.currentPassword) {
       ctx.addIssue({
         code: "custom",

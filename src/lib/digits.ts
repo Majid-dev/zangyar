@@ -16,3 +16,22 @@ export function toAsciiDigits(value: string) {
     return arabicIndex >= 0 ? String(arabicIndex) : character;
   }).join("");
 }
+
+/**
+ * Canonicalizes a value *and* strips everything that is not an ASCII digit.
+ *
+ * The companion to `toAsciiDigits`, and the difference is the question each answers.
+ * That one translates a value that may legitimately hold non-digits — a capacity
+ * string, a pasted list with separators — and keeps whatever it cannot translate.
+ * This one restricts a field whose whole content is an identifier, so every numeric
+ * input in the product holds one canonical spelling and nothing downstream has to
+ * consider localized numerals again.
+ *
+ * Dropping is deliberately silent rather than reported. A person typing a mobile
+ * number into a numeric field is not making a mistake to be corrected with a
+ * sentence; the keystroke is merely not a digit. Length and format rules still
+ * apply to the result, and those are what say something to the person.
+ */
+export function toDigitsOnly(value: string) {
+  return toAsciiDigits(value).replace(/\D+/g, "");
+}
