@@ -1,38 +1,130 @@
 import { AppPage } from "@/components/layout/app-shell";
 import { BackLink, PageHeader } from "@/components/layout/page-header";
+import { Panel } from "@/components/ui/panel";
 import { requirePageAccess } from "@/features/shell/route-access";
-import { getActivityNotificationSettingForContext } from "@/features/activities/queries";
-import { ActivityNotificationSettings } from "@/features/activities/components/activity-settings";
+import { getNotificationSettingsForContext } from "@/features/notifications/settings-queries";
+import { NotificationSettingsForm } from "@/features/notifications/components/notification-settings";
+import {
+  NOTIFICATIONS_PER_PAGE,
+  listNotificationClassroomsForContext,
+  listNotificationStudentsForContext,
+  listNotificationsForContext,
+} from "@/features/notifications/queries";
+import {
+  NotificationFilters,
+  NotificationList,
+  NotificationPagination,
+} from "@/features/notifications/components/notification-list";
+import { notificationListFilterSchema } from "@/features/notifications/schema";
 
 /**
- * School notification settings.
+ * Notification settings and delivery history.
  *
- * One page for the school's decisions about what it tells families. Today that is the single
- * activity-notification switch; it lives here rather than under `/activities` because the
- * question it answers — "what do we send to guardians" — is the same question the attendance
- * toggles answer, and a reader looking for it should not have to know that activities happen
- * to own the first one.
+ * Two questions, one page: what the school tells families, and what it has recently tried
+ * to. They belong together because the second is how an administrator checks the first — a
+ * switch that says "on" above a queue full of failures is a different situation from the
+ * same switch above messages that arrived.
  *
- * Only a School Admin reaches the page. The switch itself is gated again in the service, so
- * hiding the entry from a teacher is presentation, not the boundary.
+ * The list is the school's own outbox, read through the verified membership context, so a
+ * `classroomId` or `studentId` in the query string is a filter over rows the school already
+ * owns and never a way to reach another tenant. A malformed parameter is dropped and the
+ * page degrades to the unfiltered list, rather than failing the whole screen over one bad
+ * link.
+ *
+ * Only a School Admin reaches the page; every action behind it is gated again in its
+ * service, so hiding a control from a teacher is presentation and not the boundary.
  */
-export default async function NotificationsSettingsPage() {
+export default async function NotificationsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const access = await requirePageAccess(["SCHOOL_ADMIN"]);
   if (access.blocked) return access.blocked;
 
-  const activityNotifications = await getActivityNotificationSettingForContext(access.context);
+  const params = await searchParams;
+  const text = (value: string | string[] | undefined) => (typeof value === "string" ? value : undefined);
+
+  const parsed = notificationListFilterSchema.safeParse({
+    status: text(params.status),
+    eventType: text(params.eventType),
+    classroomId: text(params.classroomId),
+    studentId: text(params.studentId),
+    fromDate: text(params.fromDate),
+    toDate: text(params.toDate),
+    page: text(params.page),
+  });
+  const filter = parsed.success ? parsed.data : {};
+
+  const [notificationSettings, list, classrooms, students] = await Promise.all([
+    getNotificationSettingsForContext(access.context),
+    listNotificationsForContext(access.context, filter),
+    listNotificationClassroomsForContext(access.context),
+    listNotificationStudentsForContext(access.context, filter.classroomId),
+  ]);
+
+  const filtered = Boolean(filter.status || filter.eventType || filter.classroomId || filter.studentId || filter.fromDate || filter.toDate);
 
   return (
     <AppPage>
       <PageHeader
         breadcrumbs={[{ label: "داشبورد", href: "/dashboard" }, { label: "اطلاع‌رسانی" }]}
         title="اطلاع‌رسانی"
-        description="تصمیم‌های مدرسه درباره‌ی آنچه به خانواده‌ها فرستاده می‌شود؛ جدا از حضور و غیاب و درباره‌ی فعالیت‌های کلاسی."
+        description="تصمیم‌های مدرسه درباره‌ی اینکه کدام رویدادهای حضور و فعالیت به خانواده‌ها پیامک شود، و پیام‌هایی که تاکنون در صف ارسال قرار گرفته‌اند."
         action={<BackLink href="/dashboard">بازگشت به داشبورد</BackLink>}
       />
-      <div className="mt-8">
-        <ActivityNotificationSettings enabled={activityNotifications} />
+
+      {/* The settings and their margin note sit the way `/settings` lays out its own:
+          content in one column, an explanatory note beside it on a wide screen and below
+          it on a phone. The note answers the question a settings screen always raises
+          before it is read. */}
+      <div className="mt-8 grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_15rem]">
+        <NotificationSettingsForm settings={notificationSettings} />
+
+        <aside className="text-xs leading-6 text-muted lg:border-s lg:border-border lg:ps-6">
+          <p className="font-bold text-primary">این تنظیم‌ها چه چیزی را تغییر نمی‌دهند</p>
+          <p className="mt-3">
+            این صفحه فقط تعیین می‌کند کدام رویدادهای <span className="font-bold text-primary">بعدی</span> حضور و غیاب و
+            فعالیت کلاسی پیامک بسازند. این تنظیم‌ها:
+          </p>
+          <ul className="mt-2 space-y-2.5">
+            <li>ثبت حضور و غیاب یا نتیجه‌ی فعالیت‌ها را تغییر نمی‌دهند؛ فقط تعیین می‌کنند پیام بسازند یا نه.</li>
+            <li>پیام‌هایی را که قبلاً در صف قرار گرفته‌اند تغییر نمی‌دهند؛ تصمیم و متن آن‌ها همان می‌ماند که هنگام ساخت ثبت شده است.</li>
+            <li>رضایت خانواده یا محدودیت‌های ارسال را نادیده نمی‌گیرند؛ پیام فقط برای سرپرستانی می‌رود که دریافت پیامک را فعال کرده‌اند و مدرسه‌ی معلق یا بایگانی‌شده پیامی نمی‌فرستد.</li>
+            <li>رسیدن پیامک به گوشی خانواده را تضمین نمی‌کنند؛ فقط باعث می‌شوند پیام به سرویس پیامک سپرده شود.</li>
+          </ul>
+        </aside>
       </div>
+
+      <section aria-labelledby="delivery-history" className="mt-12 border-t border-border pt-8">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+          <h2 id="delivery-history" className="text-base font-black text-primary">سابقه‌ی ارسال</h2>
+          <p className="max-w-prose text-xs leading-6 text-muted">
+            «پذیرفته‌شده توسط سرویس» یعنی سرویس پیامک پیام را تحویل گرفته است؛ رسیدن آن به گوشی خانواده تأیید نشده و در این صفحه ادعا نمی‌شود.
+          </p>
+        </div>
+
+        <Panel className="mt-4">
+          <NotificationFilters
+            classrooms={classrooms}
+            students={students}
+            values={{
+              status: filter.status,
+              eventType: filter.eventType,
+              classroomId: filter.classroomId,
+              studentId: filter.studentId,
+              fromDate: filter.fromDate,
+              toDate: filter.toDate,
+            }}
+          />
+        </Panel>
+
+        <NotificationList
+          rows={list.rows}
+          emptyMessage={
+            filtered
+              ? "با این فیلترها پیامی پیدا نشد. محدوده را بازتر کنید."
+              : "هنوز پیامی برای خانواده‌ها در صف قرار نگرفته است. با فعال‌کردن اطلاع‌رسانی، پیام‌های رویدادهای بعدی اینجا دیده می‌شوند."
+          }
+        />
+        <NotificationPagination page={list.page} total={list.total} perPage={NOTIFICATIONS_PER_PAGE} />
+      </section>
     </AppPage>
   );
 }

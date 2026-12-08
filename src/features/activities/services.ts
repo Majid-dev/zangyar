@@ -358,7 +358,14 @@ export async function setActivityNotificationEnabledForContext(
   return getDb().transaction(async (tx) => {
     await ensureSettings(tx, context.schoolId);
     const [settings] = await tx.update(schoolSettings)
-      .set({ notifyOnActivity: enabled, updatedAt: new Date() })
+      // Enabling the group switch also enables the three categories, because a group switch
+      // that turns on nothing underneath it would be a switch that changes no behaviour.
+      // Turning it off leaves the categories as they are, so re-enabling restores them.
+      .set({
+        notifyOnActivity: enabled,
+        ...(enabled ? { notifyGroupWork: true, notifyClassroomExam: true, notifyClassroomHomework: true } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(schoolSettings.schoolId, context.schoolId))
       .returning();
 

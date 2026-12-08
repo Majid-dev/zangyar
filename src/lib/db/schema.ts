@@ -235,6 +235,19 @@ export const schoolSettings = pgTable("school_settings", {
   notifyOnAbsent: boolean("notify_on_absent").default(false).notNull(),
   notifyOnLate: boolean("notify_on_late").default(false).notNull(),
   notifyOnExcused: boolean("notify_on_excused").default(false).notNull(),
+  // Attendance notifications, as a group. The four status flags above say *what* to notify
+  // about; this says whether to notify at all, and it is read by the same service that
+  // reads them, so turning it off stops the intents without erasing the chosen statuses.
+  notifyOnAttendance: boolean("notify_on_attendance").default(false).notNull(),
+  // Which cumulative windows notify, as one flag per window rather than a single count.
+  // A school may want a message for the first lesson *and* a summary at the end of the
+  // fourth, so the window is a set: `period_2` means "lessons 1 and 2", and a set of
+  // windows is one flag each because each is independently on or off. Stored as five
+  // booleans rather than an array so the database can hold "at least one" as a check.
+  attendanceNotifyPeriod1: boolean("attendance_notify_period_1").default(true).notNull(),
+  attendanceNotifyPeriod2: boolean("attendance_notify_period_2").default(false).notNull(),
+  attendanceNotifyPeriod3: boolean("attendance_notify_period_3").default(false).notNull(),
+  attendanceNotifyPeriod4: boolean("attendance_notify_period_4").default(false).notNull(),
   // How long after a period ends its attendance may still be submitted. Zero
   // means "until the period ends"; the value is a school-wide policy, not a
   // per-shift one, because the deadline is a reporting rule rather than a
@@ -246,6 +259,16 @@ export const schoolSettings = pgTable("school_settings", {
   // activities. It gates the outbox intent only — delivery remains the worker's job — so
   // nothing here either sends a message or couples activity recording to SMS.
   notifyOnActivity: boolean("notify_on_activity").default(false).notNull(),
+  // Per-category choices. Each category is independent: a school that messages about
+  // homework has not thereby agreed to message about exams. `MODE` is a closed vocabulary
+  // read by the activity notification policy, stored as a code so a wording change never
+  // rewrites history.
+  notifyGroupWork: boolean("notify_group_work").default(false).notNull(),
+  groupWorkNotificationMode: varchar("group_work_notification_mode", { length: 32 }).default("NON_PARTICIPATION_ONLY").notNull(),
+  notifyClassroomExam: boolean("notify_classroom_exam").default(false).notNull(),
+  examNotificationMode: varchar("exam_notification_mode", { length: 32 }).default("ALL_SCORES").notNull(),
+  notifyClassroomHomework: boolean("notify_classroom_homework").default(false).notNull(),
+  homeworkNotificationMode: varchar("homework_notification_mode", { length: 32 }).default("WEAK_AND_ZERO").notNull(),
   shiftType: schoolShiftKind("shift_type").default("MORNING").notNull(),
   // Required exactly when the shift is rotating: the schedule has nowhere to
   // alternate from otherwise.
@@ -253,6 +276,22 @@ export const schoolSettings = pgTable("school_settings", {
   ...timestamps,
 }, (table) => [
   check("school_settings_attendance_submission_minutes_check", sql`${table.attendanceSubmissionMinutes} >= 0`),
+  // At least one window must notify while attendance notifications are on; a switch that
+  // can be turned on with nothing underneath it would silently do nothing.
+  // Each option is a *window that notifies when it closes*, and they are independent: a
+  // school may want one message after the first lesson and another at the end of the
+  // fourth, which is "زنگ ۱" and "زنگ ۱ و ۲ و ۳ و ۴" both checked. They are therefore not a
+  // prefix — checking only a longer window means one message, at that lesson.
+  // At least one window while the group switch is on: a switch that enables nothing would
+  // silently do nothing, which is the one combination worth refusing.
+  check("school_settings_attendance_notification_window_check", sql`(
+    not ${table.notifyOnAttendance}
+    or ${table.attendanceNotifyPeriod1} or ${table.attendanceNotifyPeriod2}
+    or ${table.attendanceNotifyPeriod3} or ${table.attendanceNotifyPeriod4}
+  )`),
+  check("school_settings_group_work_notification_mode_check", sql`${table.groupWorkNotificationMode} in ('ALL_RESULTS', 'NON_PARTICIPATION_ONLY')`),
+  check("school_settings_exam_notification_mode_check", sql`${table.examNotificationMode} in ('ALL_SCORES', 'SCORES_BELOW_10')`),
+  check("school_settings_homework_notification_mode_check", sql`${table.homeworkNotificationMode} in ('ALL_OUTCOMES', 'WEAK_AND_ZERO')`),
   check("school_settings_rotation_base_date_check", sql`(
     (${table.shiftType} = 'ROTATING' and ${table.rotationBaseDate} is not null)
     or (${table.shiftType} <> 'ROTATING' and ${table.rotationBaseDate} is null)
@@ -1158,6 +1197,21 @@ export const notificationOutbox = pgTable("notification_outbox", {
   status: notificationStatus("status").default("PENDING").notNull(),
   attemptCount: integer("attempt_count").default(0).notNull(),
   nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  // When the current delivery attempt took the row. Non-null exactly while the row is
+  // PROCESSING: the processor sets it at claim, clears it on the result, and recovers a row
+  // whose claim is older than the lease. It is also the fence — a result is only written
+  // when the row is still PROCESSING with this exact mark, so a worker whose lease was
+  // recovered cannot overwrite the newer attempt's answer.
+  claimedAt: timestamp("claimed_at", { withTimezone: true, mode: "date" }),
+  // Why a message will not be sent. Present only on a CANCELLED row, because "cancelled"
+  // alone says a decision was taken without saying which one, and the three reasons have
+  // different operational meanings: a withdrawn consent is the guardian's choice, an
+  // inactive guardian is the school's record, and an expiry is time running out.
+  cancelReason: varchar("cancel_reason", { length: 32 }),
+  // Set on a row a School Admin asked to send again. The original keeps its own history;
+  // this row is the new attempt, and the link is what makes "how many times did we message
+  // this family about this event, and at whose request" a question the table can answer.
+  resendOfId: uuid("resend_of_id"),
   lastError: text("last_error"),
   processedAt: timestamp("processed_at", { withTimezone: true, mode: "date" }),
   ...timestamps,
@@ -1184,7 +1238,32 @@ export const notificationOutbox = pgTable("notification_outbox", {
     or (${table.eventType} = 'ACTIVITY' and ${table.activityRecordId} is not null and ${table.attendanceRecordId} is null)
   )`),
   check("notification_outbox_attempt_count_check", sql`${table.attemptCount} >= 0`),
-  index("notification_outbox_pending_idx").on(table.schoolId, table.status, table.nextAttemptAt),
+  // A row cannot name itself as its own original.
+  check("notification_outbox_resend_not_self_check", sql`${table.resendOfId} is null or ${table.resendOfId} <> ${table.id}`),
+  // A re-send is always another row of the same school, which the composite key enforces:
+  // a link across tenants would be a relationship the tenant model cannot express.
+  foreignKey({
+    columns: [table.schoolId, table.resendOfId],
+    foreignColumns: [table.schoolId, table.id],
+    name: "notification_outbox_school_resend_fk",
+  }).onDelete("restrict"),
+  // A claim mark exists exactly while the row is being worked on. A PENDING row holding
+  // one would look claimable-but-taken forever, and a PROCESSING row without one could
+  // never be recovered.
+  check("notification_outbox_claim_check", sql`(
+    (${table.status} = 'PROCESSING' and ${table.claimedAt} is not null)
+    or (${table.status} <> 'PROCESSING' and ${table.claimedAt} is null)
+  )`),
+  // A reason belongs to a cancellation and nothing else: on any other status it would
+  // describe a decision still pending or already delivered.
+  check("notification_outbox_cancel_reason_check", sql`(
+    (${table.status} = 'CANCELLED' and ${table.cancelReason} is not null)
+    or (${table.status} <> 'CANCELLED' and ${table.cancelReason} is null)
+  )`),
+  // Serves the processor's question — "which rows are due, in any school" — which the
+  // earlier school-leading index could not answer at all. The `created` index below keeps
+  // its name and stays for the tenant pages.
+  index("notification_outbox_due_idx").on(table.status, table.nextAttemptAt),
   index("notification_outbox_created_idx").on(table.schoolId, table.createdAt),
 ]);
 
@@ -1192,6 +1271,10 @@ export const notificationLogs = pgTable("notification_logs", {
   id: uuid("id").defaultRandom().primaryKey(),
   schoolId: uuid("school_id").notNull().references(() => schools.id, { onDelete: "restrict" }),
   notificationOutboxId: uuid("notification_outbox_id").notNull(),
+  // Which delivery attempt this record belongs to, copied from the outbox row's counter at
+  // the moment the attempt was claimed. It is the only ordering that survives two attempts
+  // landing in the same millisecond, and the unique key below makes a duplicate impossible.
+  attemptNumber: integer("attempt_number").notNull(),
   provider: varchar("provider", { length: 64 }).notNull(),
   providerMessageId: varchar("provider_message_id", { length: 255 }),
   status: notificationAttemptStatus("status").notNull(),
@@ -1201,6 +1284,11 @@ export const notificationLogs = pgTable("notification_logs", {
   ...timestamps,
 }, (table) => [
   unique("notification_logs_school_id_unique").on(table.schoolId, table.id),
+  // One record per attempt of one notification. The processor writes it fenced on the
+  // claim, so a recovered and re-sent attempt gets a new number while a retried write of
+  // the same attempt collapses here rather than duplicating history.
+  unique("notification_logs_attempt_unique").on(table.schoolId, table.notificationOutboxId, table.attemptNumber),
+  check("notification_logs_attempt_number_check", sql`${table.attemptNumber} >= 1`),
   foreignKey({
     columns: [table.schoolId, table.notificationOutboxId],
     foreignColumns: [notificationOutbox.schoolId, notificationOutbox.id],
@@ -1212,7 +1300,12 @@ export const notificationLogs = pgTable("notification_logs", {
 export const auditLogs = pgTable("audit_logs", {
   id: uuid("id").defaultRandom().primaryKey(),
   schoolId: uuid("school_id").references(() => schools.id, { onDelete: "restrict" }),
-  actorUserId: text("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  // Null means the system did it. Delivery and expiry run with no signed-in person, and a
+  // fabricated actor id would attribute a worker's decision to somebody who never made it.
+  // The pair below keeps the two cases apart: a person or a named system process, never
+  // both and never neither.
+  actorUserId: text("actor_user_id").references(() => users.id, { onDelete: "restrict" }),
+  systemActor: varchar("system_actor", { length: 64 }),
   actorMembershipId: uuid("actor_membership_id"),
   action: varchar("action", { length: 100 }).notNull(),
   entityType: varchar("entity_type", { length: 100 }).notNull(),
@@ -1222,6 +1315,10 @@ export const auditLogs = pgTable("audit_logs", {
   userAgent: text("user_agent"),
   occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, (table) => [
+  check("audit_logs_actor_check", sql`(
+    (${table.actorUserId} is not null and ${table.systemActor} is null)
+    or (${table.actorUserId} is null and ${table.systemActor} is not null)
+  )`),
   foreignKey({
     columns: [table.schoolId, table.actorMembershipId],
     foreignColumns: [schoolMemberships.schoolId, schoolMemberships.id],

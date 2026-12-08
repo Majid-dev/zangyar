@@ -112,7 +112,7 @@ erDiagram
 
 | Entity | Ownership | Cardinality and lifecycle |
 |---|---|---|
-| `notification_outbox` | School | Created transactionally by a source event; pending, processing, sent, failed, or cancelled. Retained for delivery history. |
+| `notification_outbox` | School | Created transactionally by a source event; pending, processing, sent, failed, or cancelled (with a reason). Claimed and delivered by the Phase 8 processor. Retained for delivery history. |
 | `notification_logs` | School and outbox item | Many provider attempts per outbox item. Append-only delivery/provider history. |
 | `audit_logs` | School or platform | Append-only security and business event history. Platform events may have a null school. |
 
@@ -151,6 +151,16 @@ This table is deliberately not Better Auth's `verification`: that table has no p
 Store the school-level attendance notification policy in the one-to-one school settings record. The initial policy should expose one admin-configurable boolean per attendance status: `notifyOnPresent`, `notifyOnAbsent`, `notifyOnLate`, and `notifyOnExcused`. Attendance submission reads this policy and snapshots the selected decision into each outbox item.
 
 Activity notifications are a separate school-wide switch, `notifyOnActivity`, one boolean for the whole school and never per category. Activity recording never reads the four attendance columns, and attendance submission never reads `notifyOnActivity`; enabling one cannot turn the other on, and recording an activity — as opposed to an outcome — sends no message at all. The switch gates the outbox intent a first record of an attention-worthy outcome writes: `HOMEWORK_MISSING` and `NEEDS_ATTENTION` queue one `ACTIVITY` item per SMS-eligible guardian, keyed `activity:{activityRecordId}:{guardianId}`, with `policy_decision` snapshotted. A correction or re-save queues nothing, and removing an outcome withdraws its pending item while an already-attempted item refuses the removal. Nothing is delivered here; claiming, retries, and `notification_logs` are Phase 8 (ADR-076).
+
+**Phase 8.6 (implemented, ADR-088 — supersedes the rule-table design below).** The rules are columns on `school_settings`, not tables, because each is a choice rather than a record: `notify_on_attendance` (group switch), the four status flags (the checkboxes), `attendance_notification_periods` (1–4, the cumulative window), `notify_on_activity` (group switch), and per category `notify_group_work`/`group_work_notification_mode`, `notify_classroom_exam`/`exam_notification_mode`, `notify_classroom_homework`/`homework_notification_mode` (mode codes held by check constraints). Evaluation is in `src/features/notifications/rules.ts`. Queued rows are never rewritten; the processor never re-reads the rules.
+
+**Original Phase 8 plan (not built, kept for history).** The four booleans were to be replaced by two rule tables (per period and status; per category and outcome), with the whole-school choices as two gates:
+
+- `school_settings.notifyOnAttendance` (new) and `notifyOnActivity` (existing). Both, either, or neither is a combination of these two; no global setting exists.
+- `attendance_notification_rules (schoolId, periodId, status)` — composite PK, `periodId` a same-school composite FK to `school_periods(schoolId, id)` with `ON DELETE CASCADE`, `status` the existing `attendance_status` enum. A row's presence means "notify"; deleting it turns that combination off. Expressions such as "absence in period 1" or "late in period 2" are just rows.
+- `activity_notification_rules (schoolId, category, ruleKey, threshold)` — composite PK. `category` is a `policy.ts` category code; `ruleKey` is an existing outcome code for that category's shape, or `SCORE_BELOW` with a `threshold numeric(4,2)` in 0–20 half steps, null for every other key. A check holds the threshold to `SCORE_BELOW` only.
+
+Rules are evaluated where the intent is created, inside the domain transaction: no matching rule, no outbox row. Phase 7's fixed notifiable set (`NOT_PARTICIPATED`, `WEAK`, `ZERO`) becomes the seed for a new school, not the policy. Exam scores notify only through `SCORE_BELOW`. The four legacy booleans are migrated into the rule table and then dropped; that backfill is an open decision (`docs/PHASE8_NOTIFICATIONS.md` §11).
 
 ### `school_academic_years`
 
@@ -256,9 +266,13 @@ An outcome's eligibility is date-effective: the enrollment must satisfy `startDa
 
 Include school, event type, source attendance/activity reference, guardian reference, recipient mobile snapshot, message snapshot, notification-policy decision/snapshot, idempotency key, status, attempt count, next-attempt timestamp, error details, and processing timestamps. Phase 6 creates one pending attendance intent per eligible active SMS guardian in the same transaction as the attendance record; disabled policy statuses and ineligible guardians create no row. Phase 7.5 creates one `ACTIVITY` intent per eligible active SMS guardian in the same transaction as a *first* outcome of `NOT_PARTICIPATED`, `WEAK`, or `ZERO` (a scored exam record never notifies), keyed `activity:{activityRecordId}:{guardianId}` and holding `activity_record_id` with `attendance_record_id` null (the `notification_outbox_source_check` enforces the pair); a correction creates no row (ADR-076). Same-status resubmission uses a deterministic key scoped to school, attendance record, guardian, and resulting status. School Admins configure attendance event triggers in school settings. For the MVP, prefer concrete source foreign keys for attendance notifications over a generic polymorphic reference. Unique `(schoolId, idempotencyKey)`.
 
+**Phase 8 (Task 8.3 implemented, ADR-080/082/084).** Two nullable columns carry the delivery lifecycle: `claimed_at` (set at claim, cleared on the result; a row `PROCESSING` past a 5-minute lease is recovered) and `cancel_reason` (`CONSENT_WITHDRAWN`, `GUARDIAN_INACTIVE`, `EXPIRED`, `SOURCE_WITHDRAWN`). The five statuses are unchanged: `CANCELLED` plus a reason replaces `SKIPPED`/`EXPIRED` enum values, and `FAILED` means the retry ceiling (5 attempts, `[1,2,4,8]`-minute backoff) was exhausted. `attempt_count` is incremented at claim, so a crashed attempt is still spent. Checks hold the claim mark to `PROCESSING` and the reason to `CANCELLED`. `notification_outbox_due_idx (status, next_attempt_at)` replaces the school-leading pending index because claiming is a cross-tenant maintenance read. There is no stored expiry column: validity is derived at claim time from the source's business date and `schools.timezone`, so existing rows needed no backfill (migration `0032_phase8_outbox_processing`).
+
 ### `notification_logs`
 
-Reference outbox item and school. Store provider name, provider message ID, attempt status, response metadata, error category, and timestamps. Keep logs append-only.
+Read by `/notifications` and `/notifications/[id]` for one notification's attempt history, always under the reader's school id; the visibility layer adds no columns and stores nothing. Reference outbox item and school. Store provider name, provider message ID, attempt status, response metadata, error category, and timestamps. Keep logs append-only.
+
+**Phase 8.4 (implemented, ADR-086).** One row per provider call, with `attempt_number` copied from the outbox counter at claim and `unique (schoolId, notificationOutboxId, attemptNumber)` so history cannot duplicate or reorder. `status` uses the existing attempt enum (`SENT`, `RETRYABLE`, `PERMANENT`). No message body and no phone number are stored. A cancellation writes no attempt record, because no provider was called. `notification_outbox.resend_of_id` is a same-school self reference `(schoolId, id)` naming the original a manual re-send repeats, capped at two children per root. `audit_logs.actor_user_id` is nullable and paired with `system_actor` by a check: a person or a named process, never both.
 
 ### `audit_logs`
 

@@ -29,7 +29,7 @@ import { nationalIdWithChecksum } from "@/features/students/student-rules";
 
 import { createClassActivityForContext, setActivityNotificationEnabledForContext, setClassActivityArchivedForContext } from "./services";
 import { recordActivityOutcomesForContext, removeActivityOutcomeForContext } from "./outcome-services";
-import { isNotifiableActivityOutcome } from "./notification-policy";
+import { isDefaultNotifiableActivityOutcome } from "./notification-policy";
 
 config({ path: ".env.local" });
 
@@ -79,8 +79,15 @@ async function buildNotificationSchool(options: { notifyOnActivity?: boolean } =
   await db.insert(schoolSettings).values({
     schoolId: school.id,
     notifyOnActivity: options.notifyOnActivity ?? false,
+    // Turning the group switch on also enables the three categories, matching what the
+    // legacy single-switch service does. The strict modes are the Phase 7 defaults, so
+    // these fixtures reproduce the behaviour they were written against.
+    notifyGroupWork: options.notifyOnActivity ?? false,
+    notifyClassroomExam: options.notifyOnActivity ?? false,
+    notifyClassroomHomework: options.notifyOnActivity ?? false,
     // Attendance triggers are on in every fixture, so any attendance row appearing from an
     // activity write would be a leak rather than a default.
+    notifyOnAttendance: true,
     notifyOnPresent: true,
     notifyOnAbsent: true,
     notifyOnLate: true,
@@ -242,7 +249,7 @@ describe.skipIf(!canRun)("persisted Phase 7 activity notifications", () => {
           records: [{ enrollmentId: fixture.enrollmentId, outcome }],
         });
         expect(await outboxForActivity(fixture, activity.id)).toHaveLength(0);
-        expect(isNotifiableActivityOutcome(outcome)).toBe(false);
+        expect(isDefaultNotifiableActivityOutcome(outcome)).toBe(false);
       }
     });
 

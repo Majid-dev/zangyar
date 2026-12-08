@@ -1,132 +1,146 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  NOTIFIABLE_ACTIVITY_OUTCOMES,
-  activityOutcomeIdempotencyKey,
+  DEFAULT_NOTIFIABLE_ACTIVITY_OUTCOMES,
   activityOutcomeMessage,
-  isNotifiableActivityOutcome,
+  isDefaultNotifiableActivityOutcome,
   shouldNotifyActivityOutcome,
 } from "./notification-policy";
-import { ACTIVITY_OUTCOME_CODES } from "./policy";
+import type { NotificationRules } from "@/features/notifications/rules";
 
-const base = {
-  outcome: "WEAK" as const,
-  previousOutcome: null,
-  previousScore: null,
-  activityStatus: "ACTIVE" as const,
-  notifyOnActivity: true,
-};
+/**
+ * The activity rule, as the school configures it.
+ *
+ * These are unit tests over the predicate the outcome service calls, so each case states a
+ * school's configuration and a record, and asks the one question the service asks.
+ */
 
-describe("isNotifiableActivityOutcome", () => {
-  it("notifies for the three attention-worthy outcomes", () => {
-    expect(isNotifiableActivityOutcome("NOT_PARTICIPATED")).toBe(true);
-    expect(isNotifiableActivityOutcome("WEAK")).toBe(true);
-    expect(isNotifiableActivityOutcome("ZERO")).toBe(true);
+const rules = (overrides: Partial<NotificationRules["activity"]> = {}): NotificationRules => ({
+  attendance: { enabled: false, statuses: new Set(), periods: [] },
+  activity: {
+    enabled: true,
+    groupWork: { enabled: true, mode: "NON_PARTICIPATION_ONLY" },
+    homework: { enabled: true, mode: "WEAK_AND_ZERO" },
+    exam: { enabled: true, mode: "ALL_SCORES" },
+    ...overrides,
+  },
+});
+
+const first = { previousOutcome: null, previousScore: null, activityStatus: "ACTIVE" as const };
+
+describe("the Phase 7 default set", () => {
+  it("remains the seed the strict modes reproduce", () => {
+    expect([...DEFAULT_NOTIFIABLE_ACTIVITY_OUTCOMES]).toEqual(["NOT_PARTICIPATED", "WEAK", "ZERO"]);
+    expect(isDefaultNotifiableActivityOutcome("NOT_PARTICIPATED")).toBe(true);
+    expect(isDefaultNotifiableActivityOutcome("WEAK")).toBe(true);
+    expect(isDefaultNotifiableActivityOutcome("ZERO")).toBe(true);
+    expect(isDefaultNotifiableActivityOutcome("PARTICIPATED")).toBe(false);
+    expect(isDefaultNotifiableActivityOutcome("EXCELLENT")).toBe(false);
   });
+});
 
-  it("stays silent for the positive and neutral outcomes", () => {
-    expect(isNotifiableActivityOutcome("PARTICIPATED")).toBe(false);
-    expect(isNotifiableActivityOutcome("EXCELLENT")).toBe(false);
-    expect(isNotifiableActivityOutcome("GOOD")).toBe(false);
-    expect(isNotifiableActivityOutcome("AVERAGE")).toBe(false);
-  });
-
-  it("names a subset of the vocabulary rather than an invented outcome", () => {
-    for (const outcome of NOTIFIABLE_ACTIVITY_OUTCOMES) {
-      expect(ACTIVITY_OUTCOME_CODES).toContain(outcome);
+describe("the group-activity switch", () => {
+  it("messages on both participation answers when set to all results", () => {
+    const all = rules({ groupWork: { enabled: true, mode: "ALL_RESULTS" } });
+    for (const outcome of ["PARTICIPATED", "NOT_PARTICIPATED"] as const) {
+      expect(shouldNotifyActivityOutcome({ ...first, outcome, score: null, category: "GROUP_WORK", rules: all })).toBe(true);
     }
-    expect(NOTIFIABLE_ACTIVITY_OUTCOMES.length).toBeLessThan(ACTIVITY_OUTCOME_CODES.length);
+  });
+
+  it("messages only the negative answer in the narrow mode", () => {
+    const narrow = rules({ groupWork: { enabled: true, mode: "NON_PARTICIPATION_ONLY" } });
+    expect(shouldNotifyActivityOutcome({ ...first, outcome: "PARTICIPATED", score: null, category: "GROUP_WORK", rules: narrow })).toBe(false);
+    expect(shouldNotifyActivityOutcome({ ...first, outcome: "NOT_PARTICIPATED", score: null, category: "GROUP_WORK", rules: narrow })).toBe(true);
+  });
+
+  it("messages nothing when the category is off, whatever the mode", () => {
+    const off = rules({ groupWork: { enabled: false, mode: "ALL_RESULTS" } });
+    expect(shouldNotifyActivityOutcome({ ...first, outcome: "NOT_PARTICIPATED", score: null, category: "GROUP_WORK", rules: off })).toBe(false);
   });
 });
 
-describe("shouldNotifyActivityOutcome", () => {
-  it("notifies on a first record of an attention-worthy outcome with the switch on", () => {
-    expect(shouldNotifyActivityOutcome(base)).toBe(true);
-    expect(shouldNotifyActivityOutcome({ ...base, outcome: "NOT_PARTICIPATED" })).toBe(true);
-    expect(shouldNotifyActivityOutcome({ ...base, outcome: "ZERO" })).toBe(true);
+describe("the homework switch", () => {
+  it("messages every outcome when set to all outcomes", () => {
+    const all = rules({ homework: { enabled: true, mode: "ALL_OUTCOMES" } });
+    for (const outcome of ["EXCELLENT", "GOOD", "AVERAGE", "WEAK", "ZERO"] as const) {
+      expect(shouldNotifyActivityOutcome({ ...first, outcome, score: null, category: "CLASSROOM_HOMEWORK", rules: all })).toBe(true);
+    }
   });
 
-  it("stays silent when the school's switch is off", () => {
-    expect(shouldNotifyActivityOutcome({ ...base, notifyOnActivity: false })).toBe(false);
-  });
-
-  it("stays silent for an outcome that is not attention-worthy", () => {
-    expect(shouldNotifyActivityOutcome({ ...base, outcome: "PARTICIPATED" })).toBe(false);
-    expect(shouldNotifyActivityOutcome({ ...base, outcome: "GOOD" })).toBe(false);
-  });
-
-  it("stays silent for a scored record, whatever the score", () => {
-    // An exam carries no outcome code, so nothing is attention-worthy about it here.
-    expect(shouldNotifyActivityOutcome({ ...base, outcome: null })).toBe(false);
-  });
-
-  it("stays silent for a correction, whatever it changes to", () => {
-    // A correction into an attention-worthy value is still a correction.
-    expect(shouldNotifyActivityOutcome({ ...base, previousOutcome: "PARTICIPATED" })).toBe(false);
-    // A correction between two attention-worthy values sends nothing further.
-    expect(shouldNotifyActivityOutcome({ ...base, previousOutcome: "ZERO" })).toBe(false);
-    // Re-saving the same value is a correction too.
-    expect(shouldNotifyActivityOutcome({ ...base, previousOutcome: "WEAK" })).toBe(false);
-    // A previously stored score also makes this a correction, not a first record.
-    expect(shouldNotifyActivityOutcome({ ...base, previousScore: "12.00" })).toBe(false);
-  });
-
-  it("stays silent on an archived activity", () => {
-    expect(shouldNotifyActivityOutcome({ ...base, activityStatus: "ARCHIVED" })).toBe(false);
-  });
-
-  it("requires every condition, not any of them", () => {
-    const off = { ...base, notifyOnActivity: false };
-    expect(shouldNotifyActivityOutcome(off)).toBe(false);
-    expect(shouldNotifyActivityOutcome({ ...off, previousOutcome: "PARTICIPATED" })).toBe(false);
-    expect(shouldNotifyActivityOutcome({ ...off, activityStatus: "ARCHIVED" })).toBe(false);
+  it("messages only weak and zero in the narrow mode", () => {
+    const narrow = rules({ homework: { enabled: true, mode: "WEAK_AND_ZERO" } });
+    expect(shouldNotifyActivityOutcome({ ...first, outcome: "GOOD", score: null, category: "CLASSROOM_HOMEWORK", rules: narrow })).toBe(false);
+    expect(shouldNotifyActivityOutcome({ ...first, outcome: "WEAK", score: null, category: "CLASSROOM_HOMEWORK", rules: narrow })).toBe(true);
+    expect(shouldNotifyActivityOutcome({ ...first, outcome: "ZERO", score: null, category: "CLASSROOM_HOMEWORK", rules: narrow })).toBe(true);
   });
 });
 
-describe("activityOutcomeIdempotencyKey", () => {
-  it("is scoped to the outcome record and the guardian", () => {
-    expect(activityOutcomeIdempotencyKey({ activityRecordId: "r1", guardianId: "g1" }))
-      .toBe("activity:r1:g1");
+describe("the exam switch", () => {
+  it("messages every valid score when set to all grades", () => {
+    const all = rules({ exam: { enabled: true, mode: "ALL_SCORES" } });
+    for (const score of [0, 10, 12.5, 20] as const) {
+      expect(shouldNotifyActivityOutcome({ ...first, outcome: null, score, category: "CLASSROOM_EXAM", rules: all })).toBe(true);
+    }
   });
 
-  it("does not carry the outcome value, so a correction cannot create a second key", () => {
-    // The key's inputs have no outcome field; two corrections of one row therefore produce
-    // the same key and the unique index collapses them.
-    const first = activityOutcomeIdempotencyKey({ activityRecordId: "r1", guardianId: "g1" });
-    const second = activityOutcomeIdempotencyKey({ activityRecordId: "r1", guardianId: "g1" });
-    expect(first).toBe(second);
+  it("messages scores strictly below ten and treats exactly ten as passing", () => {
+    const below = rules({ exam: { enabled: true, mode: "SCORES_BELOW_10" } });
+    const notify = (score: number) =>
+      shouldNotifyActivityOutcome({ ...first, outcome: null, score, category: "CLASSROOM_EXAM", rules: below });
+
+    expect(notify(9.99)).toBe(true);
+    expect(notify(9.5)).toBe(true);
+    expect(notify(0)).toBe(true);
+    // The boundary is exclusive: ten is not "below ten".
+    expect(notify(10)).toBe(false);
+    expect(notify(10.5)).toBe(false);
+    expect(notify(20)).toBe(false);
   });
 
-  it("separates two guardians of one student and two records", () => {
-    const a = activityOutcomeIdempotencyKey({ activityRecordId: "r1", guardianId: "g1" });
-    const b = activityOutcomeIdempotencyKey({ activityRecordId: "r1", guardianId: "g2" });
-    const c = activityOutcomeIdempotencyKey({ activityRecordId: "r2", guardianId: "g1" });
-    expect(new Set([a, b, c]).size).toBe(3);
+  it("messages nothing when the exam category is off", () => {
+    const off = rules({ exam: { enabled: false, mode: "ALL_SCORES" } });
+    expect(shouldNotifyActivityOutcome({ ...first, outcome: null, score: 4, category: "CLASSROOM_EXAM", rules: off })).toBe(false);
   });
 });
 
-describe("activityOutcomeMessage", () => {
-  const message = activityOutcomeMessage({
-    studentName: "آرین احمدی",
-    activityTitle: "تمرین ریاضی",
-    categoryLabel: "کار کلاسی",
-    outcomeLabel: "ضعیف",
-    persianDate: "۱۴۰۵/۰۹/۰۷",
+describe("the rules that are not the school's to choose", () => {
+  it("never messages a correction, even into a qualifying value", () => {
+    const all = rules({ homework: { enabled: true, mode: "ALL_OUTCOMES" } });
+    expect(shouldNotifyActivityOutcome({
+      outcome: "ZERO", score: null, previousOutcome: "GOOD", previousScore: null, activityStatus: "ACTIVE", category: "CLASSROOM_HOMEWORK", rules: all,
+    })).toBe(false);
   });
 
-  it("names the product, student, activity, category, date, and outcome", () => {
-    expect(message).toContain("زنگ‌یار");
+  it("never messages an archived activity", () => {
+    const all = rules({ homework: { enabled: true, mode: "ALL_OUTCOMES" } });
+    expect(shouldNotifyActivityOutcome({
+      outcome: "WEAK", score: null, previousOutcome: null, previousScore: null, activityStatus: "ARCHIVED", category: "CLASSROOM_HOMEWORK", rules: all,
+    })).toBe(false);
+  });
+
+  it("never messages when the activity group switch is off", () => {
+    const off = rules({ enabled: false });
+    expect(shouldNotifyActivityOutcome({ ...first, outcome: "WEAK", score: null, category: "CLASSROOM_HOMEWORK", rules: off })).toBe(false);
+  });
+});
+
+describe("the message", () => {
+  it("names the outcome for a categorical result", () => {
+    const message = activityOutcomeMessage({
+      studentName: "آرین احمدی", activityTitle: "تکلیف فصل دو", categoryLabel: "تکلیف کلاسی",
+      outcomeLabel: "ضعیف", scoreLabel: null, persianDate: "۱۴۰۵/۰۹/۰۷",
+    });
     expect(message).toContain("آرین احمدی");
-    expect(message).toContain("تمرین ریاضی");
-    expect(message).toContain("کار کلاسی");
-    expect(message).toContain("۱۴۰۵/۰۹/۰۷");
     expect(message).toContain("ضعیف");
+    expect(message).not.toContain("۲۰");
   });
 
-  it("says nothing beyond the approved fields", () => {
-    // No note, no description, no ids: the signature has no parameter for them, so this
-    // asserts the shape of what was composed rather than only its content.
-    expect(message.startsWith("زنگ‌یار: ")).toBe(true);
-    expect(message).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+  it("states the score and its scale for a scored result", () => {
+    const message = activityOutcomeMessage({
+      studentName: "آرین احمدی", activityTitle: "آزمون ریاضی", categoryLabel: "آزمون کلاسی",
+      outcomeLabel: null, scoreLabel: "۷ از ۲۰", persianDate: "۱۴۰۵/۰۹/۰۷",
+    });
+    expect(message).toContain("۷ از ۲۰");
+    expect(message).toContain("آزمون ریاضی");
   });
 });

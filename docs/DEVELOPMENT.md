@@ -131,6 +131,84 @@ exists, so a missing or failing SMS provider cannot affect an outcome save — t
 already committed. The four attendance notification flags are separate, are read only by
 attendance submission, and are not touched by anything on this path.
 
+### Planned delivery setup (Phase 8)
+
+Phase 8 is partly built; the approved plan is `docs/PHASE8_NOTIFICATIONS.md`. The SMS provider
+seam (Task 8.2) and the outbox processor (Task 8.3) exist. School-level notification rules,
+attempt history in `notification_logs`, and manual re-send do not.
+
+**SMS provider configuration**
+
+- `SMS_PROVIDER=mock` (the default outside production) selects the mock provider. It sends
+  nothing, opens no socket, and logs
+  `[sms:mock] outcome=accept mobile=0912***567 notification=<id> key=<key> length=<n>` — a masked
+  number and no message body.
+- `SMS_MOCK_OUTCOME=accept|transient|permanent` fixes what the mock answers, so a retry test is
+  deterministic. Default `accept`.
+- `SMS_PROVIDER=none` returns no provider. A production deployment starts with this when
+  nothing is configured.
+- `SMS_PROVIDER=mock` with `NODE_ENV=production` is refused at startup: `getEnv()` throws
+  `SmsConfigurationError` (`MOCK_PROVIDER_IN_PRODUCTION`). There is no override, because a
+  provider that reports success while sending nothing must never run in production.
+
+A real Iranian gateway is added by implementing `SmsProvider` in `src/lib/sms/providers/`,
+adding its name to the `SmsProviderName` union, and constructing it in `selectSmsProvider` — no
+change to anything that queues, claims, or records a message.
+
+**Processing**
+
+The processor is an interval started from `src/instrumentation.ts`. Watch `corepack pnpm dev` for:
+
+```text
+[notifications] processor started; interval 60s
+[notifications] claimed 3
+[notifications] sent <id> via mock
+[notifications] retry <id> in 1m (attempt 1/5)
+[notifications] cancelled <id>: CONSENT_WITHDRAWN
+```
+
+- `NOTIFICATION_PROCESSOR=off` disables the interval; `inline` forces it on. It is off under
+  Vitest so tests drive `processNotifications()` directly.
+- `NOTIFICATION_PROCESS_INTERVAL_SECONDS` changes the interval (default 60).
+- With no provider configured, a tick logs `no SMS provider configured; notifications remain
+  pending` and touches nothing — rows stay `PENDING` and no attempt is spent. Health reporting
+  for that state is Task 8.4.
+
+One tick can also be run without the server:
+
+```bash
+DOTENV_CONFIG_PATH=.env.local corepack pnpm tsx -r dotenv/config --conditions=react-server \
+  -e "import('./src/features/notifications/processing.ts').then(m=>m.processNotifications()).then(r=>{console.log(r);process.exit(0)})"
+```
+
+**Delivery history and re-send**
+
+Every provider call leaves a row in `notification_logs` (attempt number, provider, outcome,
+sanitized error category), and expiry, consent withdrawal, and terminal failures leave an
+`audit_logs` event attributed to `notification_processor`. A School Admin can request a re-send
+from the delivery list on `/notifications`: a confirmation dialog asks for a reason, a new linked
+row enters the queue, the original is untouched, and at most two re-sends are allowed per
+notification. An expired or still-queued original is refused. If a re-send is queued and the
+guardian then opts out, the next tick cancels it like any other message.
+
+**Notification rules**
+
+`/notifications` is where a School Admin decides what the school is told. Attendance: a group
+switch, the four status checkboxes, and a window of زنگ ۱ … زنگ ۱ و ۲ و ۳ و ۴. The message is
+decided when the register for the window's last lesson arrives and covers the whole window; a
+window longer than the day's lessons never closes, so nothing is sent. Activities: a group
+switch and, per category, a switch and one result rule. Changing any of it affects future
+events only — rows already in the queue keep their decision and text.
+
+**Where to look**
+
+`/notifications` is the School Admin's delivery screen: a filtered, paged list above the settings,
+and `/notifications/<id>` for one message's attempt history and audit events. «پذیرفته‌شده توسط
+سرویس» means the SMS gateway took the message; the product does not claim it reached a handset,
+and no screen says otherwise. Reading a page never claims a row or calls a provider.
+
+The persisted suites run against a throwaway database: `corepack pnpm test:integration:phase8`.
+
 ## Platform Admin in local development
 
 The demo seed deliberately creates no `platform_admins` row, so the demo account
