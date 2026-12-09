@@ -270,9 +270,10 @@ right shape.
 - `notify_on_attendance` is the group switch. With it off no attendance intent is written,
   whatever the status flags say. The four status flags are still stored, so turning the switch
   off and back on restores the selection.
-- `attendance_notification_periods` (1–4) is the cumulative window: lessons 1..N counted from
-  the first, never an arbitrary range. A column, not a table — the periods already exist in
-  `school_periods`, and the window is only a count of how many to judge together.
+- `attendance_notify_periods` (integer[]) is the set of cumulative windows that notify, by
+  length: `[1,3]` means «زنگ ۱» and «زنگ ۱ تا ۳», each closing on its own lesson. The offered
+  options are the school's own period count, read from `school_periods`; a window longer than
+  the school's last lesson is refused rather than stored. Independent, not a prefix.
 - **Evaluation is a day aggregate, decided when the register for lesson N arrives.** The
   service collects the student's records in lessons 1..N for the class on that date, keeps the
   ones whose status is selected, and — if there is at least one — writes one message naming

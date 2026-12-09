@@ -6,6 +6,8 @@ import { z } from "zod";
 import { writeAuditEvent } from "@/lib/audit";
 import { type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
+
+import { countSchoolPeriods } from "./settings-queries";
 import { schoolSettings } from "@/lib/db/schema";
 
 import { EXAM_MODES, GROUP_WORK_MODES, HOMEWORK_MODES } from "./rules";
@@ -45,7 +47,9 @@ export const attendanceNotificationSettingsSchema = z.object({
   // than silently dropped, so a hand-edited request fails loudly instead of saving a window
   // the administrator did not choose. A gap is tolerated because the form's bar cannot
   // produce one; the write below turns the set into the cumulative prefix it means.
-  attendancePeriods: z.array(z.coerce.number().int().min(1).max(4)).max(4),
+  // Bounded by the school's own period count, which the service enforces below; the schema's
+  // ceiling only stops an absurd payload before the tenant-aware check runs.
+  attendancePeriods: z.array(z.coerce.number().int().min(1).max(30)).max(30),
 });
 
 export const activityNotificationSettingsSchema = z.object({
@@ -61,21 +65,7 @@ export const activityNotificationSettingsSchema = z.object({
 export type AttendanceNotificationSettingsInput = z.infer<typeof attendanceNotificationSettingsSchema>;
 export type ActivityNotificationSettingsInput = z.infer<typeof activityNotificationSettingsSchema>;
 
-/**
- * The four window columns for a chosen set.
- *
- * Each option is a window that notifies *when it closes*, and the options are independent:
- * checking only "زنگ ۱ و ۲ و ۳" means one message, at the end of lesson three, not three
- * messages. The set is therefore stored exactly as chosen rather than expanded to a prefix.
- */
-function attendanceWindowColumns(periods: readonly number[]) {
-  return {
-    attendanceNotifyPeriod1: periods.includes(1),
-    attendanceNotifyPeriod2: periods.includes(2),
-    attendanceNotifyPeriod3: periods.includes(3),
-    attendanceNotifyPeriod4: periods.includes(4),
-  };
-}
+
 
 /** Saves the attendance card. Writes only attendance fields. */
 export async function saveAttendanceNotificationSettings(
@@ -87,13 +77,27 @@ export async function saveAttendanceNotificationSettings(
   const input = attendanceNotificationSettingsSchema.parse(rawInput);
   const statuses = new Set(input.attendanceStatuses);
 
+  // A window is "lessons 1..N", so N must be a lesson this school actually has. A shorter
+  // period list shrinks the options, and a selection made under the old list must not be
+  // saved as a window naming a bell that no longer exists — that would message a family
+  // about a lesson the school does not run. Refused, not silently trimmed: the form shows
+  // the current options, so a stale value means the payload came from somewhere else.
+  const periodCount = await countSchoolPeriods(context.schoolId);
+  const outOfRange = input.attendancePeriods.filter((lessons) => lessons > periodCount);
+  if (outOfRange.length > 0) {
+    throw new Error("بازه‌ی زنگی انتخاب شده از تعداد زنگ‌های مدرسه بیشتر است.");
+  }
+
   return writeSettings(context, {
     notifyOnAttendance: input.notifyOnAttendance,
     notifyOnPresent: statuses.has("PRESENT"),
     notifyOnAbsent: statuses.has("ABSENT"),
     notifyOnLate: statuses.has("LATE"),
     notifyOnExcused: statuses.has("EXCUSED"),
-    ...attendanceWindowColumns(input.attendancePeriods),
+    // Each option is a window that notifies *when it closes*, and they are independent:
+    // checking only "زنگ ۱ تا ۳" means one message, at the end of lesson three. Sorted on
+    // the way in so the column and the form agree on order without a second sort downstream.
+    attendanceNotifyPeriods: [...new Set(input.attendancePeriods)].sort((left, right) => left - right),
   }, options);
 }
 
@@ -128,6 +132,14 @@ export async function saveActivityNotificationSettings(
  * The attendance prefix is implied by the form (selecting window 3 sends 1, 2, and 3), so no
  * repair is needed here; the database check would refuse a gap that slipped through anyway.
  */
+/** Scalar equality, and element-wise equality for the period array. */
+function sameValue(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((value, index) => value === right[index]);
+  }
+  return left === right;
+}
+
 async function writeSettings(
   context: ActiveSchoolMembership,
   next: Partial<typeof schoolSettings.$inferInsert>,
@@ -142,8 +154,11 @@ async function writeSettings(
       .where(eq(schoolSettings.schoolId, context.schoolId))
       .returning();
 
+    // Compared by value, not by reference: the window set is an array, and two arrays holding
+    // the same numbers are never `===`. A schema call always builds a fresh array, so a
+    // reference check reported every save as a change and filled the audit trail with no-ops.
     const changed = Object.entries(next)
-      .filter(([key, value]) => (before as Record<string, unknown> | undefined)?.[key] !== value)
+      .filter(([key, value]) => !sameValue((before as Record<string, unknown> | undefined)?.[key], value))
       .map(([key]) => key);
 
     if (changed.length > 0) {

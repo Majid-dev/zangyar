@@ -239,15 +239,11 @@ export const schoolSettings = pgTable("school_settings", {
   // about; this says whether to notify at all, and it is read by the same service that
   // reads them, so turning it off stops the intents without erasing the chosen statuses.
   notifyOnAttendance: boolean("notify_on_attendance").default(false).notNull(),
-  // Which cumulative windows notify, as one flag per window rather than a single count.
-  // A school may want a message for the first lesson *and* a summary at the end of the
-  // fourth, so the window is a set: `period_2` means "lessons 1 and 2", and a set of
-  // windows is one flag each because each is independently on or off. Stored as five
-  // booleans rather than an array so the database can hold "at least one" as a check.
-  attendanceNotifyPeriod1: boolean("attendance_notify_period_1").default(true).notNull(),
-  attendanceNotifyPeriod2: boolean("attendance_notify_period_2").default(false).notNull(),
-  attendanceNotifyPeriod3: boolean("attendance_notify_period_3").default(false).notNull(),
-  attendanceNotifyPeriod4: boolean("attendance_notify_period_4").default(false).notNull(),
+  // The cumulative windows that notify, by length: `[1, 3]` means "زنگ ۱" and "زنگ ۱ تا ۳"
+  // both message, at the end of lesson one and lesson three. An array rather than one flag
+  // per window, because the number of windows is the school's period count — which the
+  // setting must follow — and a fixed set of columns could only ever express four.
+  attendanceNotifyPeriods: integer("attendance_notify_periods").array().default(sql`'{1}'`).notNull(),
   // How long after a period ends its attendance may still be submitted. Zero
   // means "until the period ends"; the value is a school-wide policy, not a
   // per-shift one, because the deadline is a reporting rule rather than a
@@ -283,11 +279,13 @@ export const schoolSettings = pgTable("school_settings", {
   // fourth, which is "زنگ ۱" and "زنگ ۱ و ۲ و ۳ و ۴" both checked. They are therefore not a
   // prefix — checking only a longer window means one message, at that lesson.
   // At least one window while the group switch is on: a switch that enables nothing would
-  // silently do nothing, which is the one combination worth refusing.
+  // silently do nothing, which is the one combination worth refusing. Every stored window is
+  // a positive lesson count, so a hand-edited zero or negative cannot linger.
   check("school_settings_attendance_notification_window_check", sql`(
-    not ${table.notifyOnAttendance}
-    or ${table.attendanceNotifyPeriod1} or ${table.attendanceNotifyPeriod2}
-    or ${table.attendanceNotifyPeriod3} or ${table.attendanceNotifyPeriod4}
+    not ${table.notifyOnAttendance} or cardinality(${table.attendanceNotifyPeriods}) > 0
+  )`),
+  check("school_settings_attendance_notification_positive_check", sql`(
+    ${table.attendanceNotifyPeriods} <@ array[1,2,3,4,5,6,7,8,9,10,11,12]::integer[]
   )`),
   check("school_settings_group_work_notification_mode_check", sql`${table.groupWorkNotificationMode} in ('ALL_RESULTS', 'NON_PARTICIPATION_ONLY')`),
   check("school_settings_exam_notification_mode_check", sql`${table.examNotificationMode} in ('ALL_SCORES', 'SCORES_BELOW_10')`),

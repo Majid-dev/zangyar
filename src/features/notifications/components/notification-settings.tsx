@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { Panel } from "@/components/ui/panel";
@@ -12,20 +13,28 @@ import {
 } from "@/features/notifications/settings-actions";
 import {
   ATTENDANCE_NOTIFICATION_PERIOD_LABELS,
-  ATTENDANCE_NOTIFICATION_PERIOD_OPTIONS,
   ATTENDANCE_STATUS_LABELS,
   EXAM_MODE_LABELS,
   GROUP_WORK_MODE_LABELS,
   HOMEWORK_MODE_LABELS,
-  type AttendanceNotificationPeriod,
   type AttendanceStatus,
   type ExamMode,
   type GroupWorkMode,
   type HomeworkMode,
 } from "@/features/notifications/rules";
 
+/** The confirmed state a save returns for the attendance card. */
+type AttendanceSaved = { enabled: boolean; statuses: AttendanceStatus[]; periods: number[]; periodCount: number };
+/** The confirmed state a save returns for the activity card. */
+type ActivitySaved = {
+  enabled: boolean;
+  groupWork: { enabled: boolean; mode: GroupWorkMode };
+  exam: { enabled: boolean; mode: ExamMode };
+  homework: { enabled: boolean; mode: HomeworkMode };
+};
+
 type Settings = {
-  attendance: { enabled: boolean; statuses: readonly AttendanceStatus[]; periods: readonly AttendanceNotificationPeriod[] };
+  attendance: { enabled: boolean; statuses: readonly AttendanceStatus[]; periods: readonly number[]; periodCount: number };
   activity: {
     enabled: boolean;
     groupWork: { enabled: boolean; mode: GroupWorkMode };
@@ -88,17 +97,49 @@ function StatusChips({ selected, disabled }: { selected: readonly AttendanceStat
  * data deletion.
  */
 export function NotificationSettingsForm({ settings }: { settings: Settings }) {
+  const router = useRouter();
   const [attendanceOn, setAttendanceOn] = useState(settings.attendance.enabled);
   const [activityOn, setActivityOn] = useState(settings.activity.enabled);
   const [groupWorkOn, setGroupWorkOn] = useState(settings.activity.groupWork.enabled);
   const [examOn, setExamOn] = useState(settings.activity.exam.enabled);
   const [homeworkOn, setHomeworkOn] = useState(settings.activity.homework.enabled);
   const [periods, setPeriods] = useState<number[]>([...settings.attendance.periods]);
+  // The cumulative windows offered are exactly this school's lessons, counted from the
+  // first. A three-period school gets three options; nothing is hardcoded, and a period
+  // list that later grows or shrinks changes the choices with it.
+  const periodOptions = Array.from({ length: settings.attendance.periodCount }, (_, index) => index + 1);
   // Each mode is its own state. A radio without a handler renders as inert — the browser
   // moves the dot and React re-renders it back — so these must be controlled to be usable.
   const [groupWorkMode, setGroupWorkMode] = useState<GroupWorkMode>(settings.activity.groupWork.mode);
   const [examMode, setExamMode] = useState<ExamMode>(settings.activity.exam.mode);
   const [homeworkMode, setHomeworkMode] = useState<HomeworkMode>(settings.activity.homework.mode);
+
+  /**
+   * The server's confirmed state, applied to this card's controls.
+   *
+   * Called from `onSuccess`, which runs only for a successful save — a rejected save returns
+   * no data, so the administrator's edits stay on screen beside the error. Only this card is
+   * reseeded; the other card's state is untouched, which is what keeps an unsaved edit there
+   * alive across a save of this one.
+   */
+  function reseedAttendance(data: AttendanceSaved) {
+    setAttendanceOn(data.enabled);
+    setPeriods([...data.periods]);
+    // The status checkboxes are uncontrolled, so their defaultChecked would not follow a
+    // state change; refresh the server-rendered props instead. The switch and the windows
+    // are controlled and update from the state above immediately.
+    router.refresh();
+  }
+
+  function reseedActivity(data: ActivitySaved) {
+    setActivityOn(data.enabled);
+    setGroupWorkOn(data.groupWork.enabled);
+    setExamOn(data.exam.enabled);
+    setHomeworkOn(data.homework.enabled);
+    setGroupWorkMode(data.groupWork.mode);
+    setExamMode(data.exam.mode);
+    setHomeworkMode(data.homework.mode);
+  }
 
   return (
     <div className="grid gap-6">
@@ -108,7 +149,11 @@ export function NotificationSettingsForm({ settings }: { settings: Settings }) {
           <p className="mt-1 max-w-prose text-sm leading-6 text-muted">کدام رویدادهای حضور و غیاب برای خانواده‌ها پیامک بسازند.</p>
         </div>
       <Panel>
-        <ActionForm action={saveAttendanceNotificationSettingsAction} className="grid gap-6">
+        <ActionForm
+          action={saveAttendanceNotificationSettingsAction}
+          className="grid gap-6"
+          onSuccess={(data) => reseedAttendance(data as AttendanceSaved)}
+        >
           <SwitchField
             name="notifyOnAttendance"
             label="ارسال اطلاع‌رسانی حضور و غیاب"
@@ -129,7 +174,7 @@ export function NotificationSettingsForm({ settings }: { settings: Settings }) {
               value={periods}
               onChange={setPeriods}
               disabled={!attendanceOn}
-              options={ATTENDANCE_NOTIFICATION_PERIOD_OPTIONS}
+              options={periodOptions}
               labels={ATTENDANCE_NOTIFICATION_PERIOD_LABELS}
             />
             <p className="max-w-prose text-xs leading-6 text-muted">
@@ -154,7 +199,11 @@ export function NotificationSettingsForm({ settings }: { settings: Settings }) {
           </p>
         </div>
       <Panel>
-        <ActionForm action={saveActivityNotificationSettingsAction} className="grid gap-6">
+        <ActionForm
+          action={saveActivityNotificationSettingsAction}
+          className="grid gap-6"
+          onSuccess={(data) => reseedActivity(data as ActivitySaved)}
+        >
           <SwitchField
             name="notifyOnActivity"
             label="ارسال اطلاع‌رسانی فعالیت‌ها"

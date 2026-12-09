@@ -1,13 +1,12 @@
 import "server-only";
 
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
-import { schoolSettings } from "@/lib/db/schema";
+import { schoolPeriods, schoolSettings } from "@/lib/db/schema";
 
 import {
   NO_NOTIFICATION_RULES,
-  type AttendanceNotificationPeriod,
   type AttendanceStatus,
   type ExamMode,
   type GroupWorkMode,
@@ -42,14 +41,8 @@ export async function readNotificationRules(schoolId: string, db: Reader = getDb
     attendance: {
       enabled: row.notifyOnAttendance,
       statuses,
-      // Stored as five booleans so the database can enforce the prefix; read back as the
-      // set the predicates and the form both want.
-      periods: [
-        ...(row.attendanceNotifyPeriod1 ? [1 as const] : []),
-        ...(row.attendanceNotifyPeriod2 ? [2 as const] : []),
-        ...(row.attendanceNotifyPeriod3 ? [3 as const] : []),
-        ...(row.attendanceNotifyPeriod4 ? [4 as const] : []),
-      ],
+      // The saved set, sorted so the predicates and the form read it the same way.
+      periods: [...(row.attendanceNotifyPeriods ?? [])].sort((left, right) => left - right),
     },
     activity: {
       enabled: row.notifyOnActivity,
@@ -65,7 +58,13 @@ export type NotificationSettingsView = {
   attendance: {
     enabled: boolean;
     statuses: AttendanceStatus[];
-    periods: readonly AttendanceNotificationPeriod[];
+    periods: readonly number[];
+    /**
+     * How many periods this school has configured. The windows are cumulative over the
+     * first N lessons, so the options *are* the period list — a school with three bells
+     * must not be offered a window ending at four.
+     */
+    periodCount: number;
   };
   activity: {
     enabled: boolean;
@@ -82,7 +81,26 @@ export async function getNotificationSettingsForContext(context: { schoolId: str
       enabled: rules.attendance.enabled,
       statuses: [...rules.attendance.statuses],
       periods: rules.attendance.periods,
+      periodCount: await countSchoolPeriods(context.schoolId),
     },
     activity: rules.activity,
   };
+}
+
+/**
+ * The number of periods this school has configured.
+ *
+ * Read from `school_periods`, which is the school's own timetable configuration — the same
+ * list the attendance register uses — rather than a second setting that could disagree with
+ * it. Scoped by school id, so one tenant's count can never shape another's form.
+ *
+ * A period's ordinal also bounds its count: a gap in the ordinals would make "زنگ ۱ تا N" name
+ * a lesson that does not exist, so the highest ordinal wins.
+ */
+export async function countSchoolPeriods(schoolId: string): Promise<number> {
+  const rows = await getDb().select({ ordinal: schoolPeriods.ordinal }).from(schoolPeriods)
+    .where(eq(schoolPeriods.schoolId, schoolId))
+    .orderBy(asc(schoolPeriods.ordinal));
+  if (rows.length === 0) return 0;
+  return Math.max(...rows.map((row) => row.ordinal));
 }

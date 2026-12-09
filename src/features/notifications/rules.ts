@@ -78,8 +78,11 @@ export type NotificationRules = {
     enabled: boolean;
     /** Statuses that qualify. Empty means "enabled but nothing selected", which notifies nobody. */
     statuses: ReadonlySet<AttendanceStatus>;
-    /** Which cumulative windows notify. Always a prefix: window 3 implies 1 and 2. */
-    periods: readonly AttendanceNotificationPeriod[];
+    /**
+   * Which cumulative windows notify, by lesson count. The options are the school's own
+   * periods, so the set can be any length; independent, not a prefix.
+   */
+    periods: readonly number[];
   };
   activity: {
     enabled: boolean;
@@ -103,7 +106,7 @@ export const NO_NOTIFICATION_RULES: NotificationRules = {
 
 /** Whether a given cumulative window is enabled, by its lesson count. */
 export function windowEnabled(rules: NotificationRules, lessons: number): boolean {
-  return rules.attendance.periods.includes(lessons as AttendanceNotificationPeriod);
+  return rules.attendance.periods.includes(lessons);
 }
 
 /**

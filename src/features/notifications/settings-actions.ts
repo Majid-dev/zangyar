@@ -13,6 +13,7 @@ import {
   saveActivityNotificationSettings,
   saveAttendanceNotificationSettings,
 } from "./settings-services";
+import { getNotificationSettingsForContext, type NotificationSettingsView } from "./settings-queries";
 
 /**
  * The two settings cards' save actions.
@@ -33,7 +34,7 @@ function requestMetadata(requestHeaders: Headers) {
   };
 }
 
-export async function saveAttendanceNotificationSettingsAction(_previous: unknown, formData: FormData): Promise<ActionResult<{ ok: true }>> {
+export async function saveAttendanceNotificationSettingsAction(_previous: unknown, formData: FormData): Promise<ActionResult<NotificationSettingsView["attendance"]>> {
   return executeAction(async () => {
     const context = await requireSchoolRole({ headers: await headers(), roles: ["SCHOOL_ADMIN"] });
     const requestHeaders = await headers();
@@ -45,11 +46,15 @@ export async function saveAttendanceNotificationSettingsAction(_previous: unknow
 
     await saveAttendanceNotificationSettings(context, input, requestMetadata(requestHeaders));
     revalidatePath("/notifications");
-    return { ok: true } as const;
+    // The confirmed state, read back after the write. The form re-seeds from this, so the
+    // page shows what the database holds without a reload — and a rejected save returns no
+    // data at all, leaving the administrator's edits on screen.
+    const saved = await getNotificationSettingsForContext(context);
+    return saved.attendance;
   }, "تنظیم‌های اطلاع‌رسانی حضور و غیاب ذخیره شد.");
 }
 
-export async function saveActivityNotificationSettingsAction(_previous: unknown, formData: FormData): Promise<ActionResult<{ ok: true }>> {
+export async function saveActivityNotificationSettingsAction(_previous: unknown, formData: FormData): Promise<ActionResult<NotificationSettingsView["activity"]>> {
   return executeAction(async () => {
     const context = await requireSchoolRole({ headers: await headers(), roles: ["SCHOOL_ADMIN"] });
     const requestHeaders = await headers();
@@ -65,6 +70,7 @@ export async function saveActivityNotificationSettingsAction(_previous: unknown,
 
     await saveActivityNotificationSettings(context, input, requestMetadata(requestHeaders));
     revalidatePath("/notifications");
-    return { ok: true } as const;
+    const saved = await getNotificationSettingsForContext(context);
+    return saved.activity;
   }, "تنظیم‌های اطلاع‌رسانی فعالیت‌های کلاسی ذخیره شد.");
 }

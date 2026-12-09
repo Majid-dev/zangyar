@@ -29,7 +29,7 @@ import { nationalIdWithChecksum } from "@/features/students/student-rules";
 import { submitAttendanceForContext } from "@/features/attendance/services";
 import { createClassActivityForContext } from "@/features/activities/services";
 import { recordActivityOutcomesForContext } from "@/features/activities/outcome-services";
-import { readNotificationRules } from "./settings-queries";
+import { getNotificationSettingsForContext, readNotificationRules } from "./settings-queries";
 import { saveActivityNotificationSettings, saveAttendanceNotificationSettings } from "./settings-services";
 
 config({ path: ".env.local" });
@@ -245,13 +245,12 @@ describe.skipIf(!canRun)("school notification rules", () => {
         notifyOnLate: true,
         notifyOnPresent: false,
         // The chosen window survives the switch being off.
-        attendanceNotifyPeriod2: true,
-        attendanceNotifyPeriod3: false,
+        attendanceNotifyPeriods: [2],
       });
 
       // And turning it back on reuses them without rewriting.
       const on = await configure(fixture, { notifyOnAttendance: true, attendanceStatuses: ["ABSENT", "LATE"], attendancePeriods: 2 });
-      expect(on).toMatchObject({ notifyOnAttendance: true, notifyOnAbsent: true, notifyOnLate: true, attendanceNotifyPeriod2: true });
+      expect(on).toMatchObject({ notifyOnAttendance: true, notifyOnAbsent: true, notifyOnLate: true, attendanceNotifyPeriods: [2] });
     });
   });
 
@@ -444,6 +443,61 @@ describe.skipIf(!canRun)("school notification rules", () => {
     });
   });
 
+  describe("windows follow the school's period count", () => {
+    it("accepts a window up to the number of periods configured", async () => {
+      const fixture = await buildSchool(); // four periods
+      await configure(fixture, { notifyOnAttendance: true, attendanceStatuses: ["ABSENT"], attendancePeriods: 4 });
+      const [row] = await fixture.db.select().from(schoolSettings).where(eq(schoolSettings.schoolId, fixture.school.id));
+      expect(row.attendanceNotifyPeriods).toEqual([4]);
+    });
+
+    it("refuses a window naming a lesson the school does not have", async () => {
+      const fixture = await buildSchool(); // four periods
+      await expect(saveAttendanceNotificationSettings(fixture.adminContext, {
+        notifyOnAttendance: true, attendanceStatuses: ["ABSENT"], attendancePeriods: [5],
+      })).rejects.toThrow(/بیشتر/);
+    });
+
+    it("counts the school's own periods, not another school's", async () => {
+      const fewer = await buildSchool();
+      const more = await buildSchool();
+      // Give the second school a fifth period.
+      await more.db.insert(schoolPeriods).values({ schoolId: more.school.id, ordinal: 5, startTime: "12:30:00", endTime: "13:15:00" });
+
+      expect((await getNotificationSettingsForContext(fewer.adminContext)).attendance.periodCount).toBe(4);
+      expect((await getNotificationSettingsForContext(more.adminContext)).attendance.periodCount).toBe(5);
+
+      // Five is valid for the school that has five lessons, and not for the one that has four.
+      await expect(saveAttendanceNotificationSettings(more.adminContext, {
+        notifyOnAttendance: true, attendanceStatuses: ["ABSENT"], attendancePeriods: [5],
+      })).resolves.toBeTruthy();
+      await expect(saveAttendanceNotificationSettings(fewer.adminContext, {
+        notifyOnAttendance: true, attendanceStatuses: ["ABSENT"], attendancePeriods: [5],
+      })).rejects.toThrow(/بیشتر/);
+    });
+  });
+
+  describe("saves return the confirmed state", () => {
+    it("returns the saved attendance card, so the form can re-seed without a reload", async () => {
+      const fixture = await buildSchool();
+      await saveAttendanceNotificationSettings(fixture.adminContext, {
+        notifyOnAttendance: true, attendanceStatuses: ["ABSENT", "LATE"], attendancePeriods: [1, 3],
+      });
+      const view = await getNotificationSettingsForContext(fixture.adminContext);
+      // What the action returns is this read; asserting it here proves the value is the
+      // persisted one rather than the submitted one.
+      expect(view.attendance).toMatchObject({ enabled: true, periods: [1, 3], periodCount: 4 });
+      expect([...view.attendance.statuses].sort()).toEqual(["ABSENT", "LATE"]);
+    });
+
+    it("returns the saved activity card", async () => {
+      const fixture = await buildSchool();
+      await configure(fixture, { notifyOnActivity: true, notifyClassroomExam: true, examMode: "SCORES_BELOW_10" });
+      const view = await getNotificationSettingsForContext(fixture.adminContext);
+      expect(view.activity.exam).toEqual({ enabled: true, mode: "SCORES_BELOW_10" });
+    });
+  });
+
   describe("two cards, independent saves", () => {
     it("saving one card leaves the other card's row untouched", async () => {
       const fixture = await buildSchool();
@@ -458,7 +512,7 @@ describe.skipIf(!canRun)("school notification rules", () => {
 
       const after = (await fixture.db.select().from(schoolSettings).where(eq(schoolSettings.schoolId, fixture.school.id)).limit(1))[0];
       // Attendance moved...
-      expect(after).toMatchObject({ notifyOnAttendance: false, notifyOnLate: true, attendanceNotifyPeriod2: true });
+      expect(after).toMatchObject({ notifyOnAttendance: false, notifyOnLate: true, attendanceNotifyPeriods: [1, 2] });
       // ...and every activity field is exactly what the other card had written.
       expect(after.notifyOnActivity).toBe(before.notifyOnActivity);
       expect(after.notifyGroupWork).toBe(before.notifyGroupWork);
@@ -483,9 +537,7 @@ describe.skipIf(!canRun)("school notification rules", () => {
         notifyOnAttendance: before.notifyOnAttendance,
         notifyOnAbsent: before.notifyOnAbsent,
         notifyOnLate: before.notifyOnLate,
-        attendanceNotifyPeriod1: before.attendanceNotifyPeriod1,
-        attendanceNotifyPeriod2: before.attendanceNotifyPeriod2,
-        attendanceNotifyPeriod3: before.attendanceNotifyPeriod3,
+        attendanceNotifyPeriods: before.attendanceNotifyPeriods,
       });
     });
 
@@ -497,7 +549,7 @@ describe.skipIf(!canRun)("school notification rules", () => {
       });
       const [row] = await fixture.db.select().from(schoolSettings).where(eq(schoolSettings.schoolId, fixture.school.id));
       // Only the third window is chosen, so only it notifies — at the end of lesson three.
-      expect(row).toMatchObject({ attendanceNotifyPeriod1: false, attendanceNotifyPeriod2: false, attendanceNotifyPeriod3: true, attendanceNotifyPeriod4: false });
+      expect(row.attendanceNotifyPeriods).toEqual([3]);
     });
   });
 
@@ -529,7 +581,7 @@ describe.skipIf(!canRun)("school notification rules", () => {
       ));
       expect(event).toMatchObject({ actorUserId: fixture.adminContext.userId, actorMembershipId: fixture.adminContext.membershipId });
       const metadata = event.metadata as { changed: string[] };
-      expect(metadata.changed).toEqual(expect.arrayContaining(["notifyOnAttendance", "notifyOnAbsent", "attendanceNotifyPeriod2"]));
+      expect(metadata.changed).toEqual(expect.arrayContaining(["notifyOnAttendance", "notifyOnAbsent", "attendanceNotifyPeriods"]));
     });
 
     it("writes no audit event when a save changes nothing", async () => {

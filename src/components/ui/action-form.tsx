@@ -19,7 +19,7 @@ export function ActionFieldErrorsProvider({ fieldErrors, children }: { fieldErro
   return <FieldErrorsContext.Provider value={fieldErrors}>{children}</FieldErrorsContext.Provider>;
 }
 
-export function ActionForm({ action, children, className, onChange, onSuccess }: { action: FormAction; children: React.ReactNode; className?: string; onChange?: React.FormEventHandler<HTMLFormElement>; onSuccess?: () => void }) {
+export function ActionForm({ action, children, className, onChange, onSuccess }: { action: FormAction; children: React.ReactNode; className?: string; onChange?: React.FormEventHandler<HTMLFormElement>; onSuccess?: (data: unknown) => void }) {
   const [state, formAction] = useActionState(action, null);
   const fieldErrors = state && !state.ok ? state.fieldErrors : undefined;
   const onSuccessRef = useRef(onSuccess);
@@ -29,9 +29,11 @@ export function ActionForm({ action, children, className, onChange, onSuccess }:
   }, [onSuccess]);
 
   // Notify once per successful result object, so a caller can clear a "dirty"
-  // flag after the server confirms the change.
+  // flag after the server confirms the change. The confirmed data is passed through: a
+  // form whose save returns the saved record can re-seed its own controls from it instead
+  // of showing stale values until the next navigation.
   useEffect(() => {
-    if (state?.ok) onSuccessRef.current?.();
+    if (state?.ok) onSuccessRef.current?.(state.data);
   }, [state]);
 
   return (

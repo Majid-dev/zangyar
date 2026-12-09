@@ -260,6 +260,13 @@
       "when": 1797200000030,
       "tag": "0036_phase8_independent_windows",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797200000031,
+      "tag": "0037_phase8_dynamic_attendance_windows",
+      "breakpoints": true
     }
   ]
 }
