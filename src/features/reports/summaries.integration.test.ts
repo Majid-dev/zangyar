@@ -293,6 +293,24 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom and student summaries", ()
     expect(summary).toBeNull();
   });
 
+  it("refuses the exported count helpers a classroom the reader may not see", async () => {
+    // These are exported, so they must carry the same proof as the summary rather than
+    // trusting a caller to have done it: a foreign class and an unreached class both count
+    // nothing, and the teacher who does teach it still gets a figure.
+    const other = await buildSummarySchool();
+    const range = { academicYearId: fixture.year.id, start: RANGE.start, endExclusive: RANGE.endExclusive };
+
+    expect(await countClassroomActivities(fixture.adminContext, { classroomId: other.classA.id, ...range }))
+      .toMatchObject({ activityCount: 0, outcomeCount: 0 });
+    expect(await countClassroomActivities(fixture.teacherBContext, { classroomId: fixture.classA.id, ...range }))
+      .toMatchObject({ activityCount: 0, outcomeCount: 0 });
+    expect(await countEffectiveEnrollments(fixture.adminContext, other.classA.id, "2026-12-04")).toBe(0);
+    expect(await countEffectiveEnrollments(fixture.teacherBContext, fixture.classA.id, "2026-12-04")).toBe(0);
+
+    // The owning reader's figure is unchanged by the proof.
+    expect(await countEffectiveEnrollments(fixture.teacherAContext, fixture.classA.id, "2026-12-04")).toBeGreaterThan(0);
+  });
+
   it("builds a student summary across both of the student's enrollments", async () => {
     const summary = await buildStudentSummary(fixture.adminContext, {
       studentId: fixture.studentId, year: fixture.year, start: RANGE.start, endExclusive: "2027-01-22",

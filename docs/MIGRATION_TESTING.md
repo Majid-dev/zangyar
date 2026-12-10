@@ -35,6 +35,30 @@ Run `corepack pnpm test:integration:phase6`.
 
 This command creates an isolated ephemeral database, applies migrations, runs persisted attendance tests, then drops the temporary database. It verifies per-period session and record persistence (a class registers each period once a date, and a split period is one register rather than two), school notification policy evaluation, eligible guardian filtering, recipient/policy snapshots naming the lesson, pending outbox intent, same-status idempotency, the school's submission window, refusal of a non-operating weekday, refusal of a date whose weekday the period is not scheduled on, refusal of a period from another school, that a split period alternates its responsible teacher week by week from the academic year's start date and refuses the other teacher in a week that is not theirs, and that alternating responsibility leaves each teacher's assigned hours unchanged. It also verifies that a rotating school's submission deadline is measured from the period's end time in the shift the date falls in — the afternoon schedule in an afternoon week, the morning schedule in a morning one. SMS delivery, retries, and provider logs are covered by the Phase 8 suite below.
 
+## Phase 9.3 authorization sweep
+
+Phase 9.3 audited the reports, classroom-activity, and notification routes and services without
+adding a suite of its own; its regression cases were added to the suites that already own each
+feature, because a second harness for the same tables would drift from the first.
+
+- `test:integration:phase8` (`reliability.integration.test.ts`) — a re-send is refused for a
+  suspended and for an archived school, and the refusal queues no row and writes no
+  `NOTIFICATION_RESENT` audit event. 92 cases in the suite.
+- `test:integration:phase7` (`activities.integration.test.ts`) — the activity-notification switch
+  is refused for a suspended and for an archived school, and the refusal creates no settings row.
+  59 cases in the suite.
+- `test:integration:reports` (`summaries.integration.test.ts`) — the exported count helpers
+  (`countClassroomActivities`, `countEffectiveEnrollments`) return nothing for another school's
+  classroom and for a class the teacher does not teach, while the owning teacher's figure is
+  unchanged. 39 cases in the suite.
+
+What the sweep found already correct, and therefore tested nothing new for: every notification
+read is scoped by `(schoolId, id)` with every join carrying the school id; the activity list,
+detail, and write resolver all apply creator privacy and timetable access; no report query reads a
+school id from a URL or accepts a foreign tenant id as anything but an empty result. The one
+documentation defect it fixed was `ARCHITECTURE.md`'s claim that any teacher holding an hour may
+mark an activity and that a School Admin may correct any outcome — the code follows ADR-077/078,
+which allow neither.
 ## Phase 8 persisted integration tests
 
 Run `corepack pnpm test:integration:phase8`.

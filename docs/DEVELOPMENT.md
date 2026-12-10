@@ -216,6 +216,13 @@ and no screen says otherwise. Reading a page never claims a row or calls a provi
 
 The persisted suites run against a throwaway database: `corepack pnpm test:integration:phase8`.
 
+**Authorization regressions.** Phase 9.3's authorization sweep added its cases to the suites that
+own each feature rather than a separate harness: a refused re-send for a non-operational school
+(`test:integration:phase8`), a refused activity-notification switch for one
+(`test:integration:phase7`), and the exported report count helpers proving their own classroom
+(`test:integration:reports`). `docs/MIGRATION_TESTING.md` lists them under "Phase 9.3 authorization
+sweep".
+
 ## Platform Admin in local development
 
 The demo seed deliberately creates no `platform_admins` row, so the demo account

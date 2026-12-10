@@ -76,6 +76,24 @@ export async function countClassroomActivities(
   input: { classroomId: string; academicYearId: string; start: string; endExclusive: string },
   db: Db = getDb(),
 ): Promise<ClassroomActivitySummary> {
+  // The classroom is proven under the tenant and the reader's role before any count is
+  // taken, so this exported function cannot be a way around `buildClassroomSummary`'s own
+  // check if a future caller forgets it. A class another school owns, or a teacher does not
+  // teach, yields no rows at all rather than another tenant's figures.
+  const [owned] = await db.select({ id: classrooms.id }).from(classrooms)
+    .where(and(
+      eq(classrooms.id, input.classroomId),
+      eq(classrooms.schoolId, context.schoolId),
+      context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+    ))
+    .limit(1);
+  if (!owned) {
+    return {
+      activityCount: 0, archivedCount: 0, outcomeCount: 0, activitiesWithOutcomes: 0,
+      outcomesByValue: [], scoredCount: 0, scoreAverage: null,
+    };
+  }
+
   const activityConditions = and(
     eq(classActivities.schoolId, context.schoolId),
     eq(classActivities.classroomId, input.classroomId),
@@ -303,6 +321,17 @@ export async function countEffectiveEnrollments(
   businessDate: string,
   db: Db = getDb(),
 ) {
+  // Same proof as `countClassroomActivities`: the class must be this school's, and for a
+  // teacher one they hold an hour in.
+  const [owned] = await db.select({ id: classrooms.id }).from(classrooms)
+    .where(and(
+      eq(classrooms.id, classroomId),
+      eq(classrooms.schoolId, context.schoolId),
+      context.role === "TEACHER" ? teacherClassroomAccessCondition(context) : undefined,
+    ))
+    .limit(1);
+  if (!owned) return 0;
+
   const [row] = await db.select({ value: count() }).from(enrollments).where(and(
     eq(enrollments.schoolId, context.schoolId),
     eq(enrollments.classroomId, classroomId),

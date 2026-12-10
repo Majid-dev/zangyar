@@ -396,6 +396,21 @@ describe.skipIf(!canRun)("persisted Phase 7 classroom activities", () => {
     expect(after?.notifyOnLate).toBe(false);
     expect(after?.notifyOnExcused).toBe(false);
   });
+
+  it("refuses the notification switch for a suspended or archived school", async () => {
+    const fixture = await buildSchool();
+    // The same column is written by the settings page, which already refuses a
+    // non-operational school; this path must answer the same way or the rule depends on
+    // which form the administrator used.
+    for (const status of ["SUSPENDED", "ARCHIVED"] as const) {
+      await fixture.db.update(schools).set({ status }).where(eq(schools.id, fixture.school.id));
+      const held = { ...fixture.admin, school: { ...fixture.school, status } };
+
+      await expect(setActivityNotificationEnabledForContext(held, true)).rejects.toThrow("School is not operational.");
+      // No settings row is created by the refused write either.
+      expect(await fixture.db.select().from(schoolSettings).where(eq(schoolSettings.schoolId, fixture.school.id))).toHaveLength(0);
+    }
+  });
 });
 describe.skipIf(!canRun)("persisted Phase 7 activity outcomes", () => {
   let fixture: Awaited<ReturnType<typeof buildSchool>>;

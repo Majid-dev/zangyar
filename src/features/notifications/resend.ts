@@ -5,6 +5,7 @@ import { and, count, eq, isNull } from "drizzle-orm";
 import { writeAuditEvent } from "@/lib/audit";
 import { type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
+import { isOperationalSchool } from "@/features/schools/policy";
 import {
   activityRecords,
   attendanceRecords,
@@ -53,6 +54,11 @@ export async function resendNotificationForContext(
   options: { now?: Date } = {},
 ) {
   if (context.role !== "SCHOOL_ADMIN") throw new Error("Only a School Admin may re-send a notification.");
+  // A re-send is a new delivery decision, so a suspended or archived school may not make
+  // one. The message would only be held by the processor's school-status join anyway, and
+  // telling the administrator it was queued when it cannot be sent would be a lie about
+  // what is in the queue.
+  if (!isOperationalSchool(context.school.status)) throw new Error("School is not operational.");
   const input = resendNotificationSchema.parse(rawInput);
   const now = options.now ?? new Date();
 

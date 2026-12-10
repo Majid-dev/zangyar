@@ -210,9 +210,16 @@ The approved design, data model, lifecycle, and open decisions are in `docs/PHAS
 
 **Completed — 9.2 end-to-end testing (2026-12-10):** Playwright is a direct dev dependency with `playwright.config.ts` and `test:e2e`; one Chromium project, one worker, no retries. The suite runs against a throwaway `zangyar_e2e_*` database that the wrapper creates, migrates, seeds, and drops, and it refuses to start without a dedicated `E2E_DATABASE_URL` naming a local `e2e` database that is not the application's own. Ten tests cover five scenarios: authentication and the teacher/manager role boundary; a teacher recording today's register, asserted through the UI and the database; a correction that upserts the same session; a manager's correction carrying the office-edit tag; one qualifying absence writing exactly one `PENDING` intent that the delivery history shows; and an in-flight notification offering no re-send control and leaving the queue unchanged. No SMS is sent (`SMS_PROVIDER=none`, processor off). No schema change; no application behavior changed. Documented in `docs/DEVELOPMENT.md` and `docs/MIGRATION_TESTING.md`.
 
+**Completed — 9.3 tenant isolation and authorization sweep (2026-12-10):** audited every report query and route, the classroom-activity reads and writes, and the notification list, detail, settings, and re-send paths. Three confirmed gaps, all of the same shape — a role check without the school's operational status, or an exported helper trusting its caller's authorization — and each fixed at its service boundary:
+
+1. Manual re-send (`resend.ts`) refused only a teacher. A suspended or archived school could queue a re-send the processor would then hold, telling the administrator it was on its way. It now refuses a non-operational school before reading anything.
+2. The legacy activity-notification switch (`setActivityNotificationEnabledForContext`) carried a comment declaring suspended schools allowed, contradicting the settings page that writes the same column. The exception is removed; both paths now answer the same way.
+3. `countClassroomActivities` and `countEffectiveEnrollments` are exported and were reachable with any `classroomId`; only `buildClassroomSummary`'s prior check kept them honest. Both now prove the classroom under the tenant and the reader's role themselves.
+
+No cross-tenant data leak was found: every audited read is scoped by `context.schoolId`, every join carries it, notification detail and re-send resolve by `(schoolId, id)`, and activity list/detail/resolver all apply creator privacy plus timetable access. Reports are read-only and carry no operational gate, consistent with suspended schools staying readable. `ARCHITECTURE.md`'s claim that any teacher holding an hour may mark an activity and a School Admin may correct any outcome was stale against ADR-077/078 and is corrected. Regression cases: one in `reliability.integration.test.ts`, one in `activities.integration.test.ts`, one in `summaries.integration.test.ts`. No schema change.
+
 **Remaining in Phase 9:**
 
-- Expand tenant-isolation and authorization tests.
 - Add database constraint and transaction tests.
 - Review audit coverage and sensitive data access.
 - Validate timezone and Persian-calendar behavior.

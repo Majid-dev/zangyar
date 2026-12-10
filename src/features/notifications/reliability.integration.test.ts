@@ -470,6 +470,29 @@ describe.skipIf(!canRun)("notification reliability", () => {
       ).rejects.toThrow(/School Admin/);
     });
 
+    it("refuses a re-send for a suspended or archived school, without touching the queue", async () => {
+      for (const status of ["SUSPENDED", "ARCHIVED"] as const) {
+        const fixture = await buildSchool({ status });
+        // The fixture is built non-operational, so the row is held rather than sent. It is
+        // still a terminal enough row to re-send from, which is the point: the refusal must
+        // come from the school's status, not from the row's.
+        const row = await attendanceIntent(fixture);
+        await fixture.db.update(notificationOutbox).set({ status: "FAILED" }).where(eq(notificationOutbox.id, row.id));
+
+        const before = (await fixture.db.select().from(notificationOutbox).where(eq(notificationOutbox.schoolId, fixture.school.id))).length;
+        await expect(
+          resendNotificationForContext(fixture.adminContext, { notificationId: row.id, reason: "دوباره" }, { now: DUE }),
+        ).rejects.toThrow("School is not operational.");
+        const after = await fixture.db.select().from(notificationOutbox).where(eq(notificationOutbox.schoolId, fixture.school.id));
+        // Nothing was queued and no audit event was written for a refused request.
+        expect(after).toHaveLength(before);
+        expect(after.some((candidate) => candidate.resendOfId === row.id)).toBe(false);
+        expect(await fixture.db.select().from(auditLogs).where(and(
+          eq(auditLogs.schoolId, fixture.school.id), eq(auditLogs.action, "NOTIFICATION_RESENT"),
+        ))).toHaveLength(0);
+      }
+    });
+
     it("refuses once the original's delivery day has passed", async () => {
       const fixture = await buildSchool();
       const original = await aSentNotification(fixture);

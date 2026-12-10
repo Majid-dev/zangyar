@@ -336,9 +336,9 @@ export async function setClassActivityArchivedForContext(
  * independent — enabling activity notifications cannot turn an attendance status on, and
  * vice versa.
  *
- * Allowed for a School Admin of a suspended school, like the school's own profile: the
- * setting describes the school rather than adding an operational record, and the message
- * it governs is one the school will send when it runs again.
+ * Refused for a non-operational school, matching every other notification-settings write
+ * (`notifications/settings-services.ts`): the same column is written by both paths, so two
+ * answers would make the rule depend on which form the administrator happened to use.
  */
 export async function setActivityNotificationEnabled(options: {
   headers: Headers;
@@ -353,6 +353,7 @@ export async function setActivityNotificationEnabledForContext(
   rawEnabled: boolean,
 ) {
   if (context.role !== "SCHOOL_ADMIN") throw new Error("Only a School Admin may change notification settings.");
+  if (!isOperationalSchool(context.school.status)) throw new Error("School is not operational.");
   const enabled = Boolean(rawEnabled);
 
   return getDb().transaction(async (tx) => {
