@@ -225,6 +225,41 @@
       "when": 1797200000025,
       "tag": "0031_phase7_activity_lesson",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797200000026,
+      "tag": "0032_phase8_outbox_processing",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797200000027,
+      "tag": "0033_phase8_attempt_logs_resend",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797200000028,
+      "tag": "0034_phase8_school_notification_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797200000029,
+      "tag": "0035_phase8_attendance_windows",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797200000030,
+      "tag": "0036_phase8_independent_windows",
+      "breakpoints": true
     }
   ]
 }

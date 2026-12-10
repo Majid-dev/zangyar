@@ -115,10 +115,15 @@ A school-owned contact record associated with one or more students. A guardian m
 
 - Allow School Admins to configure which attendance events trigger SMS from the admin panel.
 - Store notification policy per school; the initial policy controls attendance statuses such as `PRESENT`, `ABSENT`, `LATE`, and `EXCUSED`.
+- Let each school choose which event types notify — attendance, classroom activities, both, or neither — via a group switch per type.
+- For attendance: which statuses (present, absent, late, excused) qualify, and a cumulative window of one to four lessons counted from the first; one message per student per day naming the qualifying lessons.
+- For activities: an independent switch per category, and per category one result rule — all participation results or non-participation only; all exam grades or grades strictly below ten; all homework outcomes or weak and zero.
+- Never apply a notification rule across school boundaries.
 - Create notification outbox records transactionally with the source domain event and the policy decision in effect at submission time.
 - Deliver SMS asynchronously through an abstract provider interface.
 - Use a Mock SMS Provider during development and testing.
 - Record attempts, provider responses, retry state, and delivery history.
+- Let a School Admin search the school's notification history, open one notification's attempt history, and request a manual re-send within a fixed limit, without ever claiming handset delivery from a provider acceptance.
 - Prevent duplicate delivery with an idempotency key.
 
 ### Reports and audit
@@ -222,6 +227,7 @@ A school-owned contact record associated with one or more students. A guardian m
 
 The following items are intentionally deferred and do not block the initial schema:
 
-- Whether activity outcomes should later gain per-outcome or per-category notification settings; the initial policy is one school-wide switch with a fixed alerting outcome set (ADR-076).
-- Formal guardian-consent workflow and detailed regulatory retention requirements.
+- Whether activity outcomes should later gain per-outcome or per-category notification settings; the initial policy is one school-wide switch with a fixed alerting outcome set (ADR-076). **Phase 8 design supersedes this with per-category, per-outcome rules (ADR-083); pending implementation.**
+- Formal guardian-consent workflow and detailed regulatory retention requirements. Phase 8 retains notification rows, phone numbers, and message text indefinitely and defers cleanup (ADR-085 note, `docs/PHASE8_NOTIFICATIONS.md` §11).
 - Whether the attendance correction policy should later add a finalization or historical correction window.
+- The "homework below 10" notification example has no numeric basis in this domain — homework is a five-point quality code and only an exam carries a 0–20 score. The Phase 8 plan recommends toggles for `WEAK`/`ZERO` and a numeric threshold only for exams.

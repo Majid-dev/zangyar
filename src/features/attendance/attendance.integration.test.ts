@@ -85,7 +85,13 @@ describe.skipIf(!canRun)("persisted Phase 6 attendance", () => {
     await db.insert(studentGuardians).values({ schoolId: school.id, studentId: student.id, guardianId: guardian.id, relationshipType: "مادر", receivesSms: true });
     // A 30-minute window after each period, so the deadline is exercised rather
     // than left at the same instant the period ends.
-    await db.insert(schoolSettings).values({ schoolId: school.id, notifyOnPresent: true, attendanceSubmissionMinutes: 30, shiftType: "MORNING" });
+    // Attendance notifications are on, with PRESENT selected, so the day-level intent the
+    // register queues is exercised. The group switch is separate from the status flags:
+    // turning it on is what makes the statuses mean anything.
+    await db.insert(schoolSettings).values({
+      schoolId: school.id, notifyOnAttendance: true, notifyOnPresent: true,
+      attendanceSubmissionMinutes: 30, shiftType: "MORNING",
+    });
     const [subject] = await db.insert(subjects).values({ schoolId: school.id, code: "MATH", name: "ریاضی" }).returning();
 
     // Saturday through Wednesday, the school's operating week.

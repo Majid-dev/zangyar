@@ -155,6 +155,9 @@ export async function recordActivityOutcomesForContext(
           await queueActivityOutcomeNotification(tx, context, {
             activityRecordId: savedRecord.id,
             outcome: (savedRecord.outcome as ActivityOutcome | null) ?? null,
+            // The score travels with the outcome: an exam carries only this, and the
+            // school's "all grades" or "below ten" rule is judged on it.
+            score: savedRecord.score ?? null,
             previousOutcome: null,
             previousScore: null,
             activity,

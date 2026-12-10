@@ -9,7 +9,6 @@ import {
   enrollments,
   guardians,
   notificationOutbox,
-  schoolSettings,
   studentGuardians,
   students,
 } from "@/lib/db/schema";
@@ -22,6 +21,8 @@ import {
   activityOutcomeMessage,
   shouldNotifyActivityOutcome,
 } from "./notification-policy";
+import { readNotificationRules } from "@/features/notifications/settings-queries";
+import { toPersianDigits } from "@/lib/jalali";
 
 type NotificationTransaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
@@ -50,23 +51,26 @@ export async function queueActivityOutcomeNotification(
   input: {
     activityRecordId: string;
     outcome: ActivityOutcome | null;
+    score: string | null;
     previousOutcome: ActivityOutcome | null;
     previousScore: string | null;
     activity: typeof classActivities.$inferSelect;
     studentName: string;
   },
 ) {
-  const [settings] = await tx.select({ notifyOnActivity: schoolSettings.notifyOnActivity })
-    .from(schoolSettings)
-    .where(eq(schoolSettings.schoolId, context.schoolId))
-    .limit(1);
+  // The school's rules, read inside the caller's transaction so a settings save that lands
+  // mid-request cannot split the difference between the switch and the mode.
+  const rules = await readNotificationRules(context.schoolId, tx);
 
   if (!shouldNotifyActivityOutcome({
     outcome: input.outcome,
+    // Numeric columns come back as strings from the driver; the rule compares a number.
+    score: input.score === null ? null : Number(input.score),
     previousOutcome: input.previousOutcome,
     previousScore: input.previousScore,
     activityStatus: input.activity.status,
-    notifyOnActivity: settings?.notifyOnActivity ?? false,
+    category: input.activity.category as ActivityCategory,
+    rules,
   })) {
     return;
   }
@@ -78,9 +82,10 @@ export async function queueActivityOutcomeNotification(
     studentName: input.studentName,
     activityTitle: input.activity.title,
     categoryLabel: ACTIVITY_CATEGORY_LABELS[input.activity.category as ActivityCategory] ?? input.activity.category,
-    // Reachable only for an outcome, because a scored record never notifies; the guard in
-    // `shouldNotifyActivityOutcome` is what makes this non-null rather than a cast.
-    outcomeLabel: ACTIVITY_OUTCOME_LABELS[input.outcome!],
+    // Exactly one of the two is present, by the category's shape: a participation or
+    // quality row carries a code and no score, a scored row the reverse.
+    outcomeLabel: input.outcome ? ACTIVITY_OUTCOME_LABELS[input.outcome] : null,
+    scoreLabel: input.score === null ? null : `${toPersianDigits(Number(input.score).toString())} از ۲۰`,
     persianDate: formatPersianDateShort(input.activity.activityDate),
   });
 
