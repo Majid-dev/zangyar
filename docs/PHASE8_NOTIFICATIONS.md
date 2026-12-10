@@ -377,9 +377,11 @@ emits `SCHOOL_NOTIFICATION_POLICY_UPDATED` with the changed section in metadata.
   `timezone` via `schoolLocalDateTimeToInstant`, never the server clock. That is why Phase 6/7 rows
   needed no backfill and a timezone correction applies to pending rows.
 - Provider unconfigured: nothing is claimed, so there is no retry churn and `attempt_count` does not
-  move. Observability: one log line per tick, and `GET /api/health` reports
-  `sms: "ok" | "unconfigured"` from the same `selectSmsProvider()` call the processor makes — presence
-  of a provider only, never a name, credential, message, or recipient.
+  move. Observability: one `tick_completed` line per tick carrying the counts and duration, and
+  `GET /api/health` reports notification readiness — processor enabled/disabled, provider
+  configured/unconfigured, queue depth, and `idle`/`draining`/`stalled`/`unknown` — from the same
+  `selectSmsProvider()` call the processor makes. Presence only: never a provider name, credential,
+  message, or recipient. Phase 9.6 added the structured shape; `docs/OPERATIONS.md` is how to read it.
 
 ## 8. Manual re-send (Task 8.6)
 
@@ -478,8 +480,8 @@ Persisted suites total 91 cases via `test:integration:phase8` (18 + 23 + 13 + 37
 unit cases in `policy.test.ts`, `attendance-period-label.test.ts`, and `src/lib/sms/` (22).
 
 **Remaining (extensions, not gaps):** a per-period attendance rule (a status per lesson rather than
-one cumulative window). The health signal for a deployment with no provider was closed in Phase 9.1:
-`GET /api/health` now reports `sms: "ok" | "unconfigured"`.
+one cumulative window). The health signal for a deployment with no provider was closed in Phase 9.1
+(and extended in 9.6 to report processor state and queue depth).
 
 Exit criteria unchanged: attendance submission stays independent of delivery, pending messages retry
 safely, and duplicates are prevented at the intent boundary.

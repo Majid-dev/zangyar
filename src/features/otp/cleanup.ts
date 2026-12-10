@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
 import { otpChallenges } from "@/lib/db/schema";
+import { logOtp } from "@/lib/logging";
 
 /**
  * Cleanup for spent one-time-code challenges.
@@ -57,7 +58,7 @@ export async function deleteSpentOtpChallenges(
   ).returning({ id: otpChallenges.id });
 
   if (deleted.length > 0) {
-    console.info(`[otp] removed ${deleted.length} spent challenge(s)`);
+    logOtp("info", "challenges_deleted", { deleted: deleted.length });
   }
 
   return { deleted: deleted.length };

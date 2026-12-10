@@ -193,8 +193,9 @@ an extension rather than a gap.
 
 **Phase 9.1 close-out (2026-12-09):** the attendance-window chips are labelled from the school's own
 period count instead of a fixed four-entry map (a fifth-period school rendered a blank option);
-`GET /api/health` reports `sms: "ok" | "unconfigured"` from the same provider selection the processor
-uses; and notification settings writes now refuse a suspended or archived school, with
+`GET /api/health` reports the provider state from the same selection the processor
+uses (extended in 9.6 to add processor state and queue depth); and notification settings writes now
+refuse a suspended or archived school, with
 `/notifications` showing a locked panel in place of the form. Persisted Phase 8 coverage is 91 cases
 via `test:integration:phase8` (18 processing, 23 reliability, 13 visibility, 37 rules).
 
@@ -204,9 +205,9 @@ The approved design, data model, lifecycle, and open decisions are in `docs/PHAS
 
 ## Phase 9 — Hardening and operational readiness
 
-**Status:** In progress (9.1 Phase 8 close-out and 9.2 end-to-end testing complete)
+**Status:** In progress (9.1–9.6 complete)
 
-**Completed — 9.1 close-out (2026-12-09):** attendance-window chips are labelled from the school's own period count rather than a fixed four-entry map, so a fifth-period school no longer renders a blank option; `GET /api/health` reports `sms: "ok" | "unconfigured"` from the provider selection; notification-settings writes refuse a suspended or archived school and `/notifications` renders a locked panel in its place. Verified with `typecheck`, `lint`, `test`, `db:check`, `build`, and `test:integration:phase8` (91 cases). No schema change.
+**Completed — 9.1 close-out (2026-12-09):** attendance-window chips are labelled from the school's own period count rather than a fixed four-entry map, so a fifth-period school no longer renders a blank option; `GET /api/health` reports the provider state (extended in 9.6); notification-settings writes refuse a suspended or archived school and `/notifications` renders a locked panel in its place. Verified with `typecheck`, `lint`, `test`, `db:check`, `build`, and `test:integration:phase8` (91 cases). No schema change.
 
 **Completed — 9.2 end-to-end testing (2026-12-10):** Playwright is a direct dev dependency with `playwright.config.ts` and `test:e2e`; one Chromium project, one worker, no retries. The suite runs against a throwaway `zangyar_e2e_*` database that the wrapper creates, migrates, seeds, and drops, and it refuses to start without a dedicated `E2E_DATABASE_URL` naming a local `e2e` database that is not the application's own. Ten tests cover five scenarios: authentication and the teacher/manager role boundary; a teacher recording today's register, asserted through the UI and the database; a correction that upserts the same session; a manager's correction carrying the office-edit tag; one qualifying absence writing exactly one `PENDING` intent that the delivery history shows; and an in-flight notification offering no re-send control and leaving the queue unchanged. No SMS is sent (`SMS_PROVIDER=none`, processor off). No schema change; no application behavior changed. Documented in `docs/DEVELOPMENT.md` and `docs/MIGRATION_TESTING.md`.
 
@@ -240,11 +241,22 @@ New command `test:integration:integrity` (30 cases), separate from `test:integra
 
 Coverage: 15 new cases in `retention.integration.test.ts` via `test:integration:integrity` (45 in that wrapper). No change to retry, expiry, re-send eligibility, or delivery semantics.
 
+**Completed — 9.6 production logging and operational documentation (2026-12-10):** delivery is now diagnosable from three places, without new infrastructure.
+
+*Logs.* `src/lib/logging.ts` formats one structured line per event: `[scope] event=<token> key=value …`. Every existing `console` call in the processor, scheduler, redaction batch, and OTP cleanup was converted. The gaps it closed: there was no tick-level aggregate at all, so "is the system working" required reading a scatter of per-row lines; no duration; no error category (a database failure and a provider rejection logged identically); and no redaction or cleanup outcome on the tick. `tick_completed` now carries every count plus `durationMs`, and a throw writes `tick_failed` with its `errorCode`. Per-row events remain, because following one stuck message is a real operator task — but they carry ids and categories, never content.
+
+*Health.* `GET /api/health` gained a `notifications` object beside the liveness fields: whether the processor is enabled, whether a provider is configured, and the queue's depth and state. `state` (`idle`, `draining`, `stalled`, `unknown`) is computed from row timestamps, so it describes the queue rather than the process that happened to answer. The probe counts at most 501 due rows through the existing index and reports `null` beyond it, so a large backlog does not make the endpoint expensive. It never calls a provider. Liveness and readiness stay separate: only a liveness failure returns 503.
+
+*Operations.* New `docs/OPERATIONS.md` — six diagnosis paths (backlog, provider outage, stopped processor, repeated failures, suspended schools, maintenance jobs), the log event catalogue, the safe actions and the forbidden ones, and the known limits. It states suspended-school behavior as intended rather than as a fault, and refuses to recommend editing rows.
+
+Also repaired a latent E2E seed bug found while verifying: the fixture's period window was `now-60m .. now+120m`, which crosses midnight when the suite runs after 22:00 Tehran, producing `start_time > end_time` and failing the schema's own check. The window is now clamped to the day. No production code involved.
+
+Coverage: 8 logging cases (`logging.test.ts`) and 8 health cases (`route.test.ts`).
+
 **Remaining in Phase 9:**
 
 - Review audit coverage and sensitive data access.
 - Validate timezone and Persian-calendar behavior.
-- Add production logging, error handling, and operational documentation.
 - Select and evaluate a real Iranian SMS provider only after requirements are confirmed.
 
 **Exit criteria:** MVP security, data-integrity, workflow, and operational checks are documented and passing.

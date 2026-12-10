@@ -161,20 +161,28 @@ change to anything that queues, claims, or records a message.
 The processor is an interval started from `src/instrumentation.ts`. Watch `corepack pnpm dev` for:
 
 ```text
-[notifications] processor started; interval 60s
-[notifications] claimed 3
-[notifications] sent <id> via mock
-[notifications] retry <id> in 1m (attempt 1/5)
-[notifications] cancelled <id>: CONSENT_WITHDRAWN
+[notifications] event=processor_started intervalSeconds=60
+[notifications] event=delivered notificationId=<id> provider=mock attempt=1
+[notifications] event=retry_scheduled notificationId=<id> attempt=1 maxAttempts=5 delayMinutes=1 errorCategory=timeout
+[notifications] event=cancelled notificationId=<id> reason=CONSENT_WITHDRAWN
+[notifications] event=tick_completed claimed=3 sent=3 retries=0 failed=0 cancelled=0 expired=0 recovered=0 providerUnavailable=false redacted=0 otpDeleted=0 durationMs=412
 ```
+
+Every line is `[scope] event=<token>` followed by `key=value` fields, so `grep 'event=tick_completed'`
+finds one kind of fact regardless of wording. `src/lib/logging.ts` formats them and is the single
+place to change the shape. No line carries a phone number, a message body, an OTP code, a
+credential, or a provider payload.
 
 - `NOTIFICATION_PROCESSOR=off` disables the interval; `inline` forces it on. It is off under
   Vitest so tests drive `processNotifications()` directly.
 - `NOTIFICATION_PROCESS_INTERVAL_SECONDS` changes the interval (default 60).
-- With no provider configured, a tick logs `no SMS provider configured; notifications remain
-  pending` and touches nothing — rows stay `PENDING` and no attempt is spent.
-  `GET /api/health` reports `sms: "ok" | "unconfigured"` from the same provider selection the
-  processor uses (provider presence only — no name, credential, message, or recipient).
+- With no provider configured, a tick logs `event=tick_skipped_no_provider` and touches nothing —
+  rows stay `PENDING` and no attempt is spent.
+
+`GET /api/health` reports liveness (`status`, `database`) and notification readiness
+(`notifications.processor`, `.provider`, `.pending`, `.oldestPendingAt`, `.state`) as separate
+fields, because the second can be degraded while the first is fine. `docs/OPERATIONS.md` explains
+how to read them and what to check next.
 
 One tick can also be run without the server:
 

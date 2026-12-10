@@ -16,6 +16,7 @@ import {
   studentGuardians,
 } from "@/lib/db/schema";
 import { SYSTEM_ACTORS, writeAuditEvent } from "@/lib/audit";
+import { logNotifications } from "@/lib/logging";
 import { selectSmsProvider } from "@/lib/sms";
 import type { SmsProvider } from "@/lib/sms";
 
@@ -126,7 +127,7 @@ export async function processNotifications(
   const provider = options.provider === undefined ? selectSmsProvider() : options.provider;
   if (!provider) {
     summary.providerUnavailable = true;
-    console.warn("[notifications] no SMS provider configured; notifications remain pending");
+    logNotifications("warn", "tick_skipped_no_provider");
     return summary;
   }
 
@@ -135,9 +136,6 @@ export async function processNotifications(
 
   const claimed = await claimDueNotifications(now, batchSize, scope);
   summary.claimed = claimed.length;
-  if (claimed.length > 0) {
-    console.info(`[notifications] claimed ${claimed.length}`);
-  }
 
   for (const item of claimed) {
     const outcome = await processOne(item, provider, now);
@@ -225,7 +223,7 @@ async function expireNotifications(now: Date, schoolId?: string) {
     return rows.length;
   });
 
-  console.info(`[notifications] expired ${updated}`);
+  if (updated > 0) logNotifications("info", "expired", { count: updated });
   return updated;
 }
 
@@ -253,7 +251,7 @@ async function recoverAbandonedClaims(now: Date, schoolId?: string) {
   )).returning({ id: notificationOutbox.id });
 
   if (recovered.length > 0) {
-    console.warn(`[notifications] recovered ${recovered.length} abandoned claim(s)`);
+    logNotifications("warn", "claims_recovered", { count: recovered.length });
   }
   return recovered.length;
 }
@@ -444,21 +442,33 @@ async function processOne(
   if (!applied) {
     // The lease was recovered while the provider was answering: this attempt's answer is
     // stale by construction, and overwriting the newer attempt's row would lose its state.
-    console.warn(`[notifications] stale result for ${row.id}; another worker owns it now`);
+    logNotifications("warn", "stale_result_ignored", { notificationId: row.id });
     return { kind: "unclaimed", notificationId: row.id };
   }
 
   if (outcome.ok) {
-    console.info(`[notifications] sent ${row.id} via ${outcome.providerName}`);
+    logNotifications("info", "delivered", { notificationId: row.id, provider: outcome.providerName, attempt });
     return { kind: "sent", notificationId: row.id };
   }
 
   if (willRetry) {
-    console.info(`[notifications] retry ${row.id} in ${retryDelayMinutes(attempt)}m (attempt ${attempt}/${MAX_NOTIFICATION_ATTEMPTS})`);
+    // The banner line names only the category and the attempt; the notification id is here
+    // because a single row stuck retrying is exactly what an operator follows.
+    logNotifications("warn", "retry_scheduled", {
+      notificationId: row.id,
+      attempt,
+      maxAttempts: MAX_NOTIFICATION_ATTEMPTS,
+      delayMinutes: retryDelayMinutes(attempt) ?? undefined,
+      errorCategory: outcome.errorCategory,
+    });
     return { kind: "retry", notificationId: row.id, attempt, nextAttemptAt };
   }
 
-  console.error(`[notifications] failed ${row.id} after ${attempt} attempt(s): ${outcome.errorCategory}`);
+  logNotifications("error", "permanently_failed", {
+    notificationId: row.id,
+    attempt,
+    errorCategory: outcome.errorCategory,
+  });
   return { kind: "failed", notificationId: row.id, attempt };
 }
 
@@ -508,7 +518,7 @@ async function cancel(
     return { kind: "unclaimed", notificationId: item.row.id };
   }
 
-  console.info(`[notifications] cancelled ${item.row.id}: ${reason}`);
+  logNotifications("info", "cancelled", { notificationId: item.row.id, reason });
   return { kind: "cancelled", notificationId: item.row.id, reason };
 }
 

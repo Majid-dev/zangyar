@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
 import { notificationOutbox } from "@/lib/db/schema";
+import { logNotifications } from "@/lib/logging";
 
 import {
   NOTIFICATION_CONTENT_RETENTION_DAYS,
@@ -93,7 +94,7 @@ export async function redactExpiredNotificationContent(
   });
 
   if (updated.length > 0) {
-    console.info(`[notifications] redacted content of ${updated.length} notification(s)`);
+    logNotifications("info", "redaction_batch", { redacted: updated.length });
   }
 
   return { redacted: updated.length };

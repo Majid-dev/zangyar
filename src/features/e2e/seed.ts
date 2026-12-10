@@ -111,6 +111,45 @@ function schoolClock(date: Date, offsetMinutes: number) {
   return `${read("hour")}:${read("minute")}:${read("second")}`;
 }
 
+/** The wall clock as minutes since midnight, so a window can be clamped before it is formatted. */
+function schoolMinutes(date: Date, offsetMinutes: number) {
+  const [hours, minutes] = schoolClock(date, offsetMinutes).split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+/**
+ * The register's time window, clamped to a single day.
+ *
+ * A period must satisfy `start_time < end_time` — the schema says so — so a run late enough in
+ * the evening cannot use "an hour ago to two hours ahead": at 22:31 Tehran that would be
+ * `21:31` to `00:31`, which is a valid wall clock and an invalid interval. The window is
+ * therefore anchored to end at the latest minute of the day and slid back far enough to contain
+ * the current time, which keeps the register open and the constraint satisfied at any hour.
+ * `shortcut: a register opened after 23:00 is only minutes long; the tests need it open, not
+ * realistic, so this is acceptable until a scenario depends on the window's length.`
+ */
+function periodWindow(now: Date) {
+  const startOffset = -60;
+  const endOffset = 120;
+  const endMinute = schoolMinutes(now, endOffset);
+  // `schoolMinutes` reads the wall clock, which wraps at midnight, so a `00:35` end is not
+  // "35 minutes into the day" for comparison purposes — it is tomorrow. The requested end has
+  // wrapped when it is behind the current minute *and* the offset was positive.
+  const wrapped = endMinute < schoolMinutes(now, 0) && endOffset > 0;
+  if (!wrapped) {
+    return { startTime: schoolClock(now, startOffset), endTime: schoolClock(now, endOffset) };
+  }
+
+  const latest = schoolMinutes(now, 0);
+  const start = Math.max(0, latest - (endOffset - startOffset));
+  const format = (minutes: number) =>
+    `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}:00`;
+  // End at the last second of the day rather than a minute past now: the register must stay
+  // open long enough for the suite to submit, and `23:59:59` is always after the current
+  // minute while still satisfying `start_time < end_time`.
+  return { startTime: format(start), endTime: "23:59:59" };
+}
+
 /**
  * Empties every table in `public`, keeping the migration history in `drizzle`.
  *
@@ -193,8 +232,9 @@ export async function seedE2eDatabase(now = new Date()): Promise<E2eSeed> {
 
   const dayOfWeek = schoolDayOfWeek(businessDate);
   await db.insert(schoolOperatingDays).values({ schoolId: school.id, dayOfWeek });
+  const window = periodWindow(now);
   const [period] = await db.insert(schoolPeriods).values({
-    schoolId: school.id, ordinal: 1, startTime: schoolClock(now, -60), endTime: schoolClock(now, 120),
+    schoolId: school.id, ordinal: 1, startTime: window.startTime, endTime: window.endTime,
   }).returning();
 
   const credentials = e2eCredentials();

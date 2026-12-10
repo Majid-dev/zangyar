@@ -6,6 +6,7 @@ import { processNotifications } from "./processing";
 import { redactExpiredNotificationContent } from "./redaction";
 import { deleteSpentOtpChallenges } from "@/features/otp/cleanup";
 import { safeLogMessage } from "@/lib/actions/messages";
+import { errorCategoryOf, logNotifications, logOtp, type LogFields } from "@/lib/logging";
 
 /**
  * The tick.
@@ -65,25 +66,62 @@ export function startNotificationProcessor(env: NodeJS.ProcessEnv = process.env)
     // ticks in one process are pure waste and make the logs unreadable.
     if (state.running) return;
     state.running = true;
+    const startedAt = Date.now();
+    // The aggregate line an operator watches. The per-row events above explain *which*
+    // message failed; this one answers "is the system working" in a single greppable event,
+    // and its counts are what a backlog alarm would key on.
+    const summary: LogFields = {};
+
     try {
-      await processNotifications();
+      const delivered = await processNotifications();
+      Object.assign(summary, {
+        claimed: delivered.claimed,
+        sent: delivered.sent,
+        retries: delivered.retries,
+        failed: delivered.failed,
+        cancelled: delivered.cancelled,
+        expired: delivered.expired,
+        recovered: delivered.recovered,
+        providerUnavailable: delivered.providerUnavailable,
+      });
+
       // Redaction runs after delivery, in the same tick, and its own failure is contained:
       // a permission problem here must not stop messages from going out. One bounded batch
       // per tick, so a backlog drains over several ticks rather than one long statement.
-      await redactExpiredNotificationContent().catch((error) => {
-        console.error("[notifications] redaction batch failed", safeLogMessage(error));
+      await redactExpiredNotificationContent().then((result) => {
+        summary.redacted = result.redacted;
+      }).catch((error) => {
+        summary.redactionFailed = true;
+        logNotifications("error", "redaction_batch_failed", {
+          errorCode: errorCategoryOf(error),
+          detail: safeLogMessage(error),
+        });
       });
+
       // OTP cleanup is independent of notification data and its own failure, for the same
       // reason: a stale-challenge problem must not stop messages going out.
-      await deleteSpentOtpChallenges().catch((error) => {
-        console.error("[otp] cleanup batch failed", safeLogMessage(error));
+      await deleteSpentOtpChallenges().then((result) => {
+        summary.otpDeleted = result.deleted;
+      }).catch((error) => {
+        summary.otpCleanupFailed = true;
+        logOtp("error", "cleanup_batch_failed", {
+          errorCode: errorCategoryOf(error),
+          detail: safeLogMessage(error),
+        });
       });
+
+      logNotifications("info", "tick_completed", { ...summary, durationMs: Date.now() - startedAt });
     } catch (error) {
       // The tick must survive a failing database or a bug: the next interval is the retry.
       // Logged through `safeLogMessage` rather than the error object, because a failed outbox
       // write's message carries the row's own params — the message body and the guardian's
       // number — and a bare `console.error(error)` would print them.
-      console.error("[notifications] processing tick failed", safeLogMessage(error));
+      logNotifications("error", "tick_failed", {
+        ...summary,
+        durationMs: Date.now() - startedAt,
+        errorCode: errorCategoryOf(error),
+        detail: safeLogMessage(error),
+      });
     } finally {
       state.running = false;
     }
@@ -91,7 +129,7 @@ export function startNotificationProcessor(env: NodeJS.ProcessEnv = process.env)
 
   state.timer = setInterval(tick, intervalMs);
   state.timer.unref?.();
-  console.info(`[notifications] processor started; interval ${intervalMs / 1000}s`);
+  logNotifications("info", "processor_started", { intervalSeconds: intervalMs / 1000 });
   return true;
 }
 
