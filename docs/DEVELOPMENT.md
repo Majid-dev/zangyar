@@ -360,7 +360,54 @@ corepack pnpm test:integration:school-managers # school users: managers, access,
 Persisted tests run only when `RUN_DB_INTEGRATION_TESTS=1` is set; the wrapper
 scripts above set it themselves. Unit tests run by default.
 
-There is no end-to-end (Playwright) suite configured in this repository.
+## End-to-end tests (Playwright)
+
+The browser suite drives the real application against a real PostgreSQL database. It is
+the only suite that proves a workflow through the interface rather than through the
+service layer.
+
+```bash
+corepack pnpm test:e2e
+```
+
+That one command creates a throwaway database named `zangyar_e2e_<random>` on the server
+`DATABASE_URL` already points at, applies every migration, seeds the fixture, builds the
+application, starts it on `http://127.0.0.1:3100`, runs the scenarios, and drops the
+database. Nothing it does touches the development database.
+
+**Why a separate variable.** The suite resets a schema, so it refuses to run without
+`E2E_DATABASE_URL` — a variable of its own, never a fallback to `DATABASE_URL`. The guard
+in `src/lib/e2e-database.ts` refuses a database that is not local, whose name does not
+contain `e2e`, or that is the same database the application itself uses. The wrapper sets
+that variable for you; only run the suite by hand if you are pointing it at a database you
+are willing to erase.
+
+**Browsers.** `corepack pnpm exec playwright install chromium` installs the browser the
+config expects. A machine that already has Google Chrome can use it instead with
+`E2E_BROWSER_CHANNEL=chrome corepack pnpm test:e2e`, which skips the download entirely.
+
+**What it covers.** Five scenarios over ten tests — authentication and the teacher/manager
+role boundary, the teacher's register and its correction, the manager's correction of a
+recorded register, the attendance→notification intent handoff, and the refusal to re-send
+a notification still in flight. The fixture is a small school whose single period brackets
+the current school-local time, because a teacher may only submit today's register and a
+register is only open inside its window. Each scenario reseeds the database first, so the
+tests do not depend on each other's order.
+
+**SMS.** The suite runs with `SMS_PROVIDER=none` and `NOTIFICATION_PROCESSOR=off`: nothing
+is sent, and a queued intent stays `PENDING`, which is the "in flight" state the re-send
+scenario is about. The mock provider is deliberately not used — a production build refuses
+it at startup, and weakening that gate for a test would be the wrong trade.
+
+**Seeing what failed.** A failing scenario writes a screenshot and a trace under
+`test-results/`; open the trace with `corepack pnpm exec playwright show-trace <path>`.
+`E2E_KEEP_DATABASE=1 corepack pnpm test:e2e` leaves the database in place and prints its
+name, which is what you want when a persistence assertion disagrees with the screen.
+
+**CI.** No workflow file exists in this repository, so nothing is wired up. The pieces a
+job would need are: a PostgreSQL service, `E2E_DATABASE_URL` pointing at a migrated
+database on it (the wrapper can create one itself), `corepack pnpm exec playwright install
+--with-deps chromium`, and `corepack pnpm test:e2e`.
 
 ## Legacy bootstrap scripts
 

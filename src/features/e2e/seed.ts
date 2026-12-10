@@ -1,0 +1,229 @@
+import "server-only";
+
+import { sql } from "drizzle-orm";
+
+import { getAuth, mobileAccountEmail } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { insertSchoolYear } from "@/features/academic-years/fixtures";
+import { insertEnrollment, insertStudentIdentity } from "@/features/students/test-fixtures";
+import { nationalIdWithChecksum } from "@/features/students/student-rules";
+import { schoolDayOfWeek } from "@/features/scheduling/week";
+import { getSchoolBusinessDate } from "@/lib/date";
+import {
+  classrooms,
+  grades,
+  guardians,
+  schoolMemberships,
+  schoolOperatingDays,
+  schoolPeriods,
+  schoolSettings,
+  schools,
+  studentGuardians,
+  subjects,
+  teacherProfiles,
+  teacherWeeklyHourRequirements,
+  timetableEntries,
+  users,
+} from "@/lib/db/schema";
+
+/**
+ * The end-to-end fixture.
+ *
+ * This is a *fixture*, not a feature: it prepares the smallest school the browser
+ * scenarios need and then stops. Business rules are reused rather than restated — the
+ * academic-year link comes from `insertSchoolYear`, students and enrollments from the
+ * same helpers the persisted suites use, and accounts from Better Auth's own adapter
+ * so the seeded passwords are hashed by the code that verifies them.
+ *
+ * Two deliberate departures from "fully deterministic":
+ *
+ * - **The academic year spans today.** A teacher may only submit today's register, so a
+ *   hard-coded term would make the attendance scenarios fail whenever the clock left it.
+ * - **The period brackets now.** The window is the bell plus the school's grace period,
+ *   so the only way to guarantee an open register at test time is to place the bell
+ *   around the current school-local minute.
+ *
+ * Everything else — the mobiles, the passwords, the student numbers — is fixed.
+ */
+
+export const E2E = {
+  schoolSlug: "e2e-school",
+  schoolName: "مدرسه آزمایشی ای‌توای",
+  managerMobile: "09121110001",
+  teacherMobile: "09121110002",
+  managerPassword: "E2eManager!2026",
+  teacherPassword: "E2eTeacher!2026",
+  managerName: "مدیر آزمایشی",
+  teacherName: "دبیر آزمایشی",
+  /** The student marked absent, which is what makes a notification qualify. */
+  absentStudentNumber: "500000001",
+  students: [
+    { number: "500000001", firstName: "آرین", lastName: "احمدی", nationalId: "500000001", guardianMobile: "09121110011" },
+    { number: "500000002", firstName: "سارا", lastName: "رضایی", nationalId: "500000002", guardianMobile: "09121110012" },
+    { number: "500000003", firstName: "نیما", lastName: "کریمی", nationalId: "500000003", guardianMobile: "09121110013" },
+  ],
+} as const;
+
+export type E2eSeed = {
+  schoolId: string;
+  classroomId: string;
+  periodId: string;
+  gradeId: string;
+  businessDate: string;
+  teacherMembershipId: string;
+  studentIds: Record<string, string>;
+};
+
+/** Persian wall-clock `HH:MM:SS` in the school's zone, offset by whole minutes. */
+function schoolClock(date: Date, offsetMinutes: number) {
+  const shifted = new Date(date.getTime() + offsetMinutes * 60_000);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Tehran", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }).formatToParts(shifted);
+  const read = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
+  return `${read("hour")}:${read("minute")}:${read("second")}`;
+}
+
+/**
+ * Empties every table in `public`, keeping the migration history in `drizzle`.
+ *
+ * A truncate rather than a delete ordering: it is one statement, it cannot fail on a
+ * foreign key, and "the fixture is the whole database" is a far simpler contract than
+ * "the fixture is added to whatever survived the last run". The suite is a single worker
+ * against a dedicated database, so nothing else is using it.
+ */
+export async function resetDatabase() {
+  const db = getDb();
+  const rows = await db.execute<{ tablename: string }>(sql`
+    select tablename from pg_tables where schemaname = 'public'
+  `);
+  const tables = rows.rows.map((row) => row.tablename);
+  if (tables.length === 0) return;
+  const quoted = tables.map((table) => `"${table.replaceAll('"', '""')}"`).join(", ");
+  await db.execute(sql.raw(`truncate table ${quoted} restart identity cascade`));
+}
+
+/** A Better Auth account with a password, resolved by its mobile login identity. */
+async function upsertAccount(input: { name: string; mobile: string; password: string }) {
+  const auth = getAuth();
+  const context = await auth.$context;
+  const email = mobileAccountEmail(input.mobile);
+
+  const [existing] = await getDb().select({ id: users.id }).from(users).where(sql`${users.phoneNumber} = ${input.mobile}`).limit(1);
+  if (existing) return existing.id;
+
+  const created = await context.internalAdapter.createUser(
+    {
+      name: input.name,
+      email,
+      emailVerified: false,
+      image: null,
+      phoneNumber: input.mobile,
+      phoneNumberVerified: true,
+    },
+    { method: "phone-number" },
+  );
+  await context.internalAdapter.linkAccount({
+    userId: created.id,
+    providerId: "credential",
+    accountId: created.id,
+    password: await context.password.hash(input.password),
+  });
+  return created.id;
+}
+
+export async function seedE2eDatabase(now = new Date()): Promise<E2eSeed> {
+  const db = getDb();
+  await resetDatabase();
+
+  const businessDate = getSchoolBusinessDate("Asia/Tehran", now);
+  // The term has to contain today, because the teacher is held to it.
+  const startDate = new Date(now.getTime() - 60 * 86_400_000).toISOString().slice(0, 10);
+  const endDate = new Date(now.getTime() + 240 * 86_400_000).toISOString().slice(0, 10);
+
+  const [school] = await db.insert(schools).values({
+    slug: E2E.schoolSlug, code: E2E.schoolSlug, name: E2E.schoolName, status: "ACTIVE", timezone: "Asia/Tehran",
+  }).returning();
+
+  const year = await insertSchoolYear({ schoolId: school.id, code: "E2E", name: "سال آزمایشی", startDate, endDate, status: "ACTIVE" }, db);
+
+  await db.insert(schoolSettings).values({
+    schoolId: school.id,
+    // Attendance notifications on, absence the only selected status, and one window
+    // closing on lesson one — so a register with one absence produces exactly one intent,
+    // which is what Scenario D asserts.
+    notifyOnAttendance: true,
+    notifyOnAbsent: true,
+    attendanceNotifyPeriods: [1],
+    shiftType: "MORNING",
+  });
+
+  const [grade] = await db.insert(grades).values({ schoolId: school.id, code: "G1", name: "پایه اول", sortOrder: 1 }).returning();
+  const [classroom] = await db.insert(classrooms).values({
+    schoolId: school.id, academicYearId: year.id, gradeId: grade.id, code: "A", name: "کلاس الف",
+  }).returning();
+  const [subject] = await db.insert(subjects).values({ schoolId: school.id, code: "MATH", name: "ریاضی" }).returning();
+
+  const dayOfWeek = schoolDayOfWeek(businessDate);
+  await db.insert(schoolOperatingDays).values({ schoolId: school.id, dayOfWeek });
+  const [period] = await db.insert(schoolPeriods).values({
+    schoolId: school.id, ordinal: 1, startTime: schoolClock(now, -60), endTime: schoolClock(now, 120),
+  }).returning();
+
+  const managerId = await upsertAccount({ name: E2E.managerName, mobile: E2E.managerMobile, password: E2E.managerPassword });
+  const teacherId = await upsertAccount({ name: E2E.teacherName, mobile: E2E.teacherMobile, password: E2E.teacherPassword });
+
+  await db.insert(schoolMemberships).values({ schoolId: school.id, userId: managerId, role: "SCHOOL_ADMIN", status: "ACTIVE" });
+  const [teacherMembership] = await db.insert(schoolMemberships).values({ schoolId: school.id, userId: teacherId, role: "TEACHER", status: "ACTIVE" }).returning();
+  await db.insert(teacherProfiles).values({
+    schoolId: school.id, membershipId: teacherMembership.id, firstName: "دبیر", lastName: "آزمایشی",
+  });
+
+  // The mandatory-hours figure is a scheduling rule, not decoration: a teacher without
+  // one cannot hold a timetable hour.
+  await db.insert(teacherWeeklyHourRequirements).values({
+    schoolId: school.id, academicYearId: year.id, teacherMembershipId: teacherMembership.id, requiredWeeklyHours: 4,
+  });
+  await db.insert(timetableEntries).values({
+    schoolId: school.id, academicYearId: year.id, classroomId: classroom.id, periodId: period.id,
+    dayOfWeek, hourIndex: 1, subjectId: subject.id, teacherMembershipId: teacherMembership.id,
+  });
+
+  const studentIds: Record<string, string> = {};
+  for (const [index, student] of E2E.students.entries()) {
+    const [person] = await insertStudentIdentity({
+      studentNumber: student.number,
+      firstName: student.firstName,
+      lastName: student.lastName,
+      nationalId: nationalIdWithChecksum(student.nationalId),
+      birthDate: "2016-01-01",
+    }, db);
+    await insertEnrollment({
+      schoolId: school.id,
+      studentId: person.id,
+      admissionNumber: `E2E-${index + 1}`,
+      academicYearId: year.id,
+      classroomId: classroom.id,
+      startDate,
+    }, db);
+
+    const [guardian] = await db.insert(guardians).values({
+      schoolId: school.id, firstName: student.firstName, lastName: student.lastName, normalizedMobile: student.guardianMobile,
+    }).returning();
+    await db.insert(studentGuardians).values({
+      schoolId: school.id, studentId: person.id, guardianId: guardian.id,
+      relationshipType: "مادر", receivesSms: true, isPrimary: true,
+    });
+    studentIds[student.number] = person.id;
+  }
+
+  return {
+    schoolId: school.id,
+    classroomId: classroom.id,
+    periodId: period.id,
+    gradeId: grade.id,
+    businessDate,
+    teacherMembershipId: teacherMembership.id,
+    studentIds,
+  };
+}

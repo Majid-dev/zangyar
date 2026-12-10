@@ -155,3 +155,37 @@ Migration `0030_phase7_activity_result_shapes` drops the `NOT NULL` on `activity
 `0..20` range check. The clean-migration script asserts the column, its nullability, and the
 check. The pre-amendment demo activity rows were cleared rather than remapped; no service path
 produces the retired codes.
+
+## End-to-end browser tests
+
+Run `corepack pnpm test:e2e`.
+
+This is not a migration test, but it uses the same isolation strategy and is documented here so
+the two are read together. The command creates an ephemeral database (`zangyar_e2e_<random>`),
+applies every committed migration, seeds the browser fixture, builds the application, serves it
+on `http://127.0.0.1:3100`, runs the Playwright suite, and drops the database.
+
+The suite refuses to start unless `E2E_DATABASE_URL` names a local database whose name contains
+`e2e` and which is not the application's own `DATABASE_URL` — see `src/lib/e2e-database.ts`. The
+wrapper sets that variable itself, so the guard is about a hand-run suite pointed somewhere
+wrong, not about the normal command.
+
+Coverage (10 tests, five scenarios): an unauthenticated visit is redirected to the login form; a
+teacher signs in through the real form and reaches the dashboard; the same teacher is refused a
+manager-only page; a teacher records today's register and the statuses are read back from both
+the interface and the database; a second save corrects that register rather than creating a
+second session; a manager corrects a recorded status and the row is tagged as an office edit; a
+register containing one absence writes exactly one `PENDING` intent, which the manager sees on
+`/notifications/history`; a register with no absence writes none; and a notification still in
+flight offers no re-send control and leaves the queue unchanged.
+
+No real SMS is sent: the suite runs with `SMS_PROVIDER=none` and `NOTIFICATION_PROCESSOR=off`.
+Its coverage does not include delivery, retries, or attempt records — those are
+`test:integration:phase8`'s job.
+
+The fixture is rebuilt before every scenario by `scripts/seed-e2e.ts` (implementation:
+`src/features/e2e/seed.ts`), which truncates `public` and writes one school, one manager, one
+teacher, one academic year, one class, one period, and three students with SMS-eligible
+guardians. The term contains today and the period brackets the current school-local time,
+because a teacher may only submit today's register and a register is only open inside its
+window. Everything else — mobiles, passwords, student numbers — is fixed.

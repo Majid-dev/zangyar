@@ -32,7 +32,9 @@
     "test:integration:registration": "node scripts/test-registration-integration.mjs",
     "test:integration:transfer": "node scripts/test-transfer-integration.mjs",
     "test:integration:platform-admins": "node scripts/test-platform-admins-integration.mjs",
-    "test:integration:school-managers": "node scripts/test-school-managers-integration.mjs"
+    "test:integration:school-managers": "node scripts/test-school-managers-integration.mjs",
+    "test:e2e": "node scripts/test-e2e.mjs",
+    "db:seed:e2e": "tsx --conditions=react-server scripts/seed-e2e.ts"
   },
   "dependencies": {
     "better-auth": "^1.7.25",
@@ -47,6 +49,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4.3.5",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",

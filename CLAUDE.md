@@ -56,7 +56,7 @@ docker compose up -d postgres
 docker compose ps
 ```
 
-The project has committed domain migrations and persisted Phase 4/5 integration wrappers; no end-to-end test suite is configured yet. Do not document `test:e2e` as available. Do not document a command as verified until it exists in project configuration and has been run successfully. Report unavailable or failing checks plainly.
+The project has committed domain migrations and persisted integration wrappers. The end-to-end Playwright suite exists (`corepack pnpm test:e2e`, five scenarios over ten tests) and creates its own throwaway database; it needs a browser (`corepack pnpm exec playwright install chromium`, or `E2E_BROWSER_CHANNEL=chrome` to use an installed Chrome). Do not document a command as verified until it exists in project configuration and has been run successfully. Report unavailable or failing checks plainly.
 
 # Repository Exploration Rules
 

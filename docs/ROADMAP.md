@@ -204,12 +204,15 @@ The approved design, data model, lifecycle, and open decisions are in `docs/PHAS
 
 ## Phase 9 — Hardening and operational readiness
 
-**Status:** In progress (9.1 Phase 8 close-out complete)
+**Status:** In progress (9.1 Phase 8 close-out and 9.2 end-to-end testing complete)
 
 **Completed — 9.1 close-out (2026-12-09):** attendance-window chips are labelled from the school's own period count rather than a fixed four-entry map, so a fifth-period school no longer renders a blank option; `GET /api/health` reports `sms: "ok" | "unconfigured"` from the provider selection; notification-settings writes refuse a suspended or archived school and `/notifications` renders a locked panel in its place. Verified with `typecheck`, `lint`, `test`, `db:check`, `build`, and `test:integration:phase8` (91 cases). No schema change.
 
+**Completed — 9.2 end-to-end testing (2026-12-10):** Playwright is a direct dev dependency with `playwright.config.ts` and `test:e2e`; one Chromium project, one worker, no retries. The suite runs against a throwaway `zangyar_e2e_*` database that the wrapper creates, migrates, seeds, and drops, and it refuses to start without a dedicated `E2E_DATABASE_URL` naming a local `e2e` database that is not the application's own. Ten tests cover five scenarios: authentication and the teacher/manager role boundary; a teacher recording today's register, asserted through the UI and the database; a correction that upserts the same session; a manager's correction carrying the office-edit tag; one qualifying absence writing exactly one `PENDING` intent that the delivery history shows; and an in-flight notification offering no re-send control and leaving the queue unchanged. No SMS is sent (`SMS_PROVIDER=none`, processor off). No schema change; no application behavior changed. Documented in `docs/DEVELOPMENT.md` and `docs/MIGRATION_TESTING.md`.
+
+**Remaining in Phase 9:**
+
 - Expand tenant-isolation and authorization tests.
-- Add end-to-end teacher attendance tests.
 - Add database constraint and transaction tests.
 - Review audit coverage and sensitive data access.
 - Validate timezone and Persian-calendar behavior.
