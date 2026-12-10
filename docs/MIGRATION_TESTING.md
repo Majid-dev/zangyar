@@ -188,4 +188,6 @@ The fixture is rebuilt before every scenario by `scripts/seed-e2e.ts` (implement
 teacher, one academic year, one class, one period, and three students with SMS-eligible
 guardians. The term contains today and the period brackets the current school-local time,
 because a teacher may only submit today's register and a register is only open inside its
-window. Everything else — mobiles, passwords, student numbers — is fixed.
+window. Mobiles and student numbers are fixed; the two account passwords are generated per
+run by the wrapper and handed to the seeder and the browser suite through
+`E2E_MANAGER_PASSWORD` / `E2E_TEACHER_PASSWORD`, so no credential is committed.

@@ -43,7 +43,9 @@ import {
  *   so the only way to guarantee an open register at test time is to place the bell
  *   around the current school-local minute.
  *
- * Everything else — the mobiles, the passwords, the student numbers — is fixed.
+ * Everything else — the mobiles, the student numbers, the school and class names — is
+ * fixed. The passwords are not: they are generated per run by `scripts/test-e2e.mjs` and
+ * arrive through the environment (`e2eCredentials`), so no credential is written down.
  */
 
 export const E2E = {
@@ -51,8 +53,10 @@ export const E2E = {
   schoolName: "مدرسه آزمایشی ای‌توای",
   managerMobile: "09121110001",
   teacherMobile: "09121110002",
-  managerPassword: "E2eManager!2026",
-  teacherPassword: "E2eTeacher!2026",
+  // Credentials belong to the throwaway e2e database only, so they are derived from this
+  // run's secrets rather than written down: a fixed string here is a string that ends up in
+  // a repository, a scanner alert, and a habit. `e2eCredentials()` is the one source both
+  // the seeder and the browser suite read.
   managerName: "مدیر آزمایشی",
   teacherName: "دبیر آزمایشی",
   /** The student marked absent, which is what makes a notification qualify. */
@@ -63,6 +67,29 @@ export const E2E = {
     { number: "500000003", firstName: "نیما", lastName: "کریمی", nationalId: "500000003", guardianMobile: "09121110013" },
   ],
 } as const;
+
+/**
+ * The fixture accounts' passwords.
+ *
+ * Deliberately not literals. They are handed from the seeding process to the browser
+ * suite through the environment, so the pair never exists in a file git records — a
+ * hardcoded credential is flagged by every scanner, and copying it into a repository
+ * teaches the wrong habit even when the account is disposable.
+ *
+ * No default: a run that has not set them fails rather than silently falling back to a
+ * known password.
+ */
+export function e2eCredentials(env: NodeJS.ProcessEnv = process.env) {
+  const manager = env.E2E_MANAGER_PASSWORD;
+  const teacher = env.E2E_TEACHER_PASSWORD;
+  if (!manager || !teacher) {
+    throw new Error(
+      "E2E_MANAGER_PASSWORD and E2E_TEACHER_PASSWORD are required. `scripts/test-e2e.mjs` generates them; " +
+        "a hand-run seed must set them.",
+    );
+  }
+  return { manager, teacher };
+}
 
 export type E2eSeed = {
   schoolId: string;
@@ -170,8 +197,9 @@ export async function seedE2eDatabase(now = new Date()): Promise<E2eSeed> {
     schoolId: school.id, ordinal: 1, startTime: schoolClock(now, -60), endTime: schoolClock(now, 120),
   }).returning();
 
-  const managerId = await upsertAccount({ name: E2E.managerName, mobile: E2E.managerMobile, password: E2E.managerPassword });
-  const teacherId = await upsertAccount({ name: E2E.teacherName, mobile: E2E.teacherMobile, password: E2E.teacherPassword });
+  const credentials = e2eCredentials();
+  const managerId = await upsertAccount({ name: E2E.managerName, mobile: E2E.managerMobile, password: credentials.manager });
+  const teacherId = await upsertAccount({ name: E2E.teacherName, mobile: E2E.teacherMobile, password: credentials.teacher });
 
   await db.insert(schoolMemberships).values({ schoolId: school.id, userId: managerId, role: "SCHOOL_ADMIN", status: "ACTIVE" });
   const [teacherMembership] = await db.insert(schoolMemberships).values({ schoolId: school.id, userId: teacherId, role: "TEACHER", status: "ACTIVE" }).returning();

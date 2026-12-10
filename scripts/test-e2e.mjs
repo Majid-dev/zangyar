@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 
@@ -51,6 +51,10 @@ try {
     // provider variable from the shell out of the run.
     SMS_PROVIDER: "none",
     NOTIFICATION_PROCESSOR: "off",
+    // Fixture credentials, generated per run and never committed. One secret for the
+    // seeder and the browser suite both, so the pair exists only in this process tree.
+    E2E_MANAGER_PASSWORD: randomBytes(18).toString("base64url"),
+    E2E_TEACHER_PASSWORD: randomBytes(18).toString("base64url"),
   });
 
   const migrate = spawnSync("corepack", ["pnpm", "drizzle-kit", "migrate"], {

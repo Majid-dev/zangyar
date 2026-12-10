@@ -15,8 +15,6 @@ import { Client } from "pg";
 export const E2E = {
   managerMobile: "09121110001",
   teacherMobile: "09121110002",
-  managerPassword: "E2eManager!2026",
-  teacherPassword: "E2eTeacher!2026",
 } as const;
 
 export const ABSENT_STUDENT = "آرین احمدی";
@@ -100,7 +98,10 @@ export async function storedAttemptCount() {
 
 export async function signIn(page: Page, who: "manager" | "teacher") {
   const mobile = who === "manager" ? E2E.managerMobile : E2E.teacherMobile;
-  const password = who === "manager" ? E2E.managerPassword : E2E.teacherPassword;
+  // The wrapper generates these and hands them to the seed and the suite together; a
+  // fixed literal here would be a credential in the repository.
+  const password = who === "manager" ? process.env.E2E_MANAGER_PASSWORD : process.env.E2E_TEACHER_PASSWORD;
+  if (!password) throw new Error("E2E_MANAGER_PASSWORD / E2E_TEACHER_PASSWORD are required; run `pnpm test:e2e`.");
 
   await page.goto("/login");
   await page.getByLabel("شماره همراه").fill(mobile);
