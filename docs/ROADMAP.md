@@ -228,6 +228,18 @@ No cross-tenant data leak was found: every audited read is scoped by `context.sc
 
 New command `test:integration:integrity` (30 cases), separate from `test:integration:phase8` because these tests are slower and hold row locks. No schema change, no new dependency, no business rule touched. Documented in `MIGRATION_TESTING.md`, `ARCHITECTURE.md`, and `DATA_MODEL.md`.
 
+**Completed — 9.5 sensitive data and retention (2026-12-10):** audited where personal data is stored, exposed, and logged, then implemented the approved policy.
+
+*Audit findings.* No message body or unmasked number is written to an application log — all 15 `console.*` call sites were checked, and both SMS and OTP providers mask the number and omit the body. One exposure was confirmed and fixed here: Drizzle's `DrizzleQueryError` embeds `params:` in its message, so a failed outbox insert put the body and number in a server log; `safeLogMessage` now reports a driver failure by its SQLSTATE, constraint, and table instead, strips any `params:` tail, and every log site in the scheduler and the health endpoint routes through it. The notification list and detail pages still pass the full `message` and `recipientMobile` into client components — the re-send dialog genuinely needs the body, so narrowing that payload is a separate change.
+
+*Redaction.* Rows are kept forever; `message` becomes a fixed placeholder and `recipient_mobile` becomes the masked form 30 days after `processed_at`, for terminal rows only. `redacted_at` marks it and doubles as the idempotency key. Everything explanatory survives: status, attempts, timestamps, cancel reason, re-send links. Migration `0038` adds the nullable column and a partial index over the eligible predicate. The batch runs on the existing scheduler, one page per tick, picking and locking in one transaction and updating by id. `PENDING` and `PROCESSING` rows are never eligible at any age.
+
+*Provider responses.* `notification_logs.response` is no longer written and no longer reaches a page. No surface read it, and a real gateway may echo the recipient back; `provider_message_id` and `error_category` carry the operational value. The column stays in the table so the change is additive.
+
+*OTP.* Spent challenges (`CONSUMED`, `REVOKED`, or `PENDING` and expired a day ago) are deleted by the same tick, in bounded batches. The period is set by the rate-limit window, not by any need for history; a live pending challenge is never removed. Codes were already HMAC-hashed.
+
+Coverage: 15 new cases in `retention.integration.test.ts` via `test:integration:integrity` (45 in that wrapper). No change to retry, expiry, re-send eligibility, or delivery semantics.
+
 **Remaining in Phase 9:**
 
 - Review audit coverage and sensitive data access.

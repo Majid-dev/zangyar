@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}));
 
 import { executeAction } from "./execute";
 import { actionFailure, actionSuccess, fieldErrorFor, isActionFailure, isActionSuccess } from "./result";
+import { safeLogMessage } from "./messages";
 
 describe("action result helpers", () => {
   it("narrows success and failure", () => {
@@ -129,5 +130,39 @@ describe("executeAction", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toBe("خطای غیرمنتظره در انجام عملیات رخ داد.");
+  });
+});
+
+describe("safeLogMessage", () => {
+  it("reports a postgres failure by its code and constraint, never its params", () => {
+    // The shape Drizzle produces: the message embeds the bound values, which for a failed
+    // outbox insert are the SMS body and the guardian's number.
+    const error = Object.assign(new Error(
+      "Failed query: insert into \"notification_outbox\" (\"message\", \"recipient_mobile\") values ($1, $2)\nparams: 09121234567,زنگ‌یار: آرین احمدی غایب بود",
+    ), { name: "DrizzleQueryError", cause: Object.assign(new Error("duplicate"), { code: "23505", constraint: "notification_outbox_school_idempotency_unique" }) });
+
+    const line = safeLogMessage(error);
+
+    expect(line).toContain("23505");
+    expect(line).toContain("notification_outbox_school_idempotency_unique");
+    expect(line).not.toContain("09121234567");
+    expect(line).not.toContain("آرین احمدی");
+  });
+
+  it("strips a params tail even when the error carries no code", () => {
+    const error = new Error("Failed query: select 1\nparams: something-private");
+
+    const line = safeLogMessage(error);
+
+    expect(line).toContain("[params omitted]");
+    expect(line).not.toContain("something-private");
+  });
+
+  it("keeps an ordinary domain refusal readable", () => {
+    expect(safeLogMessage(new Error("School is not operational."))).toBe("Error: School is not operational.");
+  });
+
+  it("handles a thrown non-Error value", () => {
+    expect(safeLogMessage("boom")).toBe("boom");
   });
 });

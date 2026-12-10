@@ -217,9 +217,17 @@ and no screen says otherwise. Reading a page never claims a row or calls a provi
 The persisted suites run against a throwaway database: `corepack pnpm test:integration:phase8`.
 
 **Database integrity regressions.** `corepack pnpm test:integration:integrity` runs the suites that
-go around the services: raw SQL against the CHECK constraints and composite foreign keys, and two
-real connections racing the claim and the re-send cap. Kept separate from the Phase 8 wrapper
+go around the services: raw SQL against the CHECK constraints and composite foreign keys, two
+real connections racing the claim and the re-send cap, and the retention cases (redaction
+eligibility, idempotency, batch bounds, and OTP cleanup). Kept separate from the Phase 8 wrapper
 because they are slower and hold row locks. See `docs/MIGRATION_TESTING.md`.
+
+**Retention behavior.** Message content and the full recipient number are replaced 30 days after
+`processed_at` (`NOTIFICATION_CONTENT_RETENTION_DAYS` in `src/features/notifications/policy.ts`);
+the scheduler runs one bounded redaction batch per tick. A local database can be brought to the
+redacted state without waiting by calling `redactExpiredNotificationContent({ now: <a future
+date> })`, which is what the tests do. Spent OTP challenges are removed a day after their last
+update by the same tick. Neither job logs a message body or an unmasked number.
 
 **Authorization regressions.** Phase 9.3's authorization sweep added its cases to the suites that
 own each feature rather than a separate harness: a refused re-send for a non-operational school

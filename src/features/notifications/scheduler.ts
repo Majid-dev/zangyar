@@ -3,6 +3,9 @@ import "server-only";
 import process from "node:process";
 
 import { processNotifications } from "./processing";
+import { redactExpiredNotificationContent } from "./redaction";
+import { deleteSpentOtpChallenges } from "@/features/otp/cleanup";
+import { safeLogMessage } from "@/lib/actions/messages";
 
 /**
  * The tick.
@@ -64,9 +67,23 @@ export function startNotificationProcessor(env: NodeJS.ProcessEnv = process.env)
     state.running = true;
     try {
       await processNotifications();
+      // Redaction runs after delivery, in the same tick, and its own failure is contained:
+      // a permission problem here must not stop messages from going out. One bounded batch
+      // per tick, so a backlog drains over several ticks rather than one long statement.
+      await redactExpiredNotificationContent().catch((error) => {
+        console.error("[notifications] redaction batch failed", safeLogMessage(error));
+      });
+      // OTP cleanup is independent of notification data and its own failure, for the same
+      // reason: a stale-challenge problem must not stop messages going out.
+      await deleteSpentOtpChallenges().catch((error) => {
+        console.error("[otp] cleanup batch failed", safeLogMessage(error));
+      });
     } catch (error) {
       // The tick must survive a failing database or a bug: the next interval is the retry.
-      console.error("[notifications] processing tick failed", error);
+      // Logged through `safeLogMessage` rather than the error object, because a failed outbox
+      // write's message carries the row's own params — the message body and the guardian's
+      // number — and a bare `console.error(error)` would print them.
+      console.error("[notifications] processing tick failed", safeLogMessage(error));
     } finally {
       state.running = false;
     }

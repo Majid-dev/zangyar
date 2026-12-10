@@ -433,9 +433,9 @@ The read-only per-school delivery list that this plan deferred is implemented: `
   period or an invented outcome.
 - Snapshots (`recipient_mobile`, `message`) are immutable after creation; a guardian or student rename
   never rewrites a queued message; consent withdrawal still wins over the snapshot.
-- Risks identified: `notification_logs.response` is `jsonb` and will hold provider payloads that may
-  include the mobile number — retention and redaction are unresolved (decision 6); `notification_outbox`
-  retains message text and recipient numbers indefinitely in Phase 8.
+- Risks identified, both closed in Phase 9.5: `notification_logs.response` is no longer written
+  (the column stays for compatibility but nothing populates it), and `notification_outbox` message
+  text and recipient numbers are replaced after 30 days.
 - Resolved during implementation: the rule tables and `resend_of_id` were not needed as planned — the
   rules are columns on `school_settings` (ADR-088) and `resend_of_id` shipped in migration `0033`.
 
@@ -457,9 +457,11 @@ Two remain open; the rest were decided and implemented in Phase 8.
    `tsx` invocation instead.
 5. ~~**System actor in `audit_logs`.**~~ **Decided (ADR-086):** `actor_user_id` is nullable and paired
    with a named `system_actor`.
-6. **Retention.** Phone numbers, message text and student-linked history are retained indefinitely
-   in Phase 8, as approved. Any cleanup — including provider payload redaction in
-   `notification_logs.response` — must be a separate approved task. **Still open.**
+6. ~~**Retention.**~~ **Resolved in Phase 9.5.** Notification rows are kept indefinitely; the
+   message body and the recipient's full number are replaced 30 days after `processedAt`, once the
+   row is terminal (`SENT`, `FAILED`, `CANCELLED`). Status, attempts, timestamps, cancel reason,
+   and re-send links are untouched, so delivery accountability survives redaction. Raw provider
+   responses are no longer stored at all. See `docs/DATA_MODEL.md` and `docs/ARCHITECTURE.md`.
 7. Provider selection and any provider-specific idempotency support (Phase 9). **Still open.**
 
 ## 12. Task breakdown

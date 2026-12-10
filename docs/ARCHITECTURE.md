@@ -161,6 +161,18 @@ A separate processor claims pending outbox items, sends through an `SmsProvider`
 - *Transaction-enforced.* The claim fence is an atomic `UPDATE … WHERE id IN (SELECT … FOR UPDATE SKIP LOCKED)` plus a result write fenced on `status = 'PROCESSING' AND claimed_at = $claim`; the re-send cap is a count taken inside a transaction holding `FOR UPDATE` on the root. Neither is a constraint, and both are proven with two real connections, not two promises.
 - *Application-enforced.* Idempotency keys, delivery windows, consent revalidation, and the edit rules live in services. No database rule backs them, and none could cheaply; they are listed here so nothing claims otherwise.
 
+**Content retention (Phase 9.5).** The outbox keeps its rows forever and loses only its personal content. Thirty days after `processed_at`, a terminal row (`SENT`, `FAILED`, `CANCELLED`) has its `message` replaced with a fixed placeholder and its `recipient_mobile` replaced with the masked form; `redacted_at` records when. Status, attempt counts and history, every timestamp, `cancel_reason`, and the re-send links are untouched — the record still explains what was sent, to which guardian, when, and what happened. Redaction is irreversible: no shadow column, no copy in audit metadata.
+
+This is **redaction, not deletion**. A deleted row would take the school's delivery accountability with it, which is the thing `/notifications/history` exists to provide; masking removes the personal content and leaves the accountability. `PENDING` and `PROCESSING` rows are never eligible at any age, because they may still be sent.
+
+The batch runs on the existing in-process scheduler, after delivery, one bounded page per tick. It picks and locks its page in one transaction and updates by id, so two instances cannot take the same rows: the selection holds `FOR UPDATE SKIP LOCKED` and the update repeats the `redacted_at is null` predicate. Its failure is contained — a redaction problem must not stop messages going out.
+
+`notification_logs.response` is no longer written. No surface read it, and a real gateway may echo the recipient's number back; `provider_message_id` and `error_category` are the parts with operational value. The column remains for a future provider that genuinely needs a payload, but nothing populates it today.
+
+OTP challenges are cleaned separately: spent rows (`CONSUMED`, `REVOKED`, or `PENDING` and long expired) are deleted a day after they were last touched. The period is set by the rate-limit query, which counts rows from the last ten minutes, not by any need to keep history — a live pending challenge is never removed, because that would break sign-in. OTP codes themselves were already hashed with an HMAC key; nothing in the cleanup path touches a code value.
+
+**Failure logging.** Nothing that writes a log prints an error object whole. `safeLogMessage` reduces a driver failure to its SQLSTATE, constraint, and table, and strips the `params:` tail Drizzle appends to a query error — that tail is the bound row, and for a failed outbox write it is the message body and the guardian's number. A domain refusal keeps its message, which is the useful part and carries no values. The scheduler, the server-action boundary, and the health endpoint all route through it; adding a new `console.error(error)` anywhere else would reintroduce the leak.
+
 `students` and `user` are deliberately not tenant-owned, so `enrollments.student_id`, `student_guardians.student_id`, and `school_memberships.user_id` are plain foreign keys. The consequence is recorded as a known gap: a `student_guardians` row in school A can name a student with no enrollment in school A. No trigger enforces it today.
 
 ## Date and time
@@ -228,6 +240,7 @@ These are recorded, not yet closed, and are outside the current slice:
 - The `user` pair and `teacher_profiles` are still written together for a teacher, so a teacher's edits through `/settings` update their account pair as well as the active school's profile. Nothing propagates a name change to the other schools they belong to.
 - `/settings` is reachable by any role, and its password form is offered whenever the account exists. An account with no password credential (none is currently creatable through the product flows) would get a mapped refusal rather than a form that explains itself up front.
 - `updateSchoolConfiguration` deliberately lets a suspended school correct its own profile — name, timezone, phone, address — because those describe the school rather than add an operational record. Every other settings write refuses a non-operational school. The distinction is intentional but written down in two places that could drift.
+- A re-send's free-text reason (up to 500 characters) is stored in audit metadata and is not filtered. It is admin-supplied text inside the school's own tenant, but it is the one place arbitrary text enters the audit trail.
 - The `/notifications/history` and classroom-summary drill-downs answer a foreign id with an empty result rather than a null or "not found". Nothing leaks; the response shape is simply weaker than the detail route's, so a caller cannot distinguish "not yours" from "nothing here".
 
 

@@ -264,7 +264,57 @@ export function toUserMessage(error: unknown): { message: string; known: boolean
   return { message: "انجام این عملیات ممکن نشد. لطفاً دوباره تلاش کنید.", known: false };
 }
 
+/**
+ * A failure, reduced to what is safe to write to a log.
+ *
+ * `DrizzleQueryError` is the reason this is not just `error.message`: its message is
+ * `Failed query: … params: …`, and the params are the row being written. A failed insert on
+ * the notification outbox therefore carried the message body and the guardian's number into
+ * the log — truncated to 300 characters, which shortens them without removing them.
+ *
+ * So a postgres-shaped error is reported by its SQLSTATE, constraint, and table instead, none
+ * of which carry a value. Everything else keeps its message, because a domain refusal like
+ * "School is not operational." is the useful part and has no parameters in it.
+ */
 export function safeLogMessage(error: unknown) {
-  if (error instanceof Error) return `${error.name}: ${error.message}`.slice(0, TRUNCATION);
-  return String(error).slice(0, TRUNCATION);
+  const postgres = postgresDetail(error);
+  if (postgres) return postgres;
+
+  if (error instanceof Error) return stripQueryParams(`${error.name}: ${error.message}`).slice(0, TRUNCATION);
+  return stripQueryParams(String(error)).slice(0, TRUNCATION);
+}
+
+/** The driver's own fields, from the error or a wrapped cause. */
+type PostgresError = { code?: string; constraint?: string; table?: string; name?: string };
+
+function postgresDetail(error: unknown): string | null {
+  const cases: PostgresError[] = [];
+  for (let current: unknown = error, depth = 0; current && depth < 4; depth += 1) {
+    const candidate = current as PostgresError & { cause?: unknown };
+    cases.push(candidate);
+    current = candidate.cause;
+  }
+
+  for (const candidate of cases) {
+    // `23505`, `23503`, `23514`, `42703` … a constraint or syntax failure. The fields below
+    // identify which rule was broken without quoting a row.
+    if (typeof candidate.code === "string" && /^[0-9A-Z]{5}$/.test(candidate.code)) {
+      const parts = [`${candidate.name ?? "PostgresError"} ${candidate.code}`];
+      if (candidate.constraint) parts.push(`constraint=${candidate.constraint}`);
+      if (candidate.table) parts.push(`table=${candidate.table}`);
+      return parts.join(" ");
+    }
+  }
+  return null;
+}
+
+/**
+ * Removes the `params: …` tail Drizzle appends to a query error.
+ *
+ * A second belt beside the check above, for a driver error whose code is missing but whose
+ * message still carries the bound values.
+ */
+function stripQueryParams(message: string) {
+  const marker = message.indexOf("params: ");
+  return marker === -1 ? message : `${message.slice(0, marker).trimEnd()} [params omitted]`;
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { safeLogMessage } from "@/lib/actions/messages";
 import { getDbPool } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { selectSmsProvider } from "@/lib/sms";
@@ -27,7 +28,10 @@ export async function GET() {
       sms: smsStatus(),
     });
   } catch (error) {
-    console.error("Health check failed", error);
+    // Reduced rather than printed whole: a connection failure's message can quote the
+    // connection string, and this endpoint is the one most likely to be hit by an operator
+    // watching a log.
+    console.error("Health check failed:", safeLogMessage(error));
 
     // The database answer is what makes this response a failure; SMS is reported when the
     // service is otherwise healthy, because a missing gateway is a deployment state the

@@ -82,3 +82,19 @@ export function endOfSchoolDay(businessDate: string, timezone: string): Date {
   const nextBusinessDate = nextDay.toISOString().slice(0, 10);
   return schoolLocalDateTimeToInstant(nextBusinessDate, "00:00", timezone);
 }
+
+/**
+ * How long a terminal notification keeps its message body and full recipient number.
+ *
+ * Measured from `processedAt`, the moment the row stopped changing. Thirty days is long
+ * enough for a school to answer "what exactly did we tell this family" and short enough
+ * that the content is not kept indefinitely; the number is a product decision, not a
+ * technical one, so it lives here as one named constant rather than inline in the query.
+ */
+export const NOTIFICATION_CONTENT_RETENTION_DAYS = 30;
+
+/** How many rows one cleanup batch touches. Matches the processor's own claim batch size. */
+export const REDACTION_BATCH_SIZE = 20;
+
+/** The text that replaces a redacted message. Visible in the interface, so it is Persian. */
+export const REDACTED_MESSAGE = "«متن این پیام پس از پایان مهلت نگهداری حذف شده است.»";

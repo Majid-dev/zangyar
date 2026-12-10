@@ -37,7 +37,7 @@ This command creates an isolated ephemeral database, applies migrations, runs pe
 
 ## Database integrity and concurrency tests
 
-Run `corepack pnpm test:integration:integrity` (30 cases).
+Run `corepack pnpm test:integration:integrity` (45 cases).
 
 Two suites that go around the services on purpose: they execute the statement PostgreSQL would
 receive and assert the database's own answer, so bypassing the application is the point rather than
@@ -61,6 +61,7 @@ an accident.
   transaction leaves no attempt record; three concurrent re-sends cannot exceed the cap of two; a
   competing lock waits and is refused by its own `statement_timeout` rather than hanging; and two
   simultaneous processor ticks deliver once.
+- `retention.integration.test.ts` (15 cases) — the content-retention policy against a real database. A terminal row older than the window is redacted; a younger one, a `PENDING` row, a `PROCESSING` row, and a row with no `processed_at` are all untouched however old. All three terminal statuses are covered, not only `SENT`. A record is redacted exactly once — a second run leaves `redacted_at` and `updated_at` where they were — and the batch limit holds, draining a backlog of 23 in pages of 20 then 3. What survives is asserted explicitly: status, attempt count, `cancel_reason`, re-send linkage, and the attempt record. The serialized row is checked to contain neither the student's name nor the original number, which is what makes "irreversible" testable. A school-scoped run leaves another school's rows alone. The OTP cases cover a spent challenge removed after the window, a live pending challenge kept, a recent consumed challenge kept for the rate limit, a long-expired pending one removed, and the batch limit.
 
 **Methodology note.** `Promise.all` is not treated as proof of concurrency anywhere here. Two
 promises interleave at await points without ever racing in PostgreSQL, so an assertion that passes

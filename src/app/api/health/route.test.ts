@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const query = vi.fn();
 
+vi.mock("server-only", () => ({}));
+
 vi.mock("@/lib/db", () => ({
   getDbPool: () => ({ query }),
 }));

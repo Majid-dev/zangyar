@@ -1212,6 +1212,12 @@ export const notificationOutbox = pgTable("notification_outbox", {
   resendOfId: uuid("resend_of_id"),
   lastError: text("last_error"),
   processedAt: timestamp("processed_at", { withTimezone: true, mode: "date" }),
+  // When this row's content was replaced. Delivery history keeps its status, attempts,
+  // timestamps, cancel reason, and re-send links; only the message body and the full
+  // recipient number go, once the row has been terminal for the retention window. A
+  // separate column rather than `updatedAt` because `updatedAt` moves on every claim,
+  // retry, and settings save, so it cannot answer "was this row's content removed".
+  redactedAt: timestamp("redacted_at", { withTimezone: true, mode: "date" }),
   ...timestamps,
 }, (table) => [
   unique("notification_outbox_school_id_unique").on(table.schoolId, table.id),
@@ -1263,6 +1269,11 @@ export const notificationOutbox = pgTable("notification_outbox", {
   // its name and stays for the tenant pages.
   index("notification_outbox_due_idx").on(table.status, table.nextAttemptAt),
   index("notification_outbox_created_idx").on(table.schoolId, table.createdAt),
+  // Partial: holds only terminal rows still awaiting redaction, so it shrinks as the cleanup
+  // runs and never carries the whole history. Written with `sql` because Drizzle's index
+  // builder has no partial-WHERE form.
+  index("notification_outbox_redaction_idx").on(table.processedAt)
+    .where(sql`${table.redactedAt} is null and ${table.status} in ('SENT', 'FAILED', 'CANCELLED')`),
 ]);
 
 export const notificationLogs = pgTable("notification_logs", {

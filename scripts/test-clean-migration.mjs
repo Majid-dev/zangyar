@@ -434,6 +434,31 @@ try {
   if (!(await migrated.query(`select indexname from pg_indexes where schemaname = 'public' and tablename = 'schools' and indexname = 'schools_code_unique'`)).rows.length) {
     throw new Error("Clean migration omitted the schools_code_unique index.");
   }
+
+  // Phase 9.5: content redaction is marked on the row itself, and its batch query has a
+  // partial index that only ever holds rows still awaiting redaction.
+  const redactionColumns = await migrated.query(`
+    select column_name, is_nullable from information_schema.columns
+    where table_schema = 'public' and table_name = 'notification_outbox' and column_name = 'redacted_at'
+  `);
+  if (redactionColumns.rows.length !== 1) {
+    throw new Error("Clean migration omitted notification_outbox.redacted_at.");
+  }
+  if (redactionColumns.rows[0].is_nullable !== "YES") {
+    // Every existing row predates the policy, so the column must accept null or the
+    // migration would have had to invent a redaction time for rows that have content.
+    throw new Error("Clean migration made notification_outbox.redacted_at mandatory.");
+  }
+  const redactionIndex = await migrated.query(`
+    select indexdef from pg_indexes
+    where schemaname = 'public' and tablename = 'notification_outbox' and indexname = 'notification_outbox_redaction_idx'
+  `);
+  if (redactionIndex.rows.length !== 1) {
+    throw new Error("Clean migration omitted the notification_outbox redaction index.");
+  }
+  if (!String(redactionIndex.rows[0].indexdef).includes("WHERE")) {
+    throw new Error("The notification_outbox redaction index must be partial.");
+  }
   await migrated.end();
 
   console.log(`Clean migration passed in database ${temporaryDatabase}.`);

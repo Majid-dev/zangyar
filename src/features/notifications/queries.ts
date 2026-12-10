@@ -204,7 +204,6 @@ export type NotificationDetail = {
     status: AttemptStatus;
     providerMessageId: string | null;
     errorCategory: string | null;
-    response: Record<string, unknown> | null;
     attemptedAt: Date;
   }[];
   /** The notification this one repeats, when it is a re-send; else null. */
@@ -336,9 +335,6 @@ export async function getNotificationDetailForContext(
       status: row.status,
       providerMessageId: row.providerMessageId,
       errorCategory: row.errorCategory,
-      // Provider payloads are shown as stored, minus nothing: the processor never writes a
-      // message body or a mobile number into this column, so there is nothing to redact.
-      response: row.response,
       attemptedAt: row.attemptedAt,
     })),
     original: originals[0] ?? null,

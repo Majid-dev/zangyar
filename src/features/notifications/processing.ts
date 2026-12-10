@@ -407,9 +407,11 @@ async function processOne(
 
     if (written.length === 0) return false;
 
-    // One record per provider call, whichever way it went. The provider payload is kept
-    // only when the provider sends one, and `errorCategory` is a short machine token rather
-    // than a sentence an operator might have to read a phone number out of.
+    // One record per provider call, whichever way it went. The provider payload is
+    // deliberately *not* stored: no surface reads it, and a real gateway's response may echo
+    // the recipient's number and the message text back. `providerMessageId` is the part with
+    // operational value — the gateway's own reference — and `errorCategory` is a short
+    // machine token rather than a sentence an operator might have to read a number out of.
     await tx.insert(notificationLogs).values({
       schoolId: row.schoolId,
       notificationOutboxId: row.id,
@@ -417,7 +419,6 @@ async function processOne(
       provider: outcome.providerName,
       providerMessageId: outcome.ok ? outcome.providerMessageId ?? null : null,
       status: outcome.ok ? "SENT" : willRetry ? "RETRYABLE" : "PERMANENT",
-      response: outcome.response ?? null,
       errorCategory: outcome.ok ? null : outcome.errorCategory,
       attemptedAt: now,
     }).onConflictDoNothing({ target: [notificationLogs.schoolId, notificationLogs.notificationOutboxId, notificationLogs.attemptNumber] });
