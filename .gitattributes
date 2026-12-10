@@ -1,0 +1,7 @@
+# package.json: one line ending, whatever writes it next.
+#
+# This file has no rule and no others do either, so its endings were whatever the
+# last writer emitted. It was CRLF for 67 lines; a tool rewrote it as LF; the next
+# four-line edit committed as 70 changed lines. With a rule, git normalises on
+# `add` and the working copy stays stable, so an edit diffs as the edit.
+package.json text eol=lf
