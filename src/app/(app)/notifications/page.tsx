@@ -5,75 +5,36 @@ import { requirePageAccess } from "@/features/shell/route-access";
 import { isOperationalSchool } from "@/features/schools/policy";
 import { getNotificationSettingsForContext } from "@/features/notifications/settings-queries";
 import { NotificationSettingsForm } from "@/features/notifications/components/notification-settings";
-import {
-  NOTIFICATIONS_PER_PAGE,
-  listNotificationClassroomsForContext,
-  listNotificationStudentsForContext,
-  listNotificationsForContext,
-} from "@/features/notifications/queries";
-import {
-  NotificationFilters,
-  NotificationList,
-  NotificationPagination,
-} from "@/features/notifications/components/notification-list";
-import { notificationListFilterSchema } from "@/features/notifications/schema";
 
 /**
- * Notification settings and delivery history.
+ * Notification settings.
  *
- * Two questions, one page: what the school tells families, and what it has recently tried
- * to. They belong together because the second is how an administrator checks the first — a
- * switch that says "on" above a queue full of failures is a different situation from the
- * same switch above messages that arrived.
- *
- * The list is the school's own outbox, read through the verified membership context, so a
- * `classroomId` or `studentId` in the query string is a filter over rows the school already
- * owns and never a way to reach another tenant. A malformed parameter is dropped and the
- * page degrades to the unfiltered list, rather than failing the whole screen over one bad
- * link.
+ * What the school tells families, and nothing else. The delivery history that used to sit
+ * below these switches moved to `/notifications/history` (ADR-089): a switch that says "on"
+ * and a queue of failures are two different questions, and a page holding both answered the
+ * second one only after scrolling past the first.
  *
  * Only a School Admin reaches the page; every action behind it is gated again in its
  * service, so hiding a control from a teacher is presentation and not the boundary.
  *
- * A suspended or archived school still reads this page — its history and its choices are
- * its own — but the settings form is withheld, because the service refuses the write and a
- * form that can only fail is worse than a sentence saying why.
+ * A suspended or archived school still reads this page — its choices are its own — but the
+ * form is withheld, because the service refuses the write and a form that can only fail is
+ * worse than a sentence saying why.
  */
-export default async function NotificationsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+export default async function NotificationsPage() {
   const access = await requirePageAccess(["SCHOOL_ADMIN"]);
   if (access.blocked) return access.blocked;
 
-  const params = await searchParams;
-  const text = (value: string | string[] | undefined) => (typeof value === "string" ? value : undefined);
-
-  const parsed = notificationListFilterSchema.safeParse({
-    status: text(params.status),
-    eventType: text(params.eventType),
-    classroomId: text(params.classroomId),
-    studentId: text(params.studentId),
-    fromDate: text(params.fromDate),
-    toDate: text(params.toDate),
-    page: text(params.page),
-  });
-  const filter = parsed.success ? parsed.data : {};
-
-  const [notificationSettings, list, classrooms, students] = await Promise.all([
-    getNotificationSettingsForContext(access.context),
-    listNotificationsForContext(access.context, filter),
-    listNotificationClassroomsForContext(access.context),
-    listNotificationStudentsForContext(access.context, filter.classroomId),
-  ]);
-
-  const filtered = Boolean(filter.status || filter.eventType || filter.classroomId || filter.studentId || filter.fromDate || filter.toDate);
+  const notificationSettings = await getNotificationSettingsForContext(access.context);
   const settingsEditable = isOperationalSchool(access.context.school.status);
 
   return (
     <AppPage>
       <PageHeader
-        breadcrumbs={[{ label: "داشبورد", href: "/dashboard" }, { label: "اطلاع‌رسانی" }]}
-        title="اطلاع‌رسانی"
-        description="تصمیم‌های مدرسه درباره‌ی اینکه کدام رویدادهای حضور و فعالیت به خانواده‌ها پیامک شود، و پیام‌هایی که تاکنون در صف ارسال قرار گرفته‌اند."
-        action={<BackLink href="/dashboard">بازگشت به داشبورد</BackLink>}
+        breadcrumbs={[{ label: "داشبورد", href: "/dashboard" }, { label: "اطلاع‌رسانی" }, { label: "تنظیمات اطلاع‌رسانی" }]}
+        title="تنظیمات اطلاع‌رسانی"
+        description="تصمیم‌های مدرسه درباره‌ی اینکه کدام رویدادهای حضور و فعالیت به خانواده‌ها پیامک شود."
+        action={<BackLink href="/notifications/history">مشاهده‌ی سابقه ارسال</BackLink>}
       />
 
       {/* The settings and their margin note sit the way `/settings` lays out its own:
@@ -90,7 +51,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
               {access.context.school.status === "SUSPENDED"
                 ? "مدرسه در وضعیت «معلق» است و تنظیم‌های اطلاع‌رسانی تا فعال‌شدن دوباره‌ی مدرسه قابل تغییر نیست."
                 : "مدرسه در وضعیت «بایگانی‌شده» است و تنظیم‌های اطلاع‌رسانی دیگر قابل تغییر نیست."}{" "}
-              پیام‌های موجود و سابقه‌ی ارسال همچنان در پایین همین صفحه قابل مشاهده‌اند.
+              پیام‌های موجود و سابقه‌ی ارسال همچنان در صفحه‌ی «سابقه ارسال» قابل مشاهده‌اند.
             </p>
           </Panel>
         )}
@@ -109,40 +70,6 @@ export default async function NotificationsPage({ searchParams }: { searchParams
           </ul>
         </aside>
       </div>
-
-      <section aria-labelledby="delivery-history" className="mt-12 border-t border-border pt-8">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-          <h2 id="delivery-history" className="text-base font-black text-primary">سابقه‌ی ارسال</h2>
-          <p className="max-w-prose text-xs leading-6 text-muted">
-            «پذیرفته‌شده توسط سرویس» یعنی سرویس پیامک پیام را تحویل گرفته است؛ رسیدن آن به گوشی خانواده تأیید نشده و در این صفحه ادعا نمی‌شود.
-          </p>
-        </div>
-
-        <Panel className="mt-4">
-          <NotificationFilters
-            classrooms={classrooms}
-            students={students}
-            values={{
-              status: filter.status,
-              eventType: filter.eventType,
-              classroomId: filter.classroomId,
-              studentId: filter.studentId,
-              fromDate: filter.fromDate,
-              toDate: filter.toDate,
-            }}
-          />
-        </Panel>
-
-        <NotificationList
-          rows={list.rows}
-          emptyMessage={
-            filtered
-              ? "با این فیلترها پیامی پیدا نشد. محدوده را بازتر کنید."
-              : "هنوز پیامی برای خانواده‌ها در صف قرار نگرفته است. با فعال‌کردن اطلاع‌رسانی، پیام‌های رویدادهای بعدی اینجا دیده می‌شوند."
-          }
-        />
-        <NotificationPagination page={list.page} total={list.total} perPage={NOTIFICATIONS_PER_PAGE} />
-      </section>
     </AppPage>
   );
 }

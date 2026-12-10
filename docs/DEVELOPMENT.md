@@ -112,7 +112,7 @@ a hand-edited request cannot store a participation code on a homework activity.
 ## Activity notifications
 
 The notification settings live at `/notifications`, beside the school's other decisions about
-what it tells families. There are two group switches — attendance and classroom activity — plus,
+what it tells families; the delivery history is the separate `/notifications/history` page. There are two group switches — attendance and classroom activity — plus,
 per activity category, an independent switch and one result rule. All of it is reachable by a
 School Admin and refused to a teacher. When a category qualifies, recording a result for a
 student for the first time queues one SMS per SMS-eligible guardian in `notification_outbox`
@@ -136,7 +136,7 @@ anything on this path.
 Phase 8 is implemented; the design and the map from decision to code are in
 `docs/PHASE8_NOTIFICATIONS.md`. The SMS provider seam, the outbox processor, school-level
 notification rules, attempt history in `notification_logs`, manual re-send, and the
-`/notifications` delivery list (with `/notifications/[id]`) all exist.
+`/notifications/history` delivery list (with `/notifications/[id]`) all exist.
 
 **SMS provider configuration**
 
@@ -208,8 +208,9 @@ replaced by a locked panel and every settings write is refused by the service.
 
 **Where to look**
 
-`/notifications` is the School Admin's delivery screen: a filtered, paged list above the settings,
-and `/notifications/<id>` for one message's attempt history and audit events. «پذیرفته‌شده توسط
+`/notifications/history` is the School Admin's delivery screen: a filtered, paged list, and
+`/notifications/<id>` for one message's attempt history and audit events. The settings that decide
+what gets sent live on `/notifications` itself (ADR-089). «پذیرفته‌شده توسط
 سرویس» means the SMS gateway took the message; the product does not claim it reached a handset,
 and no screen says otherwise. Reading a page never claims a row or calls a provider.
 

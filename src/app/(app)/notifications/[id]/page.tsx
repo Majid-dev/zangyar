@@ -52,11 +52,12 @@ export default async function NotificationDetailPage({ params }: { params: Promi
         breadcrumbs={[
           { label: "داشبورد", href: "/dashboard" },
           { label: "اطلاع‌رسانی", href: "/notifications" },
+          { label: "سابقه ارسال", href: "/notifications/history" },
           { label: "جزئیات پیام" },
         ]}
         title={notification.studentName ?? "پیام بدون دانش‌آموز"}
         description={`${NOTIFICATION_EVENT_LABELS[notification.eventType]}${notification.classroomName ? ` · ${notification.classroomName}` : ""}${notification.eventDate ? ` · ${formatPersianDateShort(notification.eventDate)}` : ""}`}
-        action={<BackLink href="/notifications">بازگشت به سابقه‌ی ارسال</BackLink>}
+        action={<BackLink href="/notifications/history">بازگشت به سابقه‌ی ارسال</BackLink>}
       />
 
       {/* The facts, as a quiet definition list rather than cards: this is one record, and

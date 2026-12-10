@@ -13,6 +13,12 @@ const iconPaths: Record<NavIconName, React.ReactNode> = {
   // open book already means "the structure page", so the schedule needs its own shape.
   timetable: <><rect x="3" y="4.5" width="18" height="16" rx="2" /><path d="M3 9h18" /><path d="M8.5 4.5V9M15.5 4.5V9" /><rect x="6.5" y="11.5" width="4" height="3" rx="0.6" fill="currentColor" stroke="none" /><path d="M14 13h3.5M6.5 17h4M14 17h3.5" /></>,
   attendance: <><path d="M4 12.5 9 17l11-11" /><circle cx="12" cy="12" r="9" /></>,
+  // The four academic-structure glyphs are the ones `/academics` already draws for the
+  // same four destinations, so a menu entry and its page do not show two different shapes.
+  school: <><path d="m3 10 9-6 9 6" /><path d="M5 9v10h14V9" /><path d="M9 19v-6h6v6" /><path d="M3 20h18" /></>,
+  catalog: <><path d="M4 4.5h6a2 2 0 0 1 2 2V20a2 2 0 0 0-2-2H4z" /><path d="M20 4.5h-6a2 2 0 0 0-2 2V20a2 2 0 0 1 2-2h6z" /><path d="M7 8h2M15 8h2M7 12h2M15 12h2" /></>,
+  shift: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
+  hours: <><path d="M4 19.5h16" /><rect x="6" y="12" width="3" height="7.5" rx="1" /><rect x="11" y="8" width="3" height="11.5" rx="1" /><rect x="16" y="5" width="3" height="14.5" rx="1" /></>,
   activities: <><path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z" /><path d="m19 16 .6 1.9L21.5 18l-1.9.6L19 20.5l-.6-1.9-1.9-.6 1.9-.6z" /></>,
   // Ascending bars against a baseline: a report reads numbers in order, not a document.
   reports: <><path d="M4 20h16" /><rect x="6" y="12" width="3" height="5" rx="0.6" /><rect x="11" y="8" width="3" height="9" rx="0.6" /><rect x="16" y="4" width="3" height="13" rx="0.6" /></>,

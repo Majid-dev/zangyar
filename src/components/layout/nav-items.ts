@@ -10,6 +10,12 @@ export type NavIconName =
   | "timetable"
   | "attendance"
   | "activities"
+  // The academic-structure group's own children: the school's identity, its grade/lesson
+  // catalogue, and its bell schedule — the shapes `/academics` already draws for them.
+  | "school"
+  | "catalog"
+  | "shift"
+  | "hours"
   | "reports"
   | "notifications"
   // Platform surface. `schools` is a building, `calendar` a year, `admins` a person
@@ -22,40 +28,61 @@ export type NavIconName =
   | "settings";
 
 export type NavItem = {
-  href: string;
+  href?: string;
   label: string;
   icon: NavIconName;
   roles?: readonly SchoolRole[];
   disabled?: boolean;
   attention?: boolean;
+  children?: readonly NavItem[];
 };
 
-export type NavSection = { label: string; items: readonly NavItem[] };
+export type NavSection = { label?: string; items: readonly NavItem[] };
 
 const SCHOOL_NAV_SECTIONS: readonly NavSection[] = [
   {
-    label: "نمای کلی",
-    items: [{ href: "/dashboard", label: "داشبورد", icon: "dashboard" }],
-  },
-  {
-    label: "مدیریت مدرسه",
     items: [
-      // The transfer route and its services stay in place; only the menu entry is gone, so
-      // transfers are reached from the page that owns them rather than from the sidebar.
-      { href: "/students", label: "دانش‌آموزان", icon: "students", roles: ["SCHOOL_ADMIN"] },
-      { href: "/teachers", label: "دبیران", icon: "teachers", roles: ["SCHOOL_ADMIN"] },
-      { href: "/academics/classrooms", label: "کلاس‌ها", icon: "classrooms", roles: ["SCHOOL_ADMIN"] },
-      { href: "/academics/timetable", label: "برنامه هفتگی", icon: "timetable", roles: ["SCHOOL_ADMIN"] },
-      { href: "/academics", label: "ساختار آموزشی", icon: "academics", roles: ["SCHOOL_ADMIN"] },
-    ],
-  },
-  {
-    label: "عملیات روزانه",
-    items: [
+      { href: "/dashboard", label: "داشبورد", icon: "dashboard" },
+      {
+        label: "مدیریت مدرسه",
+        icon: "classrooms",
+        children: [
+          { href: "/students", label: "دانش‌آموزان", icon: "students", roles: ["SCHOOL_ADMIN"] },
+          { href: "/teachers", label: "دبیران", icon: "teachers", roles: ["SCHOOL_ADMIN"] },
+          { href: "/academics/classrooms", label: "کلاس‌ها", icon: "classrooms", roles: ["SCHOOL_ADMIN"] },
+          { href: "/academics/timetable", label: "برنامه هفتگی", icon: "timetable", roles: ["SCHOOL_ADMIN"] },
+        ],
+      },
+      {
+        label: "ساختار آموزشی",
+        icon: "academics",
+        children: [
+          { href: "/academics/school", label: "تنظیمات مدرسه", icon: "school", roles: ["SCHOOL_ADMIN"] },
+          { href: "/academics/years", label: "سال‌های تحصیلی", icon: "calendar", roles: ["SCHOOL_ADMIN"] },
+          { href: "/academics/catalog", label: "پایه و درس", icon: "catalog", roles: ["SCHOOL_ADMIN"] },
+          { href: "/academics/periods", label: "شیفت و زنگ", icon: "shift", roles: ["SCHOOL_ADMIN"] },
+          { href: "/academics/hours", label: "ساعات موظفی دبیران", icon: "hours", roles: ["SCHOOL_ADMIN"] },
+        ],
+      },
       { href: "/attendance", label: "حضور و غیاب", icon: "attendance", roles: ["SCHOOL_ADMIN", "TEACHER"], attention: true },
-      { href: "/activities", label: "فعالیت‌های کلاسی", icon: "activities", roles: ["SCHOOL_ADMIN", "TEACHER"] },
-      { href: "/reports", label: "گزارش‌ها", icon: "reports", roles: ["SCHOOL_ADMIN", "TEACHER"] },
-      { href: "/notifications", label: "اطلاع‌رسانی", icon: "notifications", roles: ["SCHOOL_ADMIN"] },
+      { href: "/activities", label: "فعالیت کلاسی", icon: "activities", roles: ["SCHOOL_ADMIN", "TEACHER"] },
+      {
+        label: "اطلاع‌رسانی",
+        icon: "notifications",
+        children: [
+          { href: "/notifications", label: "تنظیمات اطلاع‌رسانی", icon: "settings", roles: ["SCHOOL_ADMIN"] },
+          { href: "/notifications/history", label: "سابقه ارسال", icon: "notifications", roles: ["SCHOOL_ADMIN"] },
+        ],
+      },
+      {
+        label: "گزارش‌ها",
+        icon: "reports",
+        children: [
+          { href: "/reports", label: "گزارش روزانه", icon: "reports", roles: ["SCHOOL_ADMIN", "TEACHER"] },
+          { href: "/reports?view=monthly", label: "گزارش ماهانه", icon: "reports", roles: ["SCHOOL_ADMIN", "TEACHER"] },
+          { href: "/reports?view=classroom", label: "خلاصه کلاس", icon: "classrooms", roles: ["SCHOOL_ADMIN", "TEACHER"] },
+        ],
+      },
     ],
   },
 ];
@@ -63,15 +90,20 @@ const SCHOOL_NAV_SECTIONS: readonly NavSection[] = [
 /**
  * Navigation is a presentation concern only: hidden items are still protected by
  * server-side authorization. Role filtering here keeps the shell honest, not secure.
+ * A group whose children are all filtered out disappears with them.
  */
 export function navigationForRole(role: SchoolRole | null): NavSection[] {
+  const filterItems = (items: readonly NavItem[]): NavItem[] =>
+    items.flatMap((item) => {
+      if (!item.disabled && item.roles && (role === null || !item.roles.includes(role))) return [];
+      if (!item.children) return [item];
+      const children = filterItems(item.children);
+      return children.length > 0 ? [{ ...item, children }] : [];
+    });
+
   return SCHOOL_NAV_SECTIONS.map((section) => ({
     label: section.label,
-    items: section.items.filter((item) => {
-      if (item.disabled) return true;
-      if (!item.roles) return true;
-      return role !== null && item.roles.includes(role);
-    }),
+    items: filterItems(section.items),
   })).filter((section) => section.items.length > 0);
 }
 

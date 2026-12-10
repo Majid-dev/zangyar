@@ -25,6 +25,7 @@ export async function resendNotificationAction(_previous: unknown, formData: For
       reason: String(formData.get("reason") ?? ""),
     });
     revalidatePath("/notifications");
+    revalidatePath("/notifications/history");
     return { id: created.id };
   }, "درخواست ارسال دوباره ثبت شد و پیام در صف قرار گرفت.");
 }
