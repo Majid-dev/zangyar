@@ -11,6 +11,18 @@ import { enrollments, students } from "@/lib/db/schema";
  */
 type Db = ReturnType<typeof getDb>;
 
+/**
+ * Random decimal digits, for a fixture identifier that must not collide.
+ *
+ * A UUID's hex characters are not digits: a helper that strips `a`–`f` leaves roughly five
+ * usable digits padded with zeros, so two suites running together could mint the same
+ * national ID. This draws from the same source without discarding entropy.
+ */
+export function randomDigitString(length: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (byte) => String(byte % 10)).join("");
+}
+
 export function insertStudentIdentity(
   input: {
     id?: string;

@@ -112,30 +112,31 @@ a hand-edited request cannot store a participation code on a homework activity.
 ## Activity notifications
 
 The notification settings live at `/notifications`, beside the school's other decisions about
-what it tells families. The activity-notification switch is a single school-wide boolean,
-reachable by a School Admin and refused to a teacher. When it is on, recording an outcome of
-`NOT_PARTICIPATED`, `WEAK`, or `ZERO` for a student for the first time queues one SMS per
-SMS-eligible guardian in `notification_outbox` (`eventType = 'ACTIVITY'`), inside the same
-transaction that writes the outcome. The message is `زنگ‌یار: {student} — {activity}
-({category})، {Jalali date}: {outcome label}`; the teacher's note and the activity
-description are deliberately excluded.
+what it tells families. There are two group switches — attendance and classroom activity — plus,
+per activity category, an independent switch and one result rule. All of it is reachable by a
+School Admin and refused to a teacher. When a category qualifies, recording a result for a
+student for the first time queues one SMS per SMS-eligible guardian in `notification_outbox`
+(`eventType = 'ACTIVITY'`), inside the same transaction that writes the result. The message is
+`زنگ‌یار: {student} — {activity} ({category})، {Jalali date}: {outcome label}`; the teacher's
+note and the activity description are deliberately excluded.
 
-What does *not* queue a message: a correction or re-save of an existing result, the positive
-and neutral outcomes, any exam score, an archived activity, and a school with the switch off. Enabling
-the switch does not re-notify outcomes already stored. Removing an outcome withdraws its
-pending intent; if the intent was already attempted the removal is refused, because the
-message cannot be unsent.
+What does *not* queue a message: a correction or re-save of an existing result, an archived
+activity, a result that does not match its category's rule, and a school with the switch off.
+Enabling the switch does not re-notify outcomes already stored. Removing an outcome withdraws its
+pending intent; if the intent was already attempted the removal is refused, because the message
+cannot be unsent.
 
-Nothing is delivered yet. The outbox item stays `PENDING` until the Phase 8 processor
-exists, so a missing or failing SMS provider cannot affect an outcome save — the write has
-already committed. The four attendance notification flags are separate, are read only by
-attendance submission, and are not touched by anything on this path.
+The outbox item stays `PENDING` until the processor's next tick, so a missing or failing SMS
+provider cannot affect an outcome save — the write has already committed. The attendance
+notification rules are separate, are read only by attendance submission, and are not touched by
+anything on this path.
 
-### Planned delivery setup (Phase 8)
+### Delivery setup (Phase 8 — complete)
 
-Phase 8 is partly built; the approved plan is `docs/PHASE8_NOTIFICATIONS.md`. The SMS provider
-seam (Task 8.2) and the outbox processor (Task 8.3) exist. School-level notification rules,
-attempt history in `notification_logs`, and manual re-send do not.
+Phase 8 is implemented; the design and the map from decision to code are in
+`docs/PHASE8_NOTIFICATIONS.md`. The SMS provider seam, the outbox processor, school-level
+notification rules, attempt history in `notification_logs`, manual re-send, and the
+`/notifications` delivery list (with `/notifications/[id]`) all exist.
 
 **SMS provider configuration**
 
@@ -171,8 +172,9 @@ The processor is an interval started from `src/instrumentation.ts`. Watch `corep
   Vitest so tests drive `processNotifications()` directly.
 - `NOTIFICATION_PROCESS_INTERVAL_SECONDS` changes the interval (default 60).
 - With no provider configured, a tick logs `no SMS provider configured; notifications remain
-  pending` and touches nothing — rows stay `PENDING` and no attempt is spent. Health reporting
-  for that state is Task 8.4.
+  pending` and touches nothing — rows stay `PENDING` and no attempt is spent.
+  `GET /api/health` reports `sms: "ok" | "unconfigured"` from the same provider selection the
+  processor uses (provider presence only — no name, credential, message, or recipient).
 
 One tick can also be run without the server:
 
@@ -194,11 +196,15 @@ guardian then opts out, the next tick cancels it like any other message.
 **Notification rules**
 
 `/notifications` is where a School Admin decides what the school is told. Attendance: a group
-switch, the four status checkboxes, and a window of زنگ ۱ … زنگ ۱ و ۲ و ۳ و ۴. The message is
-decided when the register for the window's last lesson arrives and covers the whole window; a
-window longer than the day's lessons never closes, so nothing is sent. Activities: a group
-switch and, per category, a switch and one result rule. Changing any of it affects future
+switch, the four status checkboxes, and independently selectable windows over the first N lessons
+— the options are the school's own period count and each chip is labelled from its lesson count.
+The message is decided when the register for a selected window's last lesson arrives and covers
+that window; a window longer than the day's lessons never closes, so nothing is sent. Activities:
+a group switch and, per category, a switch and one result rule. Changing any of it affects future
 events only — rows already in the queue keep their decision and text.
+
+A suspended or archived school can still read this page and its history, but the settings form is
+replaced by a locked panel and every settings write is refused by the service.
 
 **Where to look**
 

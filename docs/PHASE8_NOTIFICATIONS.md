@@ -1,15 +1,17 @@
-# Phase 8 — Notification outbox and SMS processing (plan)
+# Phase 8 — Notification outbox and SMS processing
 
-**Status:** Planned. This document is the approved design for Phase 8; no code in it exists yet.
-Task 8.1 produced it. Tasks 8.2 (provider seam), 8.3 (processor), 8.4 (attempt logs, audit, re-send) 8.5 (visibility) and 8.6 (school rules) are implemented. Decisions live in
-`docs/DECISIONS.md` ADR-080 … ADR-085; this file is the working plan and the map from decision to code.
+**Status:** Complete. Every task in the 8.1 plan is implemented and covered by persisted tests:
+8.2 (provider seam), 8.3 (processor), 8.4 (attempt logs, audit, re-send), 8.5 (visibility) and
+8.6 (school rules). Decisions live in `docs/DECISIONS.md` ADR-080 … ADR-088; this file is the
+working plan and the map from decision to code. Sections below describe the delivered behaviour
+unless they are explicitly marked as the original plan.
 
 ## 1. Existing implementation (Phase 6 + Phase 7.5)
 
 Stack: Next.js 16 App Router (Route Handlers and Server Actions), React 19, strict TypeScript,
 Drizzle ORM 0.45, PostgreSQL 17, Better Auth, Vitest. pnpm + Node LTS, Docker Compose for local
-PostgreSQL. There is **no** background job runner, no cron, no worker process, no `instrumentation.ts`,
-and no `after()` call anywhere in the repository.
+PostgreSQL. There is still **no** separate background job runner, cron, or worker process: delivery
+runs as an interval started from `src/instrumentation.ts` (ADR-082).
 
 Already built:
 
@@ -24,11 +26,11 @@ Already built:
   Corrections queue nothing. `removeActivityOutcome` deletes `PENDING` intents and refuses when one
   was already attempted.
 - Tables `notification_outbox` and `notification_logs` (schema in `src/lib/db/schema.ts`), both fully
-  migrated and constrained. **Nothing writes `notification_logs` and nothing ever transitions a row
-  out of `PENDING`.** There is no processor.
-- Settings: `/notifications` is a School Admin page holding the single activity switch. The four
-  attendance booleans exist in the schema and are read by attendance submission, but **no UI or
-  service writes them** — a Phase 6 gap, closed by Task 8.5.
+  migrated and constrained. At the time of writing nothing wrote `notification_logs` and nothing
+  transitioned a row out of `PENDING`; Task 8.3 added the processor and Task 8.4 the attempt history.
+- Settings: `/notifications` is a School Admin page. At the time of writing it held only the single
+  activity switch, and the four attendance booleans were written by no UI — Task 8.6 closed that with
+  the two rule cards.
 - Audit: `writeAuditEvent` → `audit_logs`; rule changes already emit
   `SCHOOL_NOTIFICATION_POLICY_UPDATED`. `actor_user_id` is `NOT NULL` with an FK to `users`.
 - Tenant: every read and write is scoped by `schoolId` from verified membership; source rows and
@@ -57,7 +59,9 @@ Keep the five existing statuses. `SKIPPED`/`EXPIRED` are **not** new enum values
 decided against is `CANCELLED` plus `cancel_reason`, which answers "why" without an enum migration
 and keeps the Phase 6 status model. `FAILED` means the retry ceiling was exhausted.
 
-New tables (rules, Task 8.5 writes them, 8.3 migrates them):
+**Planned, then rejected in favour of columns.** Task 8.1 proposed two rule tables; Task 8.6 shipped
+the same choices as columns on `school_settings` (ADR-088) and records the reason there. The plan is
+kept for history:
 
 ```text
 attendance_notification_rules
@@ -75,9 +79,11 @@ activity_notification_rules
   check: scoreThreshold only for categories whose result shape is SCORE
 ```
 
-`school_settings` gains `notifyOnAttendance boolean not null default false` — the event-selection gate
-required by 7.1 — and retires `notifyOnPresent/Absent/Late/Excused` (backfill decision pending, §11).
-`notifyOnActivity` stays as-is and becomes the activity half of the same choice.
+**As built:** `school_settings` gained `notifyOnAttendance` (the event-selection gate required by
+7.1), the four status flags stay and *are* the status selection, `attendanceNotifyPeriods` holds the
+windows, and `notifyOnActivity` plus a switch and mode per category cover the activity half. The
+columns the plan said would be retired were instead kept as the selection they already were, so no
+data migration was needed and a school's existing choice survived.
 
 No notification-status-history table. `notification_logs` is the attempt history (append-only, one row
 per provider call); the current state is the outbox row; `cancel_reason` explains a cancellation; the
@@ -162,8 +168,8 @@ when a school's day ends.
 processor derives the deadline from the source row's business date and the school's timezone at
 claim time. Phase 6 and 7 intents stay byte-for-byte unchanged, no backfill invents a deadline, and
 a school's timezone correction applies to pending rows. Only `claimed_at` and `cancel_reason` were
-added (migration `0032_phase8_outbox_processing`). The rule tables, `resend_of_id`, and manual
-re-send remain future tasks.
+added (migration `0032_phase8_outbox_processing`). The rule tables were replaced by settings columns
+(§2), and `resend_of_id` plus manual re-send landed in Task 8.4 (§4b), not later.
 
 ## 4b. Reliability, traceability, re-send (Task 8.4 — implemented)
 
@@ -270,10 +276,12 @@ right shape.
 - `notify_on_attendance` is the group switch. With it off no attendance intent is written,
   whatever the status flags say. The four status flags are still stored, so turning the switch
   off and back on restores the selection.
-- `attendance_notify_periods` (integer[]) is the set of cumulative windows that notify, by
-  length: `[1,3]` means «زنگ ۱» and «زنگ ۱ تا ۳», each closing on its own lesson. The offered
-  options are the school's own period count, read from `school_periods`; a window longer than
-  the school's last lesson is refused rather than stored. Independent, not a prefix.
+- `attendance_notify_periods` (integer[]) is the set of windows that notify, by length: `[1,3]`
+  means «زنگ ۱» and «زنگ ۱ تا ۳», each closing on its own lesson. The offered options are the
+  school's own period count, read from `school_periods`; a window longer than the school's last
+  lesson is refused rather than stored. Independent, not a prefix. The chip label is derived from
+  the lesson count (`attendancePeriodLabel` in `rules.ts`), so a school with more than four
+  periods gets a labelled option for every one it has.
 - **Evaluation is a day aggregate, decided when the register for lesson N arrives.** The
   service collects the student's records in lessons 1..N for the class on that date, keeps the
   ones whose status is selected, and — if there is at least one — writes one message naming
@@ -322,38 +330,32 @@ byte-for-byte unchanged. Both behaviours are pinned by tests.
 - Consent withdrawal, expiry, and school suspension are decided before the send, so they are not
   duplicates — they are non-sends.
 
-## 6. Rules model (Task 8.5)
+## 6. Rules model (as built — ADR-088)
 
 Evaluation stays where Phase 6/7 put it: **at intent creation, inside the domain transaction**. No
 matching event → no outbox row. Rows already queued are never rewritten by a later rule change; the
-message, mobile, guardian, source reference and `policy_decision` are snapshots. This is already true
-for both event types and needs no change beyond the rule lookup itself.
+message, mobile, guardian, source reference and `policy_decision` are snapshots.
 
-Event selection (7.1): attendance iff `notifyOnAttendance`; activity iff `notifyOnActivity`; both,
-either, or neither by combining the two booleans. Never one global switch.
+Event selection: attendance iff `notifyOnAttendance`; activity iff `notifyOnActivity`; both, either,
+or neither by combining the two booleans. Never one global switch.
 
-Attendance (7.2): an intent is written iff the record's session period has a row for that
-`(periodId, status)` in `attendance_notification_rules`. The service resolves the period from
-`attendance_sessions` (the record does not carry it), so the rule names a real period of this school
-and nothing is hardcoded. Combinations like "absence in period 1", "late in period 2", "never for
-present" are just rows. The four statuses are the existing `attendance_status` enum.
+**Not the per-period rule table this section originally planned.** The delivered model is columns on
+`school_settings`, because each choice is a setting rather than a record:
 
-Activity (7.3): an intent is written iff the activity's `category` has a matching rule for the
-record's outcome, or — for a scored category — a `SCORE_BELOW` rule with `score <= threshold`.
-Outcome codes come from `policy.ts` (`outcomeCodesFor(category)`), so no second vocabulary exists.
-Group work: one toggle for `NOT_PARTICIPATED`. Homework: toggles for `WEAK` and `ZERO`. Exam:
-`SCORE_BELOW` with a configurable threshold (default 10, half-point steps). The fixed
-`NOTIFIABLE_ACTIVITY_OUTCOMES` list becomes the **seed** for a new school's rules, not the policy —
-that is the one place where Phase 7 behaviour is reinterpreted, and it is backward-compatible because
-seeded rows reproduce it exactly (ADR-084 supersedes ADR-076 item 1's fixed list).
+- Attendance: `notify_on_attendance` (group switch), the four status flags (the selected statuses),
+  and `attendance_notify_periods` (an integer array of independently selectable windows). When the
+  register for a selected window's last lesson arrives, the student's statuses across lessons 1..N are
+  judged together and one message names each qualifying lesson (`qualifiesForAttendance`). The offered
+  windows are the school's own period count; a window longer than the school's last lesson is refused.
+- Activity: `notify_on_activity` (group switch) plus a switch and one mode per category —
+  `ALL_RESULTS`/`NON_PARTICIPATION_ONLY`, `ALL_SCORES`/`SCORES_BELOW_10` (strictly below ten),
+  `ALL_OUTCOMES`/`WEAK_AND_ZERO`. `qualifiesForActivityOutcome` is the one predicate. `WEAK`/`ZERO`
+  is the seed the strict modes reproduce; there is no homework numeric threshold.
 
-Settings surface: extend the existing `/notifications` page. It is already School Admin-only, already
-the home of the activity switch, and already the page whose description says it answers "what do we
-send to guardians". Sections: event selection, attendance matrix (rows = periods, columns = four
-statuses), activity rules per category with the exam threshold. Validation is Zod at the action
-boundary: period ids must belong to the verified school (resolved through `school_periods.schoolId`,
-never trusted), status from the enum, category/outcome from `policy.ts`, threshold 0–20 in half steps;
-`SCHOOL_ADMIN` is required in the service, not just in the page. Every write is one transaction and
+Settings surface: the existing `/notifications` page, School Admin-only, two cards with independent
+saves. Validation is Zod at the action boundary, `SCHOOL_ADMIN` is required in the service, every
+window must be a lesson the school has, every write is one transaction emitting
+`SCHOOL_NOTIFICATION_POLICY_UPDATED`, and a non-operational school is refused.
 emits `SCHOOL_NOTIFICATION_POLICY_UPDATED` with the changed section in metadata.
 
 ## 7. Consent, school status, expiry
@@ -362,17 +364,22 @@ emits `SCHOOL_NOTIFICATION_POLICY_UPDATED` with the changed section in metadata.
   `CONSENT_WITHDRAWN` (or `GUARDIAN_INACTIVE` when the guardian row itself is not `ACTIVE`). The
   reason is visible on the row; the attempt is *not* written to `notification_logs` because the
   provider was never called. Snapshot preserved, consent wins.
-- **Suspended/archived school (approved):** the claim query joins `schools` and requires `ACTIVE`, so
-  these rows are never claimed and cost nothing per tick. Reactivation resumes only rows whose
-  `expires_at` is still in the future; the expiry sweep cancels the rest as `EXPIRED`. Attendance
-  for earlier days is never delivered late.
-- **Validity windows:** attendance `expires_at` = the end of the attendance event's school-local day
-  (`businessDate` + the school's `timezone`, via `schoolLocalDateTimeToInstant`, never the server
-  clock). Activity: see unresolved decision 2.
+- **Suspended/archived school (approved and implemented):** the claim query joins `schools` and
+  requires `ACTIVE`, so these rows are never claimed and cost nothing per tick. Reactivation resumes
+  only rows whose event day has not ended; the expiry sweep cancels the rest as `EXPIRED`. Attendance
+  for earlier days is never delivered late. An archived school never reactivates, so its backlog
+  self-drains through the same expiry sweep. Notification *settings* are also refused for a
+  non-operational school (`saveAttendanceNotificationSettings` / `saveActivityNotificationSettings`
+  check `isOperationalSchool`), and `/notifications` renders a locked panel instead of the form.
+- **Validity windows (as built, not as first planned):** there is **no** stored `expires_at` column.
+  Validity is derived at claim time from the source: the end of the event's school-local day
+  (`businessDate` for attendance, the activity's date for activities), resolved with the school's
+  `timezone` via `schoolLocalDateTimeToInstant`, never the server clock. That is why Phase 6/7 rows
+  needed no backfill and a timezone correction applies to pending rows.
 - Provider unconfigured: nothing is claimed, so there is no retry churn and `attempt_count` does not
-  move. Observability: one log line per tick, `GET /api/health` gains
-  `notifications: "ok" | "unconfigured" | "degraded"` (provider selection only — never message
-  content or a mobile number).
+  move. Observability: one log line per tick, and `GET /api/health` reports
+  `sms: "ok" | "unconfigured"` from the same `selectSmsProvider()` call the processor makes — presence
+  of a provider only, never a name, credential, message, or recipient.
 
 ## 8. Manual re-send (Task 8.6)
 
@@ -387,7 +394,8 @@ row is never modified or reset.
 - Cap 2 per original, enforced by counting children before insert (`n > 2` → refused).
 - Only an original in `SENT`, `FAILED`, or `CANCELLED` may be re-sent; a `PENDING` or `PROCESSING` row
   is already in flight.
-- `expires_at` is renewed for the re-send (fresh window), because a human explicitly decided now.
+- **As built:** the re-send inherits the *original's* delivery window; an expired original is refused
+  rather than given a fresh one (ADR-085 records this as a deviation from the plan above).
 - Audit `NOTIFICATION_RESENT` with `{ originalId, resendId, reason }`, actor user and membership.
   The reason is required (≤ 500 chars) and stored in audit metadata only.
 - Cost: each re-send is one more billable provider call; the cap keeps a mis-click bounded.
@@ -404,11 +412,13 @@ row is never modified or reset.
 | suspended-school hold | no row change; school status is the fact |
 
 Operational attempts stay out of `audit_logs`: they are high-volume and belong with the message
-history. `audit_logs.actor_user_id` is `NOT NULL`, so a system actor cannot be written; the worker
-writes no audit rows. If system audit events are later required, the actor column needs a
-representation for "system" — unresolved decision 5.
+history. This was planned before the implementation: `audit_logs.actor_user_id` was later made
+nullable and paired with a named `system_actor` (migration `0033`), so the processor does write
+tenant-scoped audit rows for terminal failures and cancellations, attributed to
+`notification_processor` — never to a person.
 
-No status UI in Phase 8. A read-only per-school notification list is a Phase 9 candidate.
+The read-only per-school delivery list that this plan deferred is implemented: `/notifications` and
+`/notifications/[id]` (Task 8.5, ADR-087).
 
 ## 10. Tenant isolation and integrity
 
@@ -426,30 +436,31 @@ No status UI in Phase 8. A read-only per-school notification list is a Phase 9 c
 - Risks identified: `notification_logs.response` is `jsonb` and will hold provider payloads that may
   include the mobile number — retention and redaction are unresolved (decision 6); `notification_outbox`
   retains message text and recipient numbers indefinitely in Phase 8.
-- Missing constraint found and to be added in 8.3: there is today no uniqueness preventing two manual
-  re-sends from racing (solved by the derived key), and no `resend_of_id` relationship.
+- Resolved during implementation: the rule tables and `resend_of_id` were not needed as planned — the
+  rules are columns on `school_settings` (ADR-088) and `resend_of_id` shipped in migration `0033`.
 
-## 11. Unresolved decisions (need approval before 8.3/8.5)
+## 11. Unresolved decisions
 
-1. **Homework "below 10".** This domain stores homework as a five-point quality code, not a number;
-   only the exam carries 0–20. Recommended: no numeric threshold for homework (`WEAK` and `ZERO`
-   are the toggles), threshold only for `CLASSROOM_EXAM`.
-2. **Activity delivery window.** Activities are commonly dated yesterday. Recommended: `expires_at`
-   on the **intent-creation** school-local day, not the activity date; otherwise backdated activities
-   would be cancelled before they could ever send. Attendance keeps the event-day rule.
-3. **Legacy attendance booleans.** Recommended: migrate them once into
-   `attendance_notification_rules` (any true boolean → every period row for that status) and drop the
-   four columns; `notifyOnAttendance` is seeded from "any boolean true". Alternative: keep them as
-   school-wide defaults until the rule table is configured.
-4. **Scheduler ownership.** Recommended: in-process interval from `instrumentation.ts` +
-   `scripts/process-notifications.mjs` for operations. Alternative: external cron hitting an
-   authorized route handler (needs a secret env and a new HTTP surface).
-5. **System actor in `audit_logs`.** Needed only if worker-driven events must be audited; today
-   `actor_user_id NOT NULL` makes that impossible.
+Two remain open; the rest were decided and implemented in Phase 8.
+
+1. ~~**Homework "below 10".**~~ **Decided (ADR-088):** no numeric threshold for homework; `WEAK` and
+   `ZERO` are the modes, and only `CLASSROOM_EXAM` has a threshold.
+2. **Activity delivery window.** Activities are commonly dated yesterday. Recommended: the
+   **intent-creation** school-local day, not the activity date; otherwise a backdated activity is
+   cancelled before it could send. **Still open — deliberately unchanged in Phase 9.1.** The shipped
+   rule uses the activity's own date, so a result recorded the next morning can be cancelled as
+   `EXPIRED` before its first tick (ADR-084 note).
+3. ~~**Legacy attendance booleans.**~~ **Superseded:** the rules stayed as columns on `school_settings`
+   (ADR-088), and the four status flags are the status selection rather than a separate rule table.
+4. ~~**Scheduler ownership.**~~ **Decided (ADR-082):** in-process interval from `instrumentation.ts`.
+   There is still no `scripts/process-notifications.mjs`; `docs/DEVELOPMENT.md` documents the one-off
+   `tsx` invocation instead.
+5. ~~**System actor in `audit_logs`.**~~ **Decided (ADR-086):** `actor_user_id` is nullable and paired
+   with a named `system_actor`.
 6. **Retention.** Phone numbers, message text and student-linked history are retained indefinitely
    in Phase 8, as approved. Any cleanup — including provider payload redaction in
-   `notification_logs.response` — must be a separate approved task.
-7. Provider selection and any provider-specific idempotency support (Phase 9).
+   `notification_logs.response` — must be a separate approved task. **Still open.**
+7. Provider selection and any provider-specific idempotency support (Phase 9). **Still open.**
 
 ## 12. Task breakdown
 
@@ -457,13 +468,16 @@ No status UI in Phase 8. A read-only per-school notification list is a Phase 9 c
 |---|---|---|
 | 8.2 | `src/lib/sms/` seam, mock provider, production gate, env declarations, startup refusal; unit tests | Done |
 | 8.3 | Migration `0032` (`claimed_at`, `cancel_reason`, claim/due index); processor (claim, recovery, expiry, consent revalidation, retry/backoff); inline scheduler + `instrumentation.ts`; 18 persisted integration tests via `test:integration:phase8` | Done |
-| 8.4 | Attempt logs (`notification_logs`), system audit events, `resend_of_id`, manual re-send with cap 2, `/notifications` delivery list | Done |
-| 8.5 | `/notifications` delivery list with filters and paging, `/notifications/[id]` detail with attempt history and audit events; tenant-scoped reads; 15 persisted visibility tests | Done |
-| 8.6 | Settings columns for the attendance group switch, the 1–4 lesson window, and per-category activity switches and modes; rules predicates; evaluation at intent creation; the settings form on `/notifications`; 25 persisted rule tests | Done |
+| 8.4 | Attempt logs (`notification_logs`), system audit events, `resend_of_id`, manual re-send with cap 2, `/notifications` delivery list; 23 persisted tests | Done |
+| 8.5 | `/notifications` delivery list with filters and paging, `/notifications/[id]` detail with attempt history and audit events; tenant-scoped reads; 13 persisted visibility tests | Done |
+| 8.6 | Settings columns for the attendance group switch, the independently selectable windows (a set, bounded by the school's own period count), and per-category activity switches and modes; rules predicates; evaluation at intent creation; the settings form on `/notifications`; 37 persisted rule tests | Done |
 
-**Remaining (not gaps in 8.6):** a per-period attendance rule (a status per lesson rather than
-one cumulative window), and a health signal for a deployment with no provider configured. Both
-extend ADR-083/082.
+Persisted suites total 91 cases via `test:integration:phase8` (18 + 23 + 13 + 37), plus the pure
+unit cases in `policy.test.ts`, `attendance-period-label.test.ts`, and `src/lib/sms/` (22).
+
+**Remaining (extensions, not gaps):** a per-period attendance rule (a status per lesson rather than
+one cumulative window). The health signal for a deployment with no provider was closed in Phase 9.1:
+`GET /api/health` now reports `sms: "ok" | "unconfigured"`.
 
 Exit criteria unchanged: attendance submission stays independent of delivery, pending messages retry
 safely, and duplicates are prevented at the intent boundary.

@@ -12,24 +12,24 @@
  */
 
 import { ACTIVITY_CATEGORY_RESULT_SHAPE, type ActivityCategory, type ActivityOutcome } from "@/features/activities/policy";
+import { toPersianDigits } from "@/lib/jalali";
 
 /**
- * Cumulative attendance windows, in lessons counted from the first.
+ * The label of an attendance window, derived from its lesson count.
  *
- * A school may enable several at once — a message after the first lesson and another at the
- * end of the fourth is a real policy — so the saved value is a set. The windows are
- * cumulative, so the enabled set is always a prefix: window N implies windows 1..N-1, which
- * the interface presents as one bar and the database holds as a prefix check.
+ * A window is "lessons 1..N", so the label is always "زنگ ۱ تا N" and there is no ceiling:
+ * the options are the school's own periods, and a school with twelve bells must be offered
+ * twelve labelled chips. A fixed lookup could only ever name the first few, which is how a
+ * fifth-period option came to render as nothing at all.
+ *
+ * The first two read as the school says them — «زنگ ۱» and «زنگ ۱ و ۲» — rather than as a
+ * range, because a span of one or two lessons is not a span in speech.
  */
-export const ATTENDANCE_NOTIFICATION_PERIOD_OPTIONS = [1, 2, 3, 4] as const;
-export type AttendanceNotificationPeriod = (typeof ATTENDANCE_NOTIFICATION_PERIOD_OPTIONS)[number];
-
-export const ATTENDANCE_NOTIFICATION_PERIOD_LABELS: Record<AttendanceNotificationPeriod, string> = {
-  1: "زنگ ۱",
-  2: "زنگ ۱ و ۲",
-  3: "زنگ ۱ تا ۳",
-  4: "زنگ ۱ تا ۴",
-};
+export function attendancePeriodLabel(lessons: number): string {
+  if (lessons <= 1) return "زنگ ۱";
+  if (lessons === 2) return "زنگ ۱ و ۲";
+  return `زنگ ۱ تا ${toPersianDigits(lessons)}`;
+}
 
 export type AttendanceStatus = "PRESENT" | "ABSENT" | "LATE" | "EXCUSED";
 

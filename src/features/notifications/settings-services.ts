@@ -6,6 +6,7 @@ import { z } from "zod";
 import { writeAuditEvent } from "@/lib/audit";
 import { type ActiveSchoolMembership } from "@/lib/auth/authorization";
 import { getDb } from "@/lib/db";
+import { isOperationalSchool } from "@/features/schools/policy";
 
 import { countSchoolPeriods } from "./settings-queries";
 import { schoolSettings } from "@/lib/db/schema";
@@ -145,6 +146,11 @@ async function writeSettings(
   next: Partial<typeof schoolSettings.$inferInsert>,
   options: { ipAddress?: string | null; userAgent?: string | null },
 ) {
+  // Deciding what the school tells families is operational configuration: a suspended or
+  // archived school stays readable, but it may not start, stop, or retune its messages. The
+  // check sits here because this is the one write path both cards share.
+  if (!isOperationalSchool(context.school.status)) throw new Error("School is not operational.");
+
   return getDb().transaction(async (tx) => {
     await ensureSettings(tx, context.schoolId);
     const [before] = await tx.select().from(schoolSettings).where(eq(schoolSettings.schoolId, context.schoolId)).limit(1);

@@ -174,23 +174,15 @@ export function ChoiceChips<T extends string>({
 }
 
 /**
- * The cumulative attendance windows, as one bar.
- *
- * The windows are cumulative, so "زنگ ۱ و ۲ و ۳" already includes the earlier ones. Four
- * independent checkboxes would allow nonsense such as "only the third", so the control is a
- * bar of stops and the reader chooses how far it reaches; selecting the third saves windows
- * 1, 2, and 3, which is the prefix the server normalizes and the database checks.
- *
- * Each stop stays individually clickable — "lesson 1 only" is the first stop — and the bar
- * shows the covered stops behind the selected one, so the set being saved is visible.
- */
-/**
  * The attendance windows, as the same multi-select chips the statuses use.
  *
  * Each option is an independent cumulative window: "زنگ ۱ و ۲" means one message when the
  * second lesson closes, and it does not imply "زنگ ۱". A school may therefore pick several
  * at once — a message after the first lesson and another at the end of the fourth — so this
  * is a group of checkboxes, not a single choice.
+ *
+ * `label` is a function rather than a map because the options are the school's own period
+ * count: a school may have more lessons than any fixed label table would name.
  *
  * The control is deliberately identical to the status group: the shared `secondary` button
  * classes, the palette's teal for a selected chip, and a transparent input covering the chip
@@ -203,14 +195,14 @@ export function PeriodChips({
   onChange,
   disabled,
   options,
-  labels,
+  label,
 }: {
   name: string;
   value: readonly number[];
   onChange: (next: number[]) => void;
   disabled?: boolean;
   options: readonly number[];
-  labels: Record<number, string>;
+  label: (lessons: number) => string;
 }) {
   function toggle(lessons: number) {
     const next = value.includes(lessons)
@@ -238,7 +230,7 @@ export function PeriodChips({
                 onChange={() => toggle(lessons)}
                 className="absolute inset-0 z-10 m-0 size-full cursor-pointer opacity-0"
               />
-              {labels[lessons]}
+              {label(lessons)}
             </label>
           );
         })}

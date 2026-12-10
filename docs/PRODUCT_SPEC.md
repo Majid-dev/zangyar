@@ -108,13 +108,13 @@ A school-owned contact record associated with one or more students. A guardian m
 - Date an activity today or earlier inside the academic year; refuse a future date.
 - Let a teacher record activities only in classrooms they teach, and edit or archive only their own. A School Admin reads every activity in the school and creates, archives, or marks none — enforced in the services, not only by hiding controls.
 - Archive softly and reversibly: keep every record, hide archived activities from the active list, and refuse edits while archived.
-- Keep activity notification behavior configurable through one school-wide switch, separate from and independent of attendance notifications, and never send a message merely because an activity was recorded.
+- Keep activity notification behavior configurable per school — a group switch plus a switch and one result rule per category (ADR-088) — separate from and independent of attendance notifications, and never send a message merely because an activity was recorded.
 - Notify guardians when an attention-worthy result is first recorded — «شرکت نکرد», «ضعیف», or «صفر» — one message per eligible guardian, composed from the student, activity, category, date, and outcome, and never repeated for a later correction. Positive and neutral outcomes send nothing.
 
 ### Notifications
 
 - Allow School Admins to configure which attendance events trigger SMS from the admin panel.
-- Store notification policy per school; the initial policy controls attendance statuses such as `PRESENT`, `ABSENT`, `LATE`, and `EXCUSED`.
+- Store notification policy per school; a school chooses its attendance statuses, the lesson windows that notify, and the activity result rule for each category (ADR-088).
 - Let each school choose which event types notify — attendance, classroom activities, both, or neither — via a group switch per type.
 - For attendance: which statuses (present, absent, late, excused) qualify, and a cumulative window of one to four lessons counted from the first; one message per student per day naming the qualifying lessons.
 - For activities: an independent switch per category, and per category one result rule — all participation results or non-participation only; all exam grades or grades strictly below ten; all homework outcomes or weak and zero.
@@ -227,7 +227,7 @@ A school-owned contact record associated with one or more students. A guardian m
 
 The following items are intentionally deferred and do not block the initial schema:
 
-- Whether activity outcomes should later gain per-outcome or per-category notification settings; the initial policy is one school-wide switch with a fixed alerting outcome set (ADR-076). **Phase 8 design supersedes this with per-category, per-outcome rules (ADR-083); pending implementation.**
-- Formal guardian-consent workflow and detailed regulatory retention requirements. Phase 8 retains notification rows, phone numbers, and message text indefinitely and defers cleanup (ADR-085 note, `docs/PHASE8_NOTIFICATIONS.md` §11).
+- ~~Whether activity outcomes should later gain per-outcome or per-category notification settings~~ — **resolved in Phase 8.6:** each school chooses a group switch plus a per-category switch and one result rule (ADR-088), replacing the single switch and fixed alerting set (ADR-076).
+- Formal guardian-consent workflow and detailed regulatory retention requirements. Phase 8 retains notification rows, phone numbers, and message text indefinitely and defers cleanup — still an open decision (`docs/PHASE8_NOTIFICATIONS.md` §11, item 6).
 - Whether the attendance correction policy should later add a finalization or historical correction window.
-- The "homework below 10" notification example has no numeric basis in this domain — homework is a five-point quality code and only an exam carries a 0–20 score. The Phase 8 plan recommends toggles for `WEAK`/`ZERO` and a numeric threshold only for exams.
+- The "homework below 10" notification example has no numeric basis in this domain — homework is a five-point quality code and only an exam carries a 0–20 score. As implemented (ADR-088), homework notifies on `WEAK`/`ZERO` and a numeric threshold applies only to exams.

@@ -12,11 +12,11 @@ import {
   saveAttendanceNotificationSettingsAction,
 } from "@/features/notifications/settings-actions";
 import {
-  ATTENDANCE_NOTIFICATION_PERIOD_LABELS,
   ATTENDANCE_STATUS_LABELS,
   EXAM_MODE_LABELS,
   GROUP_WORK_MODE_LABELS,
   HOMEWORK_MODE_LABELS,
+  attendancePeriodLabel,
   type AttendanceStatus,
   type ExamMode,
   type GroupWorkMode,
@@ -175,7 +175,7 @@ export function NotificationSettingsForm({ settings }: { settings: Settings }) {
               onChange={setPeriods}
               disabled={!attendanceOn}
               options={periodOptions}
-              labels={ATTENDANCE_NOTIFICATION_PERIOD_LABELS}
+              label={attendancePeriodLabel}
             />
             <p className="max-w-prose text-xs leading-6 text-muted">
               وضعیت‌های دانش‌آموز در همه‌ی زنگ‌های بازه با هم بررسی می‌شوند و پیام هنگام ثبت حضور آخرین زنگ همان بازه ساخته

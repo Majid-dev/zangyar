@@ -24,7 +24,7 @@ import {
   type schools as SchoolTable,
 } from "@/lib/db/schema";
 import type { ActiveSchoolMembership } from "@/lib/auth/authorization";
-import { insertEnrollment, insertStudentIdentity } from "@/features/students/test-fixtures";
+import { insertEnrollment, insertStudentIdentity, randomDigitString } from "@/features/students/test-fixtures";
 import { nationalIdWithChecksum } from "@/features/students/student-rules";
 import { submitAttendanceForContext } from "@/features/attendance/services";
 import { createClassActivityForContext } from "@/features/activities/services";
@@ -79,7 +79,7 @@ async function buildSchool() {
   })));
   await db.insert(schoolOperatingDays).values({ schoolId: school.id, dayOfWeek: 1 });
 
-  const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 9);
+  const suffix = randomDigitString(9);
   const [student] = await insertStudentIdentity({
     studentNumber: `91${suffix.slice(1)}`, firstName: "آرین", lastName: "احمدی",
     nationalId: nationalIdWithChecksum(suffix), birthDate: "2016-01-01",
@@ -90,7 +90,7 @@ async function buildSchool() {
   }, db);
   const [guardian] = await db.insert(guardians).values({
     schoolId: school.id, firstName: "مریم", lastName: "احمدی",
-    normalizedMobile: `09${crypto.randomUUID().replaceAll("-", "").replace(/[a-f]/g, "4").slice(0, 9)}`,
+    normalizedMobile: `09${randomDigitString(9)}`,
   }).returning();
   await db.insert(studentGuardians).values({
     schoolId: school.id, studentId: student.id, guardianId: guardian.id, relationshipType: "مادر", receivesSms: true, isPrimary: true,
@@ -105,6 +105,22 @@ async function buildSchool() {
 
 function contextFor(school: SchoolRow, membershipId: string, userId: string, role: "SCHOOL_ADMIN" | "TEACHER"): ActiveSchoolMembership {
   return { schoolId: school.id, membershipId, userId, role, school };
+}
+
+/**
+ * Puts a fixture's school in a non-operational state.
+ *
+ * The status lives on the school row, which the verified membership carries, so the fixture's
+ * contexts are rebuilt from the updated row rather than from the original object.
+ */
+async function suspend(fixture: Awaited<ReturnType<typeof buildSchool>>, status: "SUSPENDED" | "ARCHIVED" = "SUSPENDED") {
+  const [school] = await fixture.db.update(schools).set({ status }).where(eq(schools.id, fixture.school.id)).returning();
+  return {
+    ...fixture,
+    school,
+    adminContext: { ...fixture.adminContext, school },
+    teacherContext: { ...fixture.teacherContext, school },
+  };
 }
 
 type Fixture = Awaited<ReturnType<typeof buildSchool>>;
@@ -602,6 +618,61 @@ describe.skipIf(!canRun)("school notification rules", () => {
       await expect(saveAttendanceNotificationSettings(fixture.adminContext, {
         notifyOnAttendance: true, attendanceStatuses: ["ABSENT"], attendancePeriods: [5],
       })).rejects.toThrow();
+    });
+
+    it("refuses every settings write for a suspended school", async () => {
+      const fixture = await buildSchool();
+      const suspended = await suspend(fixture);
+
+      await expect(saveAttendanceNotificationSettings(suspended.adminContext, {
+        notifyOnAttendance: true, attendanceStatuses: ["ABSENT"], attendancePeriods: [1],
+      })).rejects.toThrow("School is not operational.");
+      await expect(saveActivityNotificationSettings(suspended.adminContext, {
+        notifyOnActivity: true, notifyGroupWork: true, groupWorkMode: "ALL_RESULTS",
+        notifyClassroomExam: false, examMode: "ALL_SCORES",
+        notifyClassroomHomework: false, homeworkMode: "WEAK_AND_ZERO",
+      })).rejects.toThrow("School is not operational.");
+    });
+
+    it("refuses every settings write for an archived school", async () => {
+      const fixture = await buildSchool();
+      const archived = await suspend(fixture, "ARCHIVED");
+
+      await expect(saveAttendanceNotificationSettings(archived.adminContext, {
+        notifyOnAttendance: true, attendanceStatuses: ["ABSENT"], attendancePeriods: [1],
+      })).rejects.toThrow("School is not operational.");
+    });
+
+    it("keeps a suspended school's saved rules readable and unchanged", async () => {
+      const fixture = await buildSchool();
+      await configure(fixture, { notifyOnAttendance: true, attendanceStatuses: ["ABSENT"], attendancePeriods: [2] });
+      const suspended = await suspend(fixture);
+
+      const view = await getNotificationSettingsForContext(suspended.adminContext);
+      expect(view.attendance).toMatchObject({ enabled: true, statuses: ["ABSENT"], periods: [2] });
+      expect((await readNotificationRules(fixture.school.id)).attendance).toMatchObject({ enabled: true, periods: [2] });
+    });
+
+    it("writes only the acting school's row, and refuses a suspended school's regardless", async () => {
+      // Two separate rules in one case: a write is scoped by the acting membership's school,
+      // and the operational gate refuses the acting school without reaching for the other.
+      const alpha = await buildSchool();
+      const beta = await buildSchool();
+      await configure(beta, { notifyOnAttendance: true, attendanceStatuses: ["LATE"], attendancePeriods: [3] });
+
+      await configure(alpha, { notifyOnAttendance: true, attendanceStatuses: ["ABSENT"], attendancePeriods: [1] });
+
+      expect((await getNotificationSettingsForContext(alpha.adminContext)).attendance).toMatchObject({ statuses: ["ABSENT"], periods: [1] });
+      expect((await getNotificationSettingsForContext(beta.adminContext)).attendance).toMatchObject({ statuses: ["LATE"], periods: [3] });
+
+      const suspendedBeta = await suspend(beta);
+      await expect(saveAttendanceNotificationSettings(suspendedBeta.adminContext, {
+        notifyOnAttendance: true, attendanceStatuses: ["PRESENT"], attendancePeriods: [1],
+      })).rejects.toThrow("School is not operational.");
+
+      // The refusal changed nothing, and the other school's row is untouched.
+      expect((await getNotificationSettingsForContext(beta.adminContext)).attendance).toMatchObject({ statuses: ["LATE"], periods: [3] });
+      expect((await getNotificationSettingsForContext(alpha.adminContext)).attendance).toMatchObject({ statuses: ["ABSENT"], periods: [1] });
     });
   });
 });

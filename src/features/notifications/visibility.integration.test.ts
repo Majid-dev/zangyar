@@ -24,7 +24,7 @@ import {
   type schools as SchoolTable,
 } from "@/lib/db/schema";
 import type { ActiveSchoolMembership } from "@/lib/auth/authorization";
-import { insertEnrollment, insertStudentIdentity } from "@/features/students/test-fixtures";
+import { insertEnrollment, insertStudentIdentity, randomDigitString } from "@/features/students/test-fixtures";
 import { nationalIdWithChecksum } from "@/features/students/student-rules";
 import { submitAttendanceForContext } from "@/features/attendance/services";
 import { createClassActivityForContext } from "@/features/activities/services";
@@ -81,7 +81,7 @@ async function buildSchool() {
     notifyClassroomHomework: true,
   });
 
-  const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 9);
+  const suffix = randomDigitString(9);
   const [student] = await insertStudentIdentity({
     studentNumber: `81${suffix.slice(1)}`, firstName: "آرین", lastName: "احمدی",
     nationalId: nationalIdWithChecksum(suffix), birthDate: "2016-01-01",
@@ -92,7 +92,7 @@ async function buildSchool() {
   }, db);
   const [guardian] = await db.insert(guardians).values({
     schoolId: school.id, firstName: "مریم", lastName: "احمدی",
-    normalizedMobile: `09${crypto.randomUUID().replaceAll("-", "").replace(/[a-f]/g, "3").slice(0, 9)}`,
+    normalizedMobile: `09${randomDigitString(9)}`,
   }).returning();
   await db.insert(studentGuardians).values({
     schoolId: school.id, studentId: student.id, guardianId: guardian.id, relationshipType: "مادر", receivesSms: true, isPrimary: true,
