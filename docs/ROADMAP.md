@@ -218,9 +218,18 @@ The approved design, data model, lifecycle, and open decisions are in `docs/PHAS
 
 No cross-tenant data leak was found: every audited read is scoped by `context.schoolId`, every join carries it, notification detail and re-send resolve by `(schoolId, id)`, and activity list/detail/resolver all apply creator privacy plus timetable access. Reports are read-only and carry no operational gate, consistent with suspended schools staying readable. `ARCHITECTURE.md`'s claim that any teacher holding an hour may mark an activity and a School Admin may correct any outcome was stale against ADR-077/078 and is corrected. Regression cases: one in `reliability.integration.test.ts`, one in `activities.integration.test.ts`, one in `summaries.integration.test.ts`. No schema change.
 
+**Completed — 9.4 database constraints and transaction integrity (2026-12-10):** audited every foreign key across attendance, activities, enrollment, scheduling, memberships, and notifications, then tested the notification slice through raw SQL and real concurrent connections. No migration was needed: the audit found the schema already enforces what it should.
+
+*Foreign keys.* Every relationship between tenant-owned tables is composite on `(school_id, …)`, so a cross-school reference is not representable — outbox to attendance record, activity record, guardian, and re-send root; logs to outbox; attendance and activity records to session, enrollment, classroom, and membership; timetable, periods, subjects, and teacher hours alike. The only plain keys point at `students` and `user`, which are deliberately not tenant-owned since migration `0021`. Seven cross-tenant refusals are now asserted by SQLSTATE and constraint name, so the test proves the composite key did the refusing rather than a plain one.
+
+*Constraints.* Every CHECK on `notification_outbox` and `notification_logs` is exercised in both directions — including the ones that had no negative test at all: a PROCESSING row without a claim mark, a PENDING row with one, a SENT row carrying a cancel reason, a negative attempt count, a row naming itself as its own original, and an attempt number of zero.
+
+*Concurrency.* Nine cases on two real `pg.Client` connections. `Promise.all` is never treated as proof of concurrency — two promises interleave without racing in PostgreSQL, so an assertion that passes against them could pass against a schema with no constraints. Where a race is deliberate the loser is observed failing (`23505`, zero rows updated); where it is not, an explicit `FOR UPDATE` pins the competing operation. No sleeps. Covered: one connection wins the claim, a claim refused while another transaction holds the row, a stale result updating zero rows, one of two concurrent attempt inserts refused, a rolled-back transaction leaving no history, three concurrent re-sends staying within the cap of two, a competing lock timing out rather than hanging, and two simultaneous ticks delivering once.
+
+New command `test:integration:integrity` (30 cases), separate from `test:integration:phase8` because these tests are slower and hold row locks. No schema change, no new dependency, no business rule touched. Documented in `MIGRATION_TESTING.md`, `ARCHITECTURE.md`, and `DATA_MODEL.md`.
+
 **Remaining in Phase 9:**
 
-- Add database constraint and transaction tests.
 - Review audit coverage and sensitive data access.
 - Validate timezone and Persian-calendar behavior.
 - Add production logging, error handling, and operational documentation.

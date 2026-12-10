@@ -216,6 +216,11 @@ and no screen says otherwise. Reading a page never claims a row or calls a provi
 
 The persisted suites run against a throwaway database: `corepack pnpm test:integration:phase8`.
 
+**Database integrity regressions.** `corepack pnpm test:integration:integrity` runs the suites that
+go around the services: raw SQL against the CHECK constraints and composite foreign keys, and two
+real connections racing the claim and the re-send cap. Kept separate from the Phase 8 wrapper
+because they are slower and hold row locks. See `docs/MIGRATION_TESTING.md`.
+
 **Authorization regressions.** Phase 9.3's authorization sweep added its cases to the suites that
 own each feature rather than a separate harness: a refused re-send for a non-operational school
 (`test:integration:phase8`), a refused activity-notification switch for one

@@ -274,6 +274,26 @@ Read by `/notifications` and `/notifications/[id]` for one notification's attemp
 
 **Phase 8.4 (implemented, ADR-086).** One row per provider call, with `attempt_number` copied from the outbox counter at claim and `unique (schoolId, notificationOutboxId, attemptNumber)` so history cannot duplicate or reorder. `status` uses the existing attempt enum (`SENT`, `RETRYABLE`, `PERMANENT`). No message body and no phone number are stored. A cancellation writes no attempt record, because no provider was called. `notification_outbox.resend_of_id` is a same-school self reference `(schoolId, id)` naming the original a manual re-send repeats, capped at two children per root. `audit_logs.actor_user_id` is nullable and paired with `system_actor` by a check: a person or a named process, never both.
 
+**Phase 9.4 — what the database itself guarantees.** Not every rule is a constraint, and the difference matters when a service is bypassed:
+
+| Invariant | Enforced by |
+|---|---|
+| `claimed_at` present exactly while `status = 'PROCESSING'` | `notification_outbox_claim_check` |
+| `cancel_reason` present exactly when `status = 'CANCELLED'` | `notification_outbox_cancel_reason_check` |
+| An `ATTENDANCE` row names an attendance record and no activity record, and vice versa | `notification_outbox_source_check` |
+| `attempt_count >= 0`; a row is not its own `resend_of_id` | `…_attempt_count_check`, `…_resend_not_self_check` |
+| One attempt record per notification per attempt number | unique `(school_id, notification_outbox_id, attempt_number)` |
+| `attempt_number >= 1` | `notification_logs_attempt_number_check` |
+| An outbox row's source, guardian, and re-send root are all in its own school | composite `(school_id, …)` foreign keys |
+| An attempt record's parent outbox row is in the same school | composite `notification_logs_school_outbox_fk` |
+| Only one worker holds a claimed row | transaction: `FOR UPDATE SKIP LOCKED` + the claim fence |
+| At most two re-sends per root | transaction: count under `FOR UPDATE` on the root |
+| One intent per logical event | `unique (schoolId, idempotencyKey)` + `onConflictDoNothing` in the service |
+
+Deliberately **not** database-enforced: the delivery window, consent revalidation, and the rule evaluation that decides whether an intent should exist. These belong to the processor and the services, and are tested there.
+
+Plain (non-composite) foreign keys are the two to `students` and the one to `user`; those tables are not tenant-owned by design (migration `0021`), so a same-school rule cannot be expressed as a key. A `student_guardians` row may therefore name a student with no enrollment in that school — a known gap, not a cross-tenant read.
+
 ### `audit_logs`
 
 Include nullable school, actor user, optional actor membership, action, entity type/id, structured metadata, request metadata, and occurrence timestamp. Platform-level actions may have no school. Tenant context must be explicit even if entity IDs are globally unique.

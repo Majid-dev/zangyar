@@ -35,6 +35,42 @@ Run `corepack pnpm test:integration:phase6`.
 
 This command creates an isolated ephemeral database, applies migrations, runs persisted attendance tests, then drops the temporary database. It verifies per-period session and record persistence (a class registers each period once a date, and a split period is one register rather than two), school notification policy evaluation, eligible guardian filtering, recipient/policy snapshots naming the lesson, pending outbox intent, same-status idempotency, the school's submission window, refusal of a non-operating weekday, refusal of a date whose weekday the period is not scheduled on, refusal of a period from another school, that a split period alternates its responsible teacher week by week from the academic year's start date and refuses the other teacher in a week that is not theirs, and that alternating responsibility leaves each teacher's assigned hours unchanged. It also verifies that a rotating school's submission deadline is measured from the period's end time in the shift the date falls in — the afternoon schedule in an afternoon week, the morning schedule in a morning one. SMS delivery, retries, and provider logs are covered by the Phase 8 suite below.
 
+## Database integrity and concurrency tests
+
+Run `corepack pnpm test:integration:integrity` (30 cases).
+
+Two suites that go around the services on purpose: they execute the statement PostgreSQL would
+receive and assert the database's own answer, so bypassing the application is the point rather than
+an accident.
+
+- `database-integrity.integration.test.ts` (21 cases) — every CHECK on `notification_outbox` and
+  `notification_logs` exercised in both directions (a PROCESSING row without a claim mark refused, a
+  PENDING row with one refused; a CANCELLED row without a reason refused, a SENT row with one
+  refused; the source pair; a negative attempt count; a row naming itself as its own original), the
+  attempt-number unique key, the attempt foreign key, and seven cross-tenant reference refusals —
+  an outbox row naming another school's attendance record, guardian, activity outcome, or a re-send
+  of another school's row; an attempt record in the wrong school; an enrollment naming another
+  school's classroom; an attendance record naming another school's enrollment. Every refusal is
+  asserted by SQLSTATE *and* constraint name, because the name is what proves the composite key
+  did the refusing rather than a plain one.
+- `concurrency.integration.test.ts` (9 cases) — two real `pg.Client` connections, never two
+  promises. The processor's claim statement run verbatim on two connections claims exactly one row;
+  a claim is refused outright while another transaction holds the row lock (SKIP LOCKED returns
+  nothing, deterministically, with no sleep); a result written against a superseded claim mark
+  updates zero rows; two concurrent attempt inserts produce one row and one `23505`; a rolled-back
+  transaction leaves no attempt record; three concurrent re-sends cannot exceed the cap of two; a
+  competing lock waits and is refused by its own `statement_timeout` rather than hanging; and two
+  simultaneous processor ticks deliver once.
+
+**Methodology note.** `Promise.all` is not treated as proof of concurrency anywhere here. Two
+promises interleave at await points without ever racing in PostgreSQL, so an assertion that passes
+against them could pass against a schema with no constraints at all. Where a race is deliberate the
+loser is observed failing; where it is not, an explicit `FOR UPDATE` pins the competing operation at
+a known point. No sleeps.
+
+The concurrency suite needs a timeout above Vitest's 5-second default on a cold database; it sets
+one on its own `describe` rather than changing the global config, so the ordinary unit suite keeps
+failing fast.
 ## Phase 9.3 authorization sweep
 
 Phase 9.3 audited the reports, classroom-activity, and notification routes and services without
